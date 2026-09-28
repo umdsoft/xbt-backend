@@ -86,6 +86,18 @@ class SendDispatchTest extends OutreachTestCase
         return $draft->fresh();
     }
 
+    public function test_hourly_cap_spreads_letters_over_the_day(): void
+    {
+        config(['outreach.send.hourly_cap' => 2]);
+        $this->sender();
+        $letters = collect(range(1, 3))->map(fn () => $this->approved());
+
+        $this->assertEquals(['sent' => 2], $this->tick(), 'at most 2 in this hour');
+        $this->assertSame([], $this->tick($this->now->copy()->addMinutes(30)), 'still the same hour');
+        $this->assertEquals(['sent' => 1], $this->tick($this->now->copy()->addMinutes(61)));
+        $this->assertSame(3, $letters->filter(fn ($m) => $m->fresh()->status === Message::SENT)->count());
+    }
+
     public function test_smtp_breaker_retries_by_itself_after_half_an_hour(): void
     {
         // Our own SMTP hiccuped: try again later instead of waiting for a person.

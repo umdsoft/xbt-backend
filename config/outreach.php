@@ -77,6 +77,9 @@ return [
         // Daily approval target shown in the queue while no mailbox capacity is configured.
         'default_daily_approvals' => (int) env('OUTREACH_DEFAULT_DAILY_APPROVALS', 50),
 
+        // At most this many letters in any 60 minutes, all mailboxes together (0 = no hourly cap).
+        'hourly_cap' => (int) env('OUTREACH_SEND_HOURLY_CAP', 0),
+
         // Letters sent per scheduler run (runs every minute).
         'batch' => (int) env('OUTREACH_SEND_BATCH', 10),
 

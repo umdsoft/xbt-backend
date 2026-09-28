@@ -50,9 +50,13 @@ final class SendDispatcher
         }
 
         $batch = max(1, (int) config('outreach.send.batch', 10));
+        $limit = min($batch, $this->hourlyRoom($now) ?? $batch);
+        if ($limit === 0) {
+            return $counts;
+        }
 
         foreach ($this->due($now, $batch * self::SCAN_FACTOR) as $message) {
-            if (($counts[LetterSender::SENT] ?? 0) + ($counts[LetterSender::FAILED] ?? 0) + ($counts[LetterSender::UNKNOWN] ?? 0) >= $batch) {
+            if (($counts[LetterSender::SENT] ?? 0) + ($counts[LetterSender::FAILED] ?? 0) + ($counts[LetterSender::UNKNOWN] ?? 0) >= $limit) {
                 break;
             }
 
@@ -64,6 +68,26 @@ final class SendDispatcher
         }
 
         return $counts;
+    }
+
+    /**
+     * Letters still allowed in the last 60 minutes (all mailboxes together),
+     * or null when no hourly cap is set. Spreads the day's volume evenly,
+     * which receivers treat as normal traffic rather than a burst.
+     */
+    private function hourlyRoom(Carbon $now): ?int
+    {
+        $cap = (int) config('outreach.send.hourly_cap', 0);
+        if ($cap <= 0) {
+            return null;
+        }
+
+        $used = Message::query()
+            ->whereIn('status', [Message::SENDING, Message::SENT, Message::REPLIED, Message::BOUNCED, Message::SEND_UNKNOWN])
+            ->where('claimed_at', '>', $now->copy()->subHour()->format('Y-m-d H:i:sP'))
+            ->count();
+
+        return max(0, $cap - $used);
     }
 
     /**
