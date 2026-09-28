@@ -29,8 +29,8 @@ final class StatsService
         Stage::MEETING_DONE, Stage::VISIT_OR_MOU, Stage::RESIDENT_OR_OFFICE, Stage::CLOSED_DECLINED,
     ];
 
-    /** by_industry key for leads whose industry was not recorded. */
-    public const UNKNOWN_INDUSTRY = 'unknown';
+    /** by_industry / by_tier key for leads without that value. */
+    public const UNKNOWN = 'unknown';
 
     public function __construct(private readonly OutreachGate $gate) {}
 
@@ -45,11 +45,15 @@ final class StatsService
             ] + $this->row($r))->all();
 
         $byIndustry = $this->grouped($actor, $wave, ['c.industry'])
-            ->map(fn (object $r): array => ['industry' => $r->industry ?? self::UNKNOWN_INDUSTRY] + $this->row($r))->all();
+            ->map(fn (object $r): array => ['industry' => $r->industry ?? self::UNKNOWN] + $this->row($r))->all();
+
+        $byTier = $this->grouped($actor, $wave, ['c.tier'])
+            ->map(fn (object $r): array => ['tier' => $r->tier ?? self::UNKNOWN] + $this->row($r))->all();
 
         $result = [
             'by_country' => $byCountry,
             'by_industry' => $byIndustry,
+            'by_tier' => $byTier,
             'totals' => $this->row($this->base($actor, $wave)->selectRaw($this->metricsSql())->first()),
         ];
 

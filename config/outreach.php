@@ -69,6 +69,9 @@ return [
         'max_attempts' => 3,
         'retry_minutes' => 30,
 
+        // Daily approval target shown in the queue while no mailbox capacity is configured.
+        'default_daily_approvals' => (int) env('OUTREACH_DEFAULT_DAILY_APPROVALS', 50),
+
         // Letters sent per scheduler run (runs every minute).
         'batch' => (int) env('OUTREACH_SEND_BATCH', 10),
 

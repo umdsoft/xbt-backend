@@ -36,9 +36,9 @@ abstract class OutreachController extends Controller
         return $actor;
     }
 
-    protected function perPage(Request $request): int
+    protected function perPage(Request $request, int $max = 100): int
     {
-        return max(1, min(100, (int) $request->query('per_page', 25)));
+        return max(1, min($max, (int) $request->query('per_page', 25)));
     }
 
     /**

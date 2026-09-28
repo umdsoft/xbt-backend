@@ -31,6 +31,7 @@ Route::middleware(['auth:sanctum', 'advisor'])
         Route::get('/stats', [ReferenceController::class, 'stats'])->name('stats');
 
         Route::get('/companies', [CompanyController::class, 'index'])->name('companies.index');
+        Route::get('/companies/board', [CompanyController::class, 'board'])->name('companies.board');   // before {id}
         Route::post('/companies', [CompanyController::class, 'store'])->name('companies.store');
         Route::get('/companies/{id}', [CompanyController::class, 'show'])->name('companies.show');
         Route::post('/companies/{id}/stage', [CompanyController::class, 'stage'])->name('companies.stage');
@@ -41,6 +42,7 @@ Route::middleware(['auth:sanctum', 'advisor'])
         Route::post('/touches', [ActivityController::class, 'touch'])->name('touches.store');
 
         Route::get('/approvals', [ApprovalController::class, 'index'])->name('approvals.index');
+        Route::get('/approvals/plan', [ApprovalController::class, 'plan'])->name('approvals.plan');
         Route::post('/approvals/bulk-approve', [ApprovalController::class, 'bulkApprove'])->name('approvals.bulk-approve');
         Route::post('/approvals/bulk-reject', [ApprovalController::class, 'bulkReject'])->name('approvals.bulk-reject');
         Route::patch('/messages/{id}', [ApprovalController::class, 'edit'])->name('messages.edit');

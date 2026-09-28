@@ -6,9 +6,9 @@ namespace App\Domains\Advisor\Outreach\Http\Controllers;
 
 use App\Domains\Advisor\Outreach\Http\OutreachPresenter;
 use App\Domains\Advisor\Outreach\Models\Message;
+use App\Domains\Advisor\Outreach\Services\ApprovalPlanner;
 use App\Domains\Advisor\Outreach\Services\ApprovalService;
 use App\Domains\Advisor\Outreach\Services\OutreachGate;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -20,39 +20,53 @@ class ApprovalController extends OutreachController
         OutreachGate $gate,
         OutreachPresenter $present,
         private readonly ApprovalService $approvals,
+        private readonly ApprovalPlanner $planner,
     ) {
         parent::__construct($gate, $present);
     }
 
+    /** Drafts of one view: today (default), upcoming or blocked — API-approvals-plan-board.md. */
     public function index(Request $request): JsonResponse
     {
         $this->authorizeTo($request, OutreachGate::APPROVE);
         $f = $request->validate([
+            'view' => ['nullable', Rule::in(ApprovalPlanner::VIEWS)],
             'country' => ['nullable', 'string', 'size:2'],
             'tier' => ['nullable', Rule::in(['A', 'B', 'C'])],
             'owner' => ['nullable', 'uuid'],
             'page' => ['nullable', 'integer', 'min:1'],
-            'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:'.ApprovalService::BULK_MAX],
         ]);
+        $view = $f['view'] ?? ApprovalPlanner::TODAY;
+        $now = now();
 
-        $page = Message::query()
+        $page = $this->planner->query($view, $f, $now)
             ->with('contact.company.country')
-            ->where('status', Message::DRAFT)
-            ->whereHas('contact.company', function (Builder $c) use ($f): void {
-                $c->when($f['country'] ?? null, fn (Builder $q, string $v) => $q->where('country_code', strtoupper($v)))
-                    ->when($f['tier'] ?? null, fn (Builder $q, string $v) => $q->where('tier', $v))
-                    ->when($f['owner'] ?? null, fn (Builder $q, string $v) => $q->where('owner_user_id', $v));
-            })
-            ->orderBy('created_at')
-            ->paginate($this->perPage($request));
+            ->paginate($this->perPage($request, ApprovalService::BULK_MAX));
 
         $messages = $page->getCollection();
         $this->present->preloadNames([...$messages->pluck('approved_by_user_id'), ...$messages->pluck('rejected_by_user_id')]);
+        $offset = ($page->currentPage() - 1) * $page->perPage();
 
         return response()->json([
-            'data' => $messages->map(fn (Message $m) => $this->present->message($m))->all(),
+            'data' => $messages->values()->map(fn (Message $m, int $i) => $this->present->message($m) + [
+                'bucket' => $m->bucket,
+                'kind' => $m->sequence_step > 1 ? 'follow_up' : 'first_letter',
+                'due_at' => $m->scheduled_for?->toIso8601String(),
+                'overdue_days' => $m->bucket === ApprovalPlanner::TODAY ? $this->planner->overdueDays($m->scheduled_for, $now) : 0,
+                'rank' => $view === ApprovalPlanner::TODAY ? $offset + $i + 1 : null,
+                'check' => $m->blocked_check,
+            ])->all(),
             'meta' => $this->meta($page),
         ]);
+    }
+
+    /** Today's numbers and how many letters to approve today. */
+    public function plan(Request $request): JsonResponse
+    {
+        $this->authorizeTo($request, OutreachGate::APPROVE);
+
+        return response()->json($this->planner->plan([], now()));
     }
 
     public function approve(Request $request, string $id): JsonResponse

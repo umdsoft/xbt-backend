@@ -14,6 +14,7 @@ use App\Domains\Advisor\Outreach\Services\DedupeService;
 use App\Domains\Advisor\Outreach\Services\IcpScorer;
 use App\Domains\Advisor\Outreach\Services\OutreachGate;
 use App\Domains\Advisor\Outreach\Services\StageMachine;
+use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\Stage;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -23,6 +24,10 @@ use Illuminate\Validation\Rule;
 class CompanyController extends OutreachController
 {
     private const AUDIT_LIMIT = 100;
+
+    private const BOARD_PER_STAGE = 20;
+
+    private const BOARD_MAX_PER_STAGE = 50;
 
     public function __construct(
         OutreachGate $gate,
@@ -38,38 +43,85 @@ class CompanyController extends OutreachController
     public function index(Request $request): JsonResponse
     {
         $actor = $this->authorizeTo($request, OutreachGate::VIEW);
-        $f = $request->validate([
-            'country' => ['nullable', 'string', 'size:2'],
-            'wave' => ['nullable', 'string', 'max:16'],
+        $f = $request->validate($this->filterRules() + [
             'stage' => ['nullable', Rule::in(Stage::all())],
-            'tier' => ['nullable', Rule::in(['A', 'B', 'C'])],
-            'owner' => ['nullable', 'uuid'],
-            'source' => ['nullable', Rule::in(['claude', 'manual'])],
-            'q' => ['nullable', 'string', 'max:100'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
 
-        $query = $this->gate->scope(Company::query(), $actor)
-            ->with('country')->withCount('contacts')
+        $page = $this->ordered($this->filtered($actor, $f)->with('country')->withCount('contacts')
+            ->when($f['stage'] ?? null, fn (Builder $q, string $v) => $q->where('stage', $v)))
+            ->paginate($this->perPage($request));
+
+        return response()->json([
+            'data' => $this->present->companyRows($page->getCollection()),
+            'meta' => $this->meta($page),
+        ]);
+    }
+
+    /**
+     * Kanban: every stage in pipeline order with its count, its best leads
+     * and the stages a person may move a lead to (API-approvals-plan-board.md).
+     */
+    public function board(Request $request): JsonResponse
+    {
+        $actor = $this->authorizeTo($request, OutreachGate::VIEW);
+        $f = $request->validate($this->filterRules() + ['per_stage' => ['nullable', 'integer', 'min:1', 'max:'.self::BOARD_MAX_PER_STAGE]]);
+        $perStage = (int) ($f['per_stage'] ?? self::BOARD_PER_STAGE);
+
+        $counts = $this->filtered($actor, $f)->toBase()->select('stage')->selectRaw('count(*) as n')->groupBy('stage')->pluck('n', 'stage');
+
+        $columns = array_map(function (string $stage) use ($actor, $f, $counts, $perStage): array {
+            $count = (int) ($counts[$stage] ?? 0);
+            $items = $count === 0 ? collect() : $this->ordered($this->filtered($actor, $f)->where('stage', $stage)
+                ->with('country')->withCount('contacts'))->limit($perStage)->get();
+
+            return [
+                'stage' => $stage,
+                'count' => $count,
+                'next_stages' => Stage::nextFor($stage, Stage::VIA_UI),
+                'items' => $this->present->companyRows($items),
+            ];
+        }, Stage::all());
+
+        return response()->json(['columns' => $columns]);
+    }
+
+    /** @return array<string, array<int, mixed>> */
+    private function filterRules(): array
+    {
+        return [
+            'country' => ['nullable', 'string', 'size:2'],
+            'wave' => ['nullable', 'string', 'max:16'],
+            'industry' => ['nullable', Rule::in(CompanyService::INDUSTRIES)],
+            'tier' => ['nullable', Rule::in(['A', 'B', 'C'])],
+            'owner' => ['nullable', 'uuid'],
+            'source' => ['nullable', Rule::in(['claude', 'manual'])],
+            'q' => ['nullable', 'string', 'max:100'],
+        ];
+    }
+
+    /** @param  array<string, mixed>  $f */
+    private function filtered(Actor $actor, array $f): Builder
+    {
+        return $this->gate->scope(Company::query(), $actor)
             ->when($f['country'] ?? null, fn (Builder $q, string $v) => $q->where('country_code', strtoupper($v)))
             ->when($f['wave'] ?? null, fn (Builder $q, string $v) => $q->whereHas('country', fn (Builder $c) => $c->where('wave', $v)))
-            ->when($f['stage'] ?? null, fn (Builder $q, string $v) => $q->where('stage', $v))
+            ->when($f['industry'] ?? null, fn (Builder $q, string $v) => $q->where('industry', $v))
             ->when($f['tier'] ?? null, fn (Builder $q, string $v) => $q->where('tier', $v))
             ->when(($f['owner'] ?? null) && $this->gate->actorSeesAll($actor), fn (Builder $q) => $q->where('owner_user_id', $f['owner']))
             ->when($f['source'] ?? null, fn (Builder $q, string $v) => $q->where('created_via', $v === 'claude' ? Stage::VIA_MCP : Stage::VIA_UI))
             ->when($f['q'] ?? null, function (Builder $q, string $v): void {
                 $like = '%'.addcslashes($v, '%_\\').'%';
                 $q->where(fn (Builder $w) => $w->where('name', 'ilike', $like)->orWhere('domain', 'ilike', $like));
-            })
-            ->orderByDesc('icp_score')->orderByDesc('created_at');
+            });
+    }
 
-        $page = $query->paginate($this->perPage($request));
-
-        return response()->json([
-            'data' => $this->present->companyRows($page->getCollection()),
-            'meta' => $this->meta($page),
-        ]);
+    /** Best leads first (tier follows the score), then the most recently moved; the board and "load more" share it. */
+    private function ordered(Builder $q): Builder
+    {
+        return $q->orderByRaw('icp_score desc nulls last')->orderByRaw('stage_changed_at desc nulls last')
+            ->orderByDesc('created_at')->orderBy('id');
     }
 
     public function show(Request $request, string $id): JsonResponse

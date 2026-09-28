@@ -23,7 +23,7 @@ final class ApprovalService
 {
     public const BULK_MAX = 200;
 
-    private const APPROVABLE_TIERS = ['A', 'B'];
+    public const APPROVABLE_TIERS = ['A', 'B'];
 
     public function __construct(
         private readonly OutreachGate $gate,
