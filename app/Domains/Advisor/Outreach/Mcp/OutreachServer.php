@@ -43,6 +43,10 @@ use Laravel\Mcp\Server\Attributes\Version;
 
     Hunting: list_countries -> (research) upsert_country -> dedupe_check -> upsert_companies -> upsert_contact (verified email) -> set_stage verified. Use get_pipeline to pick work and get_stats for progress.
 
+    Lead quality: the ICP score (tier A/B/C) is computed only from the fields you send. A company sent with just name, domain and country scores 0 and lands in tier C. For every company fill employees, industry (enum), client_regions, languages and source (e.g. "Apollo"); add has_offshore_center and open_roles_6m when known. A verified decision-maker email adds the most points. Sending the same domain again fills missing fields and never creates a duplicate.
+
+    Credits: revealing an email in Apollo costs a paid credit; searching is free. Unless the user has given a budget for today, ask for one before revealing emails, and spend it on tier A/B companies first.
+
     Mail loop: mark_sanctions (OFAC/EU check; only clear companies are mailed) -> create_series (drafts, 1-3 letters) -> a person approves in the web UI -> the server sends. Revise rejected drafts with update_draft (list_approvals shows the reason). Read incoming mail with list_replies (unclassified=true) and get_thread, then classify_reply. Record opt-outs with mark_unsubscribed and meetings with save_meeting. get_company shows one lead in full; upsert_companies loads up to 50 leads per call.
 
     Rules enforced by the server (errors carry a machine `reason`):

@@ -14,7 +14,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
 #[Name('upsert_company')]
-#[Description('Create or update a lead (foreign IT company), matched by normalized domain. Companies from excluded or non-target countries are rejected (reason country_excluded / country_unknown). A domain owned by another advisor returns reason duplicate with the owner name. ICP score and tier are computed by the server; stage and owner cannot be set here. Setting sanctions_status=hit blocks the lead permanently.')]
+#[Description('Create or update a lead (foreign IT company), matched by normalized domain. Companies from excluded or non-target countries are rejected (reason country_excluded / country_unknown). A domain owned by another advisor returns reason duplicate with the owner name. ICP score and tier are computed by the server from employees, industry, has_offshore_center, open_roles_6m, client_regions and languages: fill all you know, or the lead scores 0 (tier C). Stage and owner cannot be set here. Setting sanctions_status=hit blocks the lead permanently.')]
 #[IsIdempotent]
 class UpsertCompany extends OutreachTool
 {
