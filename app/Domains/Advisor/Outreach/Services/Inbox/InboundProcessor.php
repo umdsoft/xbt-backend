@@ -46,6 +46,8 @@ final class InboundProcessor
 
     private const BOUNCE_RATE_LIMIT = 0.10;
 
+    private const OWN_SERVER_RETRY_HOURS = 6;
+
     /** Distinct providers refusing our server within 24 hours that stop sending (then our IP is the problem). */
     private const POLICY_BLOCK_PROVIDERS = 3;
 
@@ -108,6 +110,7 @@ final class InboundProcessor
             match (true) {
                 $mail->kind === 'reply' => $this->onReply($letter, $contact),
                 $mail->kind === 'unsubscribe' => $this->onUnsubscribe($letter, $contact),
+                $mail->isOwnServerRefusal() => $this->onOwnServerRefusal($letter, $mail),
                 $mail->isPolicyBlock() => $this->onPolicyBlock($letter, $mail),
                 $mail->isHardBounce() => $this->onHardBounce($letter, $contact, $mail),
                 default => null,
@@ -160,6 +163,27 @@ final class InboundProcessor
         }
         $this->stopSeries($letter, $contact, 'bounced');
         $this->checkBounceRate();
+    }
+
+    /**
+     * Our own server declined to deliver (e.g. it required TLS the receiver
+     * lacks): the recipient did nothing wrong, so the letter simply goes back
+     * to the queue and nobody is held or counted against the breaker.
+     */
+    private function onOwnServerRefusal(?Message $letter, InboundMail $mail): void
+    {
+        if ($letter === null || ! in_array($letter->status, self::AFTER_SEND, true)) {
+            return;
+        }
+
+        $letter->forceFill([
+            'status' => Message::APPROVED,
+            'scheduled_for' => now()->addHours(self::OWN_SERVER_RETRY_HOURS),
+            'last_error' => 'own_server:'.$mail->bounceStatus,
+        ])->save();
+        $this->audit->log(Actor::system(), 'message.requeued_own_server', 'message', $letter->id, [
+            'status' => $mail->bounceStatus, 'diagnostic' => $mail->bounceDiagnostic,
+        ]);
     }
 
     /**

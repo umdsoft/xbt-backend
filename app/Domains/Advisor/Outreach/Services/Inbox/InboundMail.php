@@ -32,6 +32,16 @@ final class InboundMail
         'abmelden', 'austragen', 'nicht mehr kontaktieren',              // de
     ];
 
+    /**
+     * Wording receivers use when they refuse our server's reputation, not the
+     * address or their own policy (Gmail, Microsoft S3150/5.7.606, DNSBLs).
+     */
+    private const IP_BLOCK_MARKERS = [
+        'not authorized to send', 'block list', 'blocklist', 'blacklist', 'spamhaus', 'reputation',
+        'banned sending ip', 'banned sender', 's3150', 'dnsbl', 'rbl', 'blocked using', 'is listed',
+        'listed at', 'spamcop', 'barracuda', 'sorbs', 'uceprotect', 'poor reputation', 'ip address is blocked',
+    ];
+
     private const AUTO_SUBJECT_PREFIXES = [
         'automatic reply', 'auto reply', 'autoreply', 'auto:', 'out of office', 'out of the office',
         'abwesenheitsnotiz', 'автоответ', 'otomatik yanıt', 'réponse automatique',
@@ -50,6 +60,7 @@ final class InboundMail
         public readonly string $kind,
         public readonly ?string $bounceRecipient = null,
         public readonly ?string $bounceStatus = null,
+        public readonly ?string $bounceDiagnostic = null,
     ) {}
 
     public static function parse(string $raw): self
@@ -65,9 +76,9 @@ final class InboundMail
         $text = Str::limit((string) ($m->getTextContent() ?? ''), self::BODY_LIMIT, '');
         $received = self::date($m->getHeaderValue('Date'));
 
-        [$bounceRecipient, $bounceStatus, $originalId] = self::dsn($m);
+        [$bounceRecipient, $bounceStatus, $originalId, $diagnostic] = self::dsn($m);
         if ($bounceStatus !== null) {
-            return new self($messageId, array_values(array_filter([$originalId, ...$refs])), $fromEmail, $subject, $text, $received, 'bounce', $bounceRecipient, $bounceStatus);
+            return new self($messageId, array_values(array_filter([$originalId, ...$refs])), $fromEmail, $subject, $text, $received, 'bounce', $bounceRecipient, $bounceStatus, $diagnostic);
         }
 
         $kind = match (true) {
@@ -85,12 +96,33 @@ final class InboundMail
     }
 
     /**
-     * The receiver refused our SERVER (IP reputation, blocklist, policy: 5.7.x),
-     * not the address — e.g. Gmail's "The IP you're using ... is not authorized".
+     * The receiver refused our SERVER's reputation (IP on a block list, not
+     * authorized, banned sender) — e.g. Gmail's "The IP you're using ... is not
+     * authorized". A 5.7.x alone is not enough: most 5.7.x are the recipient's
+     * own policy (SPF/DMARC settings, closed group mailboxes) or our own server.
      */
     public function isPolicyBlock(): bool
     {
-        return $this->kind === 'bounce' && str_starts_with((string) $this->bounceStatus, '5.7.');
+        return $this->kind === 'bounce'
+            && str_starts_with((string) $this->bounceStatus, '5.7.')
+            && ! $this->isOwnServerRefusal()
+            && Str::contains(strtolower($this->diagnosticText()), self::IP_BLOCK_MARKERS);
+    }
+
+    /**
+     * Our own mail server refused to hand the letter over (5.7.4: it requires
+     * TLS and the receiver offers none). Nothing is wrong with the recipient.
+     */
+    public function isOwnServerRefusal(): bool
+    {
+        return $this->kind === 'bounce'
+            && ((string) $this->bounceStatus === '5.7.4' || str_contains(strtolower($this->diagnosticText()), 'tls is required'));
+    }
+
+    /** Diagnostic-Code of the DSN, else the human part (Microsoft puts the details there). */
+    private function diagnosticText(): string
+    {
+        return (string) ($this->bounceDiagnostic ?? $this->text);
     }
 
     /** The address itself is dead (no such user/domain, mailbox disabled): the only bounces that mark a contact invalid. */
@@ -101,13 +133,14 @@ final class InboundMail
         return $this->kind === 'bounce' && (str_starts_with($status, '5.1.') || in_array($status, ['5.2.1', '5.4.4'], true));
     }
 
-    /** @return array{0: ?string, 1: ?string, 2: ?string} failed recipient, status, original Message-ID */
+    /** @return array{0: ?string, 1: ?string, 2: ?string, 3: ?string} failed recipient, status, original Message-ID, diagnostic */
     private static function dsn(Message $m): array
     {
         $isReport = str_contains(strtolower((string) $m->getHeaderValue('Content-Type')), 'report-type=delivery-status');
         $status = null;
         $recipient = null;
         $original = null;
+        $diagnostic = null;
 
         foreach ($m->getAllParts() as $part) {
             $type = strtolower($part->getContentType());
@@ -120,6 +153,10 @@ final class InboundMail
                 if (preg_match('/^(?:Final|Original)-Recipient:\s*rfc822;\s*<?([^\s>]+@[^\s>]+)>?/mi', $content, $r)) {
                     $recipient = strtolower($r[1]);
                 }
+                // May be folded over several lines (continuation lines start with whitespace).
+                if (preg_match('/^Diagnostic-Code:\s*(?:[a-z-]+;\s*)?(.+(?:\R[ \t].+)*)/mi', $content, $d)) {
+                    $diagnostic = mb_substr(trim((string) preg_replace('/\s+/', ' ', $d[1])), 0, 1000);
+                }
             }
 
             if (in_array($type, ['text/rfc822-headers', 'message/rfc822'], true)
@@ -128,7 +165,7 @@ final class InboundMail
             }
         }
 
-        return $isReport || $status !== null ? [$recipient, $status ?? '5.0.0', $original] : [null, null, null];
+        return $isReport || $status !== null ? [$recipient, $status ?? '5.0.0', $original, $diagnostic] : [null, null, null, null];
     }
 
     private static function isAutoReply(Message $m, string $subject): bool

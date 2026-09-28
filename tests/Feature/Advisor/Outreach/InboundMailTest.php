@@ -69,7 +69,10 @@ class InboundMailTest extends OutreachTestCase
         return implode("\r\n", $lines)."\r\n\r\n".$body."\r\n";
     }
 
-    private function dsn(string $failed, string $status, string $originalId): string
+    /** Gmail's real wording when it refuses our IP. */
+    private const IP_BLOCK = "550-5.7.1 [89.249.62.68] The IP you're using to send mail is not authorized to send email directly to our servers.";
+
+    private function dsn(string $failed, string $status, string $originalId, ?string $diagnostic = null): string
     {
         $b = 'b'.Str::random(8);
 
@@ -82,6 +85,7 @@ class InboundMailTest extends OutreachTestCase
             '', '--'.$b, 'Content-Type: text/plain', '', 'Delivery failed.',
             '--'.$b, 'Content-Type: message/delivery-status', '',
             'Reporting-MTA: dns; mx.client.test', '', 'Final-Recipient: rfc822; '.$failed, 'Action: failed', 'Status: '.$status,
+            ...($diagnostic !== null ? ['Diagnostic-Code: smtp; '.$diagnostic] : []),
             '--'.$b, 'Content-Type: text/rfc822-headers', '', 'Message-ID: <'.$originalId.'>', 'Subject: Delivery center in Khorezm',
             '--'.$b.'--', '',
         ]);
@@ -226,7 +230,7 @@ class InboundMailTest extends OutreachTestCase
         // Gmail's "550 5.7.1 The IP you're using ... is not authorized" rejects OUR server, not the address.
         [$first, $second] = $this->sentSeries();
 
-        $this->process($this->dsn($first->contact->email, '5.7.1', $first->message_id_header));
+        $this->process($this->dsn($first->contact->email, '5.7.1', $first->message_id_header, self::IP_BLOCK));
 
         $letter = $first->fresh();
         $this->assertSame(Message::APPROVED, $letter->status, 'back in the queue');
@@ -255,8 +259,8 @@ class InboundMailTest extends OutreachTestCase
         [$a] = $this->sentSeries('ms-'.Str::lower(Str::random(6)).'.test');
         [$b] = $this->sentSeries('ms-'.Str::lower(Str::random(6)).'.test');
 
-        $this->process($this->dsn($a->contact->email, '5.7.1', $a->message_id_header));
-        $this->process($this->dsn($b->contact->email, '5.7.1', $b->message_id_header));
+        $this->process($this->dsn($a->contact->email, '5.7.1', $a->message_id_header, self::IP_BLOCK));
+        $this->process($this->dsn($b->contact->email, '5.7.1', $b->message_id_header, self::IP_BLOCK));
 
         $this->assertNull(app(SendControl::class)->stopReason(), 'one provider blocking us never stops everything');
         $this->assertArrayHasKey('outlook.com', app(ProviderHolds::class)->active(now()));
@@ -265,13 +269,54 @@ class InboundMailTest extends OutreachTestCase
         $this->assertFalse($providers->isHeld('ceo@selfhosted.test'));
     }
 
+    public function test_our_own_server_refusing_tls_less_hosts_requeues_without_blaming_anyone(): void
+    {
+        // 2026-09-28: our Mailcow enforced outbound TLS and bounced two .by hosts itself (5.7.4).
+        [$first, $second] = $this->sentSeries();
+
+        $this->process($this->dsn($first->contact->email, '5.7.4', $first->message_id_header, 'TLS is required, but was not offered by host mail.st.by[178.124.146.43]'));
+
+        $letter = $first->fresh();
+        $this->assertSame(Message::APPROVED, $letter->status, 'retried, nothing wrong with the recipient');
+        $this->assertStringStartsWith('own_server:5.7.4', (string) $letter->last_error);
+        $this->assertSame([], app(ProviderHolds::class)->active(now()), 'no provider is held');
+        $this->assertSame('verified', $first->contact->fresh()->email_status);
+        $this->assertSame(Message::APPROVED, $second->fresh()->status);
+    }
+
+    public function test_a_recipients_own_policy_rejection_is_set_aside_not_a_provider_block(): void
+    {
+        // 2026-09-28: one Microsoft 365 tenant rejected SPF (5.7.23); that is not Microsoft blocking us.
+        [$first] = $this->sentSeries('ms-'.Str::lower(Str::random(6)).'.test');
+
+        $this->process($this->dsn($first->contact->email, '5.7.23', $first->message_id_header,
+            '550 5.7.23 The message was rejected because of Sender Policy Framework violation'));
+
+        $this->assertSame(Message::BOUNCED, $first->fresh()->status, 'set aside');
+        $this->assertSame([], app(ProviderHolds::class)->active(now()), 'outlook.com stays open');
+        $this->assertSame('verified', $first->contact->fresh()->email_status);
+        $this->assertFalse(app(RecipientProvider::class)->isHeld('ceo@ms-other.test'));
+    }
+
+    public function test_the_28_september_trio_does_not_stop_sending(): void
+    {
+        foreach (['5.7.4' => 'TLS is required, but was not offered by host mail.st.by', '5.7.23' => '550 5.7.23 SPF violation'] as $status => $diag) {
+            foreach (range(1, 2) as $_) {
+                [$letter] = $this->sentSeries();
+                $this->process($this->dsn($letter->contact->email, $status, $letter->message_id_header, $diag));
+            }
+        }
+
+        $this->assertNull(app(SendControl::class)->stopReason());
+    }
+
     public function test_blocks_from_three_different_providers_stop_sending_for_a_person_to_check(): void
     {
         // Three unrelated receivers refusing us means our own IP is the problem.
         foreach (range(1, 3) as $i) {
             $this->assertNull(app(SendControl::class)->stopReason(), "still sending before block {$i}");
             [$letter] = $this->sentSeries();
-            $this->process($this->dsn($letter->contact->email, '5.7.1', $letter->message_id_header));
+            $this->process($this->dsn($letter->contact->email, '5.7.1', $letter->message_id_header, self::IP_BLOCK));
         }
 
         $this->assertSame(SendControl::BREAKER, app(SendControl::class)->stopReason());
