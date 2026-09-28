@@ -10,8 +10,10 @@ use App\Domains\Advisor\Outreach\Models\Country;
 use App\Domains\Advisor\Outreach\Services\CountryService;
 use App\Domains\Advisor\Outreach\Services\OutreachGate;
 use App\Domains\Advisor\Outreach\Services\StatsService;
+use App\Domains\Advisor\Outreach\Services\StatsTimeline;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 
 /** Countries, advisors (owner picker) and funnel statistics. */
 class ReferenceController extends OutreachController
@@ -63,6 +65,15 @@ class ReferenceController extends OutreachController
                     'district_name' => $a->district?->name,
                 ])->values()->all(),
         ]);
+    }
+
+    /** Daily dynamics for the statistics charts (Tashkent days). */
+    public function daily(Request $request, StatsTimeline $timeline): JsonResponse
+    {
+        $actor = $this->authorizeTo($request, OutreachGate::VIEW);
+        $days = (int) ($request->validate(['days' => ['nullable', 'integer', 'min:1', 'max:'.StatsTimeline::MAX_DAYS]])['days'] ?? 30);
+
+        return response()->json($timeline->daily($actor, $days, Carbon::now()));
     }
 
     public function stats(Request $request): JsonResponse

@@ -30,6 +30,7 @@ Route::middleware(['auth:sanctum', 'advisor'])
         Route::post('/countries', [ReferenceController::class, 'saveCountry'])->name('countries.save');
         Route::get('/advisors', [ReferenceController::class, 'advisors'])->name('advisors');
         Route::get('/stats', [ReferenceController::class, 'stats'])->name('stats');
+        Route::get('/stats/daily', [ReferenceController::class, 'daily'])->name('stats.daily');
 
         Route::get('/companies', [CompanyController::class, 'index'])->name('companies.index');
         Route::get('/companies/board', [CompanyController::class, 'board'])->name('companies.board');   // before {id}
