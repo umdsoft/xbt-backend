@@ -40,10 +40,10 @@ final class SenderPool
             ->count();
     }
 
-    /** Remember when this mailbox may send again (random human-like gap). */
+    /** Remember when this mailbox may send again (random human-like gap, SendPace). */
     public function markUsed(Sender $sender, Carbon $now): void
     {
-        $gap = random_int((int) config('outreach.send.spacing_min', 180), (int) config('outreach.send.spacing_max', 420));
+        $gap = app(SendPace::class)->gapSeconds($now);
         Cache::put($this->restKey($sender), $now->copy()->addSeconds($gap)->getTimestamp(), 86400);
     }
 

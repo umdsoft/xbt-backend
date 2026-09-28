@@ -77,8 +77,8 @@ final class SendDispatcher
      */
     private function hourlyRoom(Carbon $now): ?int
     {
-        $cap = (int) config('outreach.send.hourly_cap', 0);
-        if ($cap <= 0) {
+        $cap = app(SendPace::class)->hourlyCap($now);
+        if ($cap === null) {
             return null;
         }
 
