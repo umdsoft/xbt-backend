@@ -34,7 +34,7 @@ class UpdateDraft extends OutreachTool
         return [
             'message_id' => $schema->string()->required(),
             'subject' => $schema->string()->min(3)->max(SeriesService::SUBJECT_MAX),
-            'body' => $schema->string()->min(20)->max(SeriesService::BODY_MAX),
+            'body' => $schema->string()->min(20)->max(SeriesService::BODY_MAX)->description(CreateSeries::BODY_RULE),
         ];
     }
 }
