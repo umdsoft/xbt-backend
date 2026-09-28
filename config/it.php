@@ -70,7 +70,8 @@ return [
         // served by Nuxt as /img/{file}-{width}.{ext}.
         'static_prefix' => env('IT_STATIC_IMG_PREFIX', '/img'),
         'static_widths' => [640, 1280, 1920],
-        / Livewire temporary uploads are capped at 12 MB by default./n        /x27max_upload_kb/x27 => 10240,
+        // Livewire temporary uploads are capped at 12 MB by default.
+        'max_upload_kb' => 10240,
     ],
 
     // Local-only dev accounts (ItDevSeeder). Generated when empty.
