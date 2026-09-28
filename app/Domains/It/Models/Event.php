@@ -58,14 +58,36 @@ class Event extends ItModel
      */
     public function galleryAssets(): Collection
     {
-        $ids = array_values(array_filter(array_map('intval', (array) ($this->gallery ?? []))));
+        $ids = $this->galleryIds();
         if ($ids === []) {
             return collect();
         }
 
-        $assets = MediaAsset::query()->published()->whereIn('id', $ids)->get()->keyBy('id');
+        $assets = $this->relationLoaded('galleryAssets')
+            ? $this->getRelation('galleryAssets')
+            : MediaAsset::query()->published()->whereIn('id', $ids)->get()->keyBy('id');
 
         return collect($ids)->map(fn (int $id) => $assets->get($id))->filter()->values();
+    }
+
+    /** @return list<int> */
+    public function galleryIds(): array
+    {
+        return array_values(array_filter(array_map('intval', (array) ($this->gallery ?? []))));
+    }
+
+    /**
+     * One query for the galleries of many events (public list).
+     *
+     * @param  iterable<Event>  $events
+     */
+    public static function preloadGalleries(iterable $events): void
+    {
+        $events = collect($events);
+        $ids = $events->flatMap(fn (Event $e): array => $e->galleryIds())->unique()->values()->all();
+        $assets = $ids === [] ? collect() : MediaAsset::query()->published()->whereIn('id', $ids)->get()->keyBy('id');
+
+        $events->each(fn (Event $e) => $e->setRelation('galleryAssets', $assets));
     }
 
     /** @return list<string> */

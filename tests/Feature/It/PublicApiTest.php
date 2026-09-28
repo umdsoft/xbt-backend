@@ -217,6 +217,24 @@ final class PublicApiTest extends ItTestCase
         $this->getJson('/api/it/public/events/t-missing-'.$tag)->assertNotFound();
     }
 
+    public function test_event_gallery_keeps_order_and_hides_unpublished_media(): void
+    {
+        $make = fn (string $status): MediaAsset => MediaAsset::query()->create([
+            'disk' => MediaAsset::DISK_STATIC, 'path' => 'g-'.Str::random(5), 'width' => 640, 'author' => 'A',
+            'license' => 'client', 'status' => $status,
+        ]);
+        [$a, $b, $hidden] = [$make(ContentStatus::PUBLISHED), $make(ContentStatus::PUBLISHED), $make(ContentStatus::DRAFT)];
+        $event = Event::query()->create([
+            'slug' => 't-gal-'.Str::lower(Str::random(6)), 'title' => ['en' => 'G'], 'starts_at' => now()->addDay(),
+            'gallery' => [$b->id, $hidden->id, $a->id], 'status' => ContentStatus::PUBLISHED,
+        ]);
+
+        $item = collect($this->getJson('/api/it/public/events')->json('data'))->firstWhere('slug', $event->slug);
+
+        $this->assertSame([$b->id, $a->id], array_column($item['gallery'], 'id'));
+        $this->assertSame([$b->id, $a->id], array_column($this->getJson('/api/it/public/events/'.$event->slug)->json('gallery'), 'id'));
+    }
+
     public function test_news_pagination_hides_scheduled_posts(): void
     {
         $tag = Str::lower(Str::random(6));

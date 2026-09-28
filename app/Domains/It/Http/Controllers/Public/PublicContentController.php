@@ -225,6 +225,7 @@ final class PublicContentController
 
         return $this->collection($request, 'events', $filters, function (PublicPresenter $p) use ($when): array {
             $all = Event::query()->published()->with('cover')->orderBy('starts_at')->orderBy('id')->get();
+            Event::preloadGalleries($all);
             $now = now();
             $isPast = static fn (Event $e): bool => ($e->ends_at ?? $e->starts_at)->lt($now);
 
