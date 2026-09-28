@@ -1,0 +1,77 @@
+<?php
+
+declare(strict_types=1);
+
+/*
+ * IT investment portal (it.digital-xorazm.uz) — app/Domains/It.
+ * Contract: it-digital-xorazm/docs/API-CONTRACT.md.
+ */
+
+$isDevEnv = in_array(env('APP_ENV'), ['local', 'testing'], true);
+
+return [
+
+    // Filament CMS path on the same host (nginx must proxy it to the platform).
+    'admin_path' => env('IT_ADMIN_PATH', 'it-admin'),
+
+    // Supported content locales; `en` is the fallback for every translatable field.
+    'locales' => ['en', 'ru', 'uz'],
+
+    'public' => [
+        // Server-side cache TTL of a rendered public payload (seconds). Entries
+        // are keyed by a content version that every CMS write bumps.
+        'cache_ttl' => (int) env('IT_PUBLIC_CACHE_TTL', 3600),
+        // Browser/CDN cache (Cache-Control: public, max-age=...).
+        'max_age' => 60,
+        // Read throttle per client IP.
+        'per_minute' => (int) env('IT_PUBLIC_PER_MINUTE', 120),
+        'news_per_page' => 12,
+    ],
+
+    'leads' => [
+        'per_minute_ip' => 5,
+        'per_day_ip' => 20,
+        'per_day_email' => 3,
+    ],
+
+    // Cloudflare Turnstile. Local/testing default to Cloudflare's documented
+    // always-pass test secret; production without a secret fails closed.
+    'turnstile' => [
+        'secret' => env('IT_TURNSTILE_SECRET', $isDevEnv ? '1x0000000000000000000000000000000AA' : null),
+        'verify_url' => 'https://challenges.cloudflare.com/turnstile/v0/siteverify',
+        'timeout' => 5,
+    ],
+
+    // Lead -> Outreach CRM (advisor domain, in-process). Off by default.
+    'crm' => [
+        'forward_leads' => (bool) env('IT_FORWARD_LEADS_TO_CRM', false),
+        // Advisor (auth.users.login) who owns companies created from web leads.
+        // outreach_companies.owner_user_id is NOT NULL, so this is required
+        // when forwarding is on.
+        'owner_login' => env('IT_CRM_OWNER_LOGIN'),
+    ],
+
+    // Backend -> Nuxt cache revalidation webhook. Empty URL = no-op.
+    'revalidate' => [
+        'url' => env('IT_NUXT_REVALIDATE_URL'),
+        'secret' => env('IT_REVALIDATE_SECRET'),
+        'debounce_seconds' => 5,
+        'timeout' => 5,
+    ],
+
+    'media' => [
+        // CMS uploads (disk registered at runtime by ItServiceProvider).
+        'disk' => 'it_public',
+        'root' => storage_path('app/public/it'),
+        'url' => rtrim((string) env('APP_URL', 'http://localhost'), '/').'/storage/it',
+        // Seed images live in the frontend repo (apps/web/public/img) and are
+        // served by Nuxt as /img/{file}-{width}.{ext}.
+        'static_prefix' => env('IT_STATIC_IMG_PREFIX', '/img'),
+        'static_widths' => [640, 1280, 1920],
+        'max_upload_kb' => 15360,
+    ],
+
+    // Local-only dev accounts (ItDevSeeder). Generated when empty.
+    'seed_password' => env('IT_SEED_PASSWORD'),
+
+];
