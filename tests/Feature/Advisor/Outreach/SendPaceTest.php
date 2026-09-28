@@ -62,6 +62,21 @@ class SendPaceTest extends OutreachTestCase
         $this->assertSame(120, $pace->hourlyCap($this->now));
     }
 
+    public function test_warm_up_steps_can_be_shorter_than_a_week(): void
+    {
+        // Owner 2026-09-28: 1000 a day from 10 October, so 3-day steps.
+        config(['outreach.send.warmup' => [100, 300, 500, 700], 'outreach.send.warmup_step_days' => 3]);
+        $box = $this->mailbox('2026-09-28');
+        $cap = fn (string $day): int => $box->capOn(Carbon::parse($day, 'Asia/Tashkent'));
+
+        $this->assertSame(100, $cap('2026-09-30'));
+        $this->assertSame(300, $cap('2026-10-01'));
+        $this->assertSame(500, $cap('2026-10-06'));
+        $this->assertSame(700, $cap('2026-10-09'));
+        $this->assertSame(1000, $cap('2026-10-10'));
+        $this->assertSame(1000, $cap('2026-10-12'));
+    }
+
     public function test_gap_between_letters_matches_the_hourly_pace(): void
     {
         $this->mailbox('2026-09-29');                           // 300/day -> 36 an hour -> 100 s average

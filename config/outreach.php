@@ -47,6 +47,9 @@ return [
         // after the ramp each mailbox uses its own daily_cap_max.
         'warmup' => array_map('intval', explode(',', (string) env('OUTREACH_SEND_WARMUP', '10,20,30'))),
 
+        // Days per warm-up step (7 = the ramp above moves weekly).
+        'warmup_step_days' => (int) env('OUTREACH_SEND_WARMUP_STEP_DAYS', 7),
+
         // Daily counters reset at midnight in this zone.
         'cap_timezone' => env('OUTREACH_SEND_CAP_TIMEZONE', 'Asia/Tashkent'),
 

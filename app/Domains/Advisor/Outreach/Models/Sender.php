@@ -66,9 +66,10 @@ class Sender extends Model
             return 0;
         }
 
-        $week = intdiv((int) $start->diffInDays($today), 7);
+        // One ramp step per `warmup_step_days` days (a week by default).
+        $step = intdiv((int) $start->diffInDays($today), max(1, (int) config('outreach.send.warmup_step_days', 7)));
 
-        return min($this->daily_cap_max, (int) ($ramp[$week] ?? $this->daily_cap_max));
+        return min($this->daily_cap_max, (int) ($ramp[$step] ?? $this->daily_cap_max));
     }
 
     /**
