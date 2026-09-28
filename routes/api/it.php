@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use App\Domains\It\Http\Controllers\LeadController;
 use App\Domains\It\Http\Controllers\Public\PublicContentController;
 use Illuminate\Support\Facades\Route;
 use Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful;
@@ -39,4 +40,7 @@ Route::prefix('it')
                 Route::get('/credits', 'credits')->name('credits');
             });
 
+        Route::post('/leads', [LeadController::class, 'store'])
+            ->middleware('throttle:it-leads')
+            ->name('leads.store');
     });
