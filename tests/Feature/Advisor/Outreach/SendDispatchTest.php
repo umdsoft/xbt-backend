@@ -132,7 +132,7 @@ class SendDispatchTest extends OutreachTestCase
         $this->assertStringContainsString('/api/outreach/unsubscribe/'.$m->contact_id, $headers->get('List-Unsubscribe')->getBodyAsString());
         $this->assertSame('List-Unsubscribe=One-Click', $headers->get('List-Unsubscribe-Post')->getBodyAsString());
         $this->assertStringContainsString('Khorezm Regional Government', $email->getTextBody());
-        $this->assertStringContainsString('unsubscribe', $email->getTextBody());
+        $this->assertStringContainsString('simply reply', $email->getTextBody(), 'reply-to-decline sentence; the one-click link is only in the header');
 
         $fresh = $m->fresh();
         $this->assertSame(Message::SENT, $fresh->status);

@@ -116,17 +116,19 @@ class LetterHtmlTest extends OutreachTestCase
     {
         /** @var Email $email */
         [$m, $email] = $this->sendOne(['body' => "Dear Jane,\n\nWe would like to invite you.\n\nKind regards"]);
-        $url = $this->unsubscribeUrl($m);
 
         $this->assertStringContainsString('multipart/alternative', $email->toString());
 
-        // Plain text: the original English opt-out sentence; the signature adds the contact email.
+        // Plain text: body, signature with the contact email, then the reply-to-decline sentence (no link).
         $this->assertSame(
             "Dear Jane,\n\nWe would like to invite you.\n\nKind regards\n\n--\n"
             ."Test Sender\nAdvisor to the Governor\nKhorezm Regional Government\n1 Al-Khorezmi St, Urgench\n".self::SENDER
-            ."\n\nIf you would rather not hear from us again: {$url}\n",
+            ."\n\n".LetterLabels::for('en')['reply_opt_out']."\n",
             $email->getTextBody(),
         );
+        // Owner decision 2026-09-28: no unsubscribe link in the letter; one-click stays in the List-Unsubscribe header.
+        $this->assertStringNotContainsString($this->unsubscribeUrl($m), (string) $email->getTextBody());
+        $this->assertStringNotContainsString('/outreach/unsubscribe/', (string) $email->getHtmlBody());
 
         $html = (string) $email->getHtmlBody();
         $this->assertStringContainsString('>Dear Jane,</p>', $html);
@@ -164,7 +166,7 @@ class LetterHtmlTest extends OutreachTestCase
         $this->assertStringContainsString('<a href="mailto:'.self::SENDER.'"', $html);
         $this->assertStringContainsString('<a href="https://khorezm.uz" style="color:#1a4f8b;text-decoration:none;">khorezm.uz</a>', $html);
         $this->assertStringContainsString('Khorezm Regional Government · 1 Al-Khorezmi St, Urgench', $visible);
-        $this->assertStringContainsString('href="'.e($this->unsubscribeUrl($m)).'"', $html);
+        $this->assertStringContainsString(e(LetterLabels::for('en')['reply_opt_out']), $html);
         $this->assertStringContainsString(e(LetterLabels::for('en')['why']), $html);
 
         $this->assertSame('Test Sender', $email->getFrom()[0]->getName(), 'From shows the configured person');
@@ -236,20 +238,20 @@ class LetterHtmlTest extends OutreachTestCase
 
     public function test_labels_follow_the_letter_language_with_an_english_fallback(): void
     {
-        [$m, $german] = $this->sendOne(['language' => 'de']);
+        [, $german] = $this->sendOne(['language' => 'de']);
         $html = (string) $german->getHtmlBody();
         $this->assertStringContainsString('<html lang="de"', $html);
-        $this->assertStringContainsString(e(LetterLabels::for('de')['unsubscribe_link']), $html);
+        $this->assertStringContainsString(e(LetterLabels::for('de')['reply_opt_out']), $html);
         $this->assertStringContainsString(e(LetterLabels::for('de')['country']), $html);
-        // The plain-text opt-out sentence is localized as well.
-        $this->assertStringEndsWith(LetterLabels::for('de')['text_unsubscribe'].' '.$this->unsubscribeUrl($m)."\n", (string) $german->getTextBody());
+        // The plain-text reply-to-decline sentence is localized as well.
+        $this->assertStringEndsWith(LetterLabels::for('de')['reply_opt_out']."\n", (string) $german->getTextBody());
 
         Cache::flush();
         [, $unknown] = $this->sendOne(['language' => 'pt-BR']);
         $html = (string) $unknown->getHtmlBody();
         $this->assertStringContainsString('<html lang="pt"', $html);
-        $this->assertStringContainsString(e(LetterLabels::for('en')['unsubscribe_link']), $html);
-        $this->assertStringContainsString('If you would rather not hear from us again: ', (string) $unknown->getTextBody());
+        $this->assertStringContainsString(e(LetterLabels::for('en')['reply_opt_out']), $html);
+        $this->assertStringEndsWith(LetterLabels::for('en')['reply_opt_out']."\n", (string) $unknown->getTextBody());
 
         $this->assertSame('ru', LetterLabels::primary('RU_ru'));
         $this->assertSame(LetterLabels::for('tr'), LetterLabels::for('tr-TR'));

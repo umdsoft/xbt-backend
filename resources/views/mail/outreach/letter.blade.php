@@ -104,7 +104,7 @@
 <td align="center" class="xz-pad" style="padding:24px 40px 8px 40px;{{ $sans }}font-size:12px;line-height:18px;color:#6b7480;text-align:center;">
     <p style="margin:0 0 6px 0;{{ $sans }}font-size:12px;line-height:18px;color:#6b7480;text-align:center;">{{ $identity['organization'] }} · {{ $identity['address'] }}</p>
     <p style="margin:0 0 6px 0;{{ $sans }}font-size:12px;line-height:18px;color:#6b7480;text-align:center;">{{ $labels['why'] }}</p>
-    <p style="margin:0;{{ $sans }}font-size:12px;line-height:18px;color:#6b7480;text-align:center;">{{ $labels['unsubscribe_text'] }} <a href="{{ $unsubscribeUrl }}" style="color:#1b2f4b;text-decoration:underline;">{{ $labels['unsubscribe_link'] }}</a></p>
+    <p style="margin:0;{{ $sans }}font-size:12px;line-height:18px;color:#6b7480;text-align:center;">{{ $labels['reply_opt_out'] }}</p>
 </td>
 </tr>
 </table>

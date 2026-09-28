@@ -153,7 +153,7 @@ Seriya: 0-, 4- va 10-kunlar. Javob kelishi bilan qolgan xatlar `cancelled` bo'la
 
 **Har bir xatda bo'lishi shart:**
 - `List-Unsubscribe` va `List-Unsubscribe-Post` sarlavhalari (RFC 8058, bir bosishda obunadan chiqish);
-- tanada obunadan chiqish havolasi;
+- tanada rad etish yo'li: havola emas, insoniy jumla — "dolzarb bo'lmasa, 'no thanks' deb javob yozing, boshqa yozmaymiz" (egasi qarori 2026-09-28; har qanday javob seriyani to'xtatadi, bir bosishli chiqish sarlavhada qoladi);
 - haqiqiy ism, lavozim, hokimlik nomi va manzil.
 
 Qaytgan xatlar (bounce) ushlanadi, kontakt `invalid` deb belgilanadi. Ichki maqsad — qaytgan xatlar 2% dan past bo'lishi.

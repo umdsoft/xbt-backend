@@ -23,30 +23,31 @@ use Illuminate\Support\Facades\URL;
  */
 final class LetterComposer
 {
-    /** Signed one-click unsubscribe URL; also used in the List-Unsubscribe header. */
+    /**
+     * Signed one-click unsubscribe URL for the List-Unsubscribe header (RFC 8058):
+     * mail clients show it as their own "Unsubscribe" button. The letter itself
+     * carries no link, only a reply-to-decline sentence (owner decision 2026-09-28).
+     */
     public function unsubscribeUrl(Message $message): string
     {
         return URL::signedRoute('api.outreach.unsubscribe', ['contact' => $message->contact_id]);
     }
 
-    /**
-     * Body + signature + opt-out sentence in the letter's language (English:
-     * the original wording) + the unsubscribe URL (SPEC §4.3).
-     */
-    public function text(Message $message, string $unsubscribeUrl, ?string $contactEmail): string
+    /** Body + signature + the reply-to-decline sentence in the letter's language. */
+    public function text(Message $message, ?string $contactEmail): string
     {
         $id = SenderIdentity::current();
         $contact = implode(' · ', array_filter([(string) $contactEmail, $id['phone'], $id['website']]));
         $signature = implode("\n", array_filter([$id['name'], $id['title'], $id['organization'], $id['address'], $contact]));
 
         return rtrim((string) $message->body)."\n\n--\n".$signature
-            ."\n\n".LetterLabels::for($message->language)['text_unsubscribe'].' '.$unsubscribeUrl."\n";
+            ."\n\n".LetterLabels::for($message->language)['reply_opt_out']."\n";
     }
 
     /**
      * @throws \InvalidArgumentException when subject or body is not valid UTF-8
      */
-    public function html(Message $message, string $unsubscribeUrl, ?string $contactEmail): string
+    public function html(Message $message, ?string $contactEmail): string
     {
         LetterBody::assertUtf8((string) $message->subject, 'subject');
         $id = SenderIdentity::current();
@@ -60,18 +61,13 @@ final class LetterComposer
             'identity' => $id,
             'contactEmail' => (string) $contactEmail,
             'websiteLabel' => (string) preg_replace('~^https?://~i', '', rtrim($id['website'], '/')),
-            'unsubscribeUrl' => $unsubscribeUrl,
         ])->render();
     }
 
-    /**
-     * What the recipient would see, for approvers: a sample unsubscribe link
-     * (unsigned, it cannot unsubscribe anyone) and the contact email of the
-     * mailbox that sent or would send the letter.
-     */
+    /** What the recipient would see, for approvers, with the contact email of the mailbox that sent or would send it. */
     public function preview(Message $message): string
     {
-        return $this->html($message, route('api.outreach.unsubscribe', ['contact' => 'preview']), $this->previewSender($message));
+        return $this->html($message, $this->previewSender($message));
     }
 
     private function previewSender(Message $message): ?string

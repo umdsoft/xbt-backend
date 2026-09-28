@@ -61,8 +61,8 @@ final class LetterSender
         try {
             $unsubscribeUrl = $this->letters->unsubscribeUrl($message);
             $bodies = [
-                'html' => new HtmlString($this->letters->html($message, $unsubscribeUrl, $sender->email)),
-                'raw' => $this->letters->text($message, $unsubscribeUrl, $sender->email),
+                'html' => new HtmlString($this->letters->html($message, $sender->email)),
+                'raw' => $this->letters->text($message, $sender->email),
             ];
         } catch (Throwable $e) {
             report($e);

@@ -48,8 +48,9 @@ class LetterPreviewTest extends OutreachTestCase
         $this->assertStringNotContainsString('<script>', $html);
         $this->assertStringContainsString('<a href="https://khorezm.example" ', $html);
         $this->assertStringContainsString('Jane Official', $html);
-        // Sample link: the real unsubscribe URL shape, unsigned, so it cannot unsubscribe anyone.
-        $this->assertStringContainsString('/api/outreach/unsubscribe/preview"', $html);
+        // The letter carries no unsubscribe link (one-click lives in the header), so neither does the preview.
+        $this->assertStringNotContainsString('/outreach/unsubscribe/', $html);
+        $this->assertStringContainsString('simply reply', $html);
         $this->assertStringNotContainsString($m->contact_id, $html);
         $this->assertStringNotContainsString('signature=', $html);
     }
