@@ -201,7 +201,8 @@ final class SendDispatcher
         return Message::query()->with('contact.company.country')
             ->where('status', Message::APPROVED)
             ->where(fn (Builder $q) => $q->whereNull('scheduled_for')->orWhere('scheduled_for', '<=', $now->format('Y-m-d H:i:sP')))
-            ->orderBy('approved_at')->orderBy('sequence_step')
+            // A bulk approval gives many letters the same approved_at: the id keeps the order stable.
+            ->orderBy('approved_at')->orderBy('sequence_step')->orderBy('id')
             ->limit($limit)->get();
     }
 
