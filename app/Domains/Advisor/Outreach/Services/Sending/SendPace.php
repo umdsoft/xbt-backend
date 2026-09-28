@@ -27,8 +27,6 @@ class SendPace
 {
     public const MIN_AUTO_HOURLY = 20;
 
-    private const HEADROOM = 1.2;
-
     private const JITTER = 0.3;
 
     public function hourlyCap(Carbon $now): ?int
@@ -36,9 +34,15 @@ class SendPace
         $setting = strtolower(trim((string) config('outreach.send.hourly_cap', '0')));
 
         if ($setting === 'auto') {
-            $hours = max(1, (int) config('outreach.send.window_end_hour', 16) - (int) config('outreach.send.window_start_hour', 9));
+            $hours = (bool) config('outreach.send.always_open', false)
+                ? 24
+                : max(1, (int) config('outreach.send.window_end_hour', 16) - (int) config('outreach.send.window_start_hour', 9));
 
-            return max(self::MIN_AUTO_HOURLY, (int) ceil($this->dailyCapacity($now) / $hours * self::HEADROOM));
+            // ceil(daily / hours × 1.2) in integers (6/5), so 1000 over 24 h is exactly 50.
+            $numerator = $this->dailyCapacity($now) * 6;
+            $denominator = $hours * 5;
+
+            return max(self::MIN_AUTO_HOURLY, intdiv($numerator + $denominator - 1, $denominator));
         }
 
         $cap = (int) $setting;

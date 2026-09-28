@@ -6,6 +6,7 @@ namespace Tests\Feature\Advisor\Outreach;
 
 use App\Domains\Advisor\Outreach\Models\Sender;
 use App\Domains\Advisor\Outreach\Services\Sending\SendPace;
+use App\Domains\Advisor\Outreach\Services\Sending\SendWindow;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 
@@ -75,6 +76,20 @@ class SendPaceTest extends OutreachTestCase
         $this->assertSame(700, $cap('2026-10-09'));
         $this->assertSame(1000, $cap('2026-10-10'));
         $this->assertSame(1000, $cap('2026-10-12'));
+    }
+
+    public function test_always_open_sends_around_the_clock_and_spreads_over_24_hours(): void
+    {
+        // Owner 2026-09-28: no weekends or business hours, 24/7 by our time.
+        config(['outreach.send.always_open' => true]);
+        $this->mailbox('2026-09-01');                            // 1000 a day
+
+        $sundayNight = Carbon::parse('2026-10-11 03:00', 'Europe/Istanbul');
+        $this->assertTrue(app(SendWindow::class)->isOpen('Europe/Istanbul', $sundayNight));
+        $this->assertSame(50, app(SendPace::class)->hourlyCap($this->now), '1000 over 24 h, 20% headroom');
+
+        config(['outreach.send.always_open' => false]);
+        $this->assertFalse(app(SendWindow::class)->isOpen('Europe/Istanbul', $sundayNight));
     }
 
     public function test_gap_between_letters_matches_the_hourly_pace(): void

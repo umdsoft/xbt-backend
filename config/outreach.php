@@ -53,6 +53,9 @@ return [
         // Daily counters reset at midnight in this zone.
         'cap_timezone' => env('OUTREACH_SEND_CAP_TIMEZONE', 'Asia/Tashkent'),
 
+        // true = send around the clock every day, ignoring the business-hours window below.
+        'always_open' => (bool) env('OUTREACH_SEND_ALWAYS_OPEN', false),
+
         // Recipient's business hours (recipient country's time zone), Mon–Fri.
         'window_start_hour' => (int) env('OUTREACH_SEND_WINDOW_START', 9),
         'window_end_hour' => (int) env('OUTREACH_SEND_WINDOW_END', 16),
