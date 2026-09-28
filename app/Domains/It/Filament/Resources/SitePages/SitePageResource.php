@@ -17,7 +17,6 @@ use App\Domains\It\Support\ContentStatus;
 use BackedEnum;
 use Filament\Actions\EditAction;
 use Filament\Actions\ViewAction;
-use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Grid;
@@ -54,11 +53,12 @@ final class SitePageResource extends Resource
                     ->regex('/^[a-z0-9-]+$/')
                     ->unique(ignoreRecord: true)
                     ->datalist(Page::SLUGS),
-                Select::make('og_image_key')
-                    ->label('Social (OG) image')
-                    ->options(static fn (): array => SectionDataSchema::imageKeys())
-                    ->searchable()
-                    ->nullable(),
+                TextInput::make('og_image_key')
+                    ->label('Social (OG) image key')
+                    ->maxLength(120)
+                    ->regex('/^[a-z0-9_-]+$/')
+                    ->datalist(static fn (): array => array_values(SectionDataSchema::imageKeys()))
+                    ->helperText('Image key from content/images.yaml or the media library.'),
                 ItForm::status('published'),
             ]),
             Translatable::make('title', 'Title', required: true, maxLength: 200),

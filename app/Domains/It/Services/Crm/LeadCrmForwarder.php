@@ -119,12 +119,26 @@ final class LeadCrmForwarder
 
         $lead->forceFill(['crm_attempts' => (int) $lead->crm_attempts + 1])->save();
 
+        // Leads of the same company (e-mail domain) are forwarded one at a time,
+        // so two parallel jobs cannot both decide to create the same company.
+        $domain = $this->companyDomain($lead->email);
+        $domainLock = $domain === null ? null : Cache::lock('it:crm-company:'.$domain, 120);
+
         try {
+            $domainLock?->block(20);
             $result = DB::connection('advisor')->transaction(fn (): CrmForwardResult => $this->push($lead));
-        } catch (RuleViolation|CrmForwardException $e) {
-            // A business rule refused the lead (country not on the target list,
-            // public mailbox without a known company, owner not configured):
+        } catch (RuleViolation $e) {
+            $this->recordError($lead, $e->reason.': '.$e->getMessage());
+
+            if (self::isTransient($e)) {
+                throw $e;
+            }
+
+            // A business rule refused the lead (country not on the target list):
             // retrying cannot help. The lead stays in the CMS with the reason.
+            return CrmForwardResult::rejected($e->reason, $e->getMessage());
+        } catch (CrmForwardException $e) {
+            // Public mailbox without a known company, owner not configured, ...
             $this->recordError($lead, $e->reason.': '.$e->getMessage());
 
             return CrmForwardResult::rejected($e->reason, $e->getMessage());
@@ -133,6 +147,8 @@ final class LeadCrmForwarder
             $this->recordError($lead, class_basename($e).': '.$e->getMessage());
 
             throw $e;
+        } finally {
+            $domainLock?->release();
         }
 
         $lead->forceFill([
@@ -144,6 +160,16 @@ final class LeadCrmForwarder
         ])->save();
 
         return $result;
+    }
+
+    /**
+     * A DUPLICATE from CompanyService means a parallel writer inserted the same
+     * domain first (unique constraint): the retry finds that company. Every
+     * other rule violation is a permanent refusal.
+     */
+    public static function isTransient(RuleViolation $e): bool
+    {
+        return $e->reason === RuleViolation::DUPLICATE;
     }
 
     private function recordError(Lead $lead, string $message): void

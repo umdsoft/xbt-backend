@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domains\It\Filament\Support;
 
 use App\Domains\It\Models\Section;
+use App\Domains\It\Support\DataCleaner;
 use Closure;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\Textarea;
@@ -76,14 +77,38 @@ final class SectionForm
      * @param  array<string, mixed>  $data
      * @return array<string, mixed>
      */
-    public static function mutate(array $data): array
+    public static function mutate(array $data, ?Section $record = null): array
     {
-        if (in_array($data['type'] ?? null, SectionDataSchema::JSON_TYPES, true) && array_key_exists('data_json', $data)) {
+        $type = $data['type'] ?? null;
+
+        if (in_array($type, SectionDataSchema::JSON_TYPES, true) && array_key_exists('data_json', $data)) {
             $data['data'] = SectionDataSchema::decodeJson($data['data_json']) ?? [];
         }
 
         unset($data['data_json']);
-        $data['data'] = is_array($data['data'] ?? null) ? $data['data'] : [];
+        $sectionData = is_array($data['data'] ?? null) ? $data['data'] : [];
+
+        if (! in_array($type, SectionDataSchema::JSON_TYPES, true)) {
+            // Empty form fields must not add `{en: null, ...}` / null / [] noise.
+            $sectionData = DataCleaner::clean($sectionData);
+
+            // Same type: keep the top-level keys this editor does not own
+            // (seeded content may carry more than the form knows), so saving
+            // never drops them — while keys the editor owns follow the form,
+            // including being cleared.
+            if ($record !== null && $record->type === $type && is_array($record->data)) {
+                $owned = array_flip(SectionDataSchema::KEYS[$type] ?? []);
+                $sectionData = array_diff_key($record->data, $owned) + $sectionData;
+            }
+        }
+
+        $data['data'] = $sectionData;
+
+        foreach (['eyebrow', 'title', 'body'] as $field) {
+            if (array_key_exists($field, $data)) {
+                $data[$field] = DataCleaner::localeField($data[$field]);
+            }
+        }
 
         return $data;
     }

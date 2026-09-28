@@ -53,7 +53,7 @@ final class SectionsRelationManager extends RelationManager
                 EditAction::make()
                     ->slideOver()
                     ->modalWidth(Width::SevenExtraLarge)
-                    ->mutateDataUsing(static fn (array $data): array => SectionForm::mutate($data)),
+                    ->mutateDataUsing(static fn (array $data, Section $record): array => SectionForm::mutate($data, $record)),
                 DeleteAction::make(),
             ]);
     }

@@ -18,23 +18,45 @@ use Illuminate\Support\Facades\Cache;
 /**
  * Type-specific editor for `sections.data` (CONTENT-MODEL.md "Section types").
  * Fields are relative to the `data` state path. Types without a structured
- * editor (comparison) are edited as JSON (`data_json`, see SectionForm).
+ * editor (comparison, scene) are edited as JSON (`data_json`, see SectionForm).
+ * Keys not shown in a structured editor are preserved on save (SectionForm::mutate).
  */
 final class SectionDataSchema
 {
-    /** Types edited as raw JSON. */
-    public const JSON_TYPES = ['comparison'];
+    /** Types edited as raw JSON (nested structures without a form editor). */
+    public const JSON_TYPES = ['comparison', 'scene'];
+
+    /**
+     * Top-level `data` keys each structured editor owns. Keys outside this
+     * list are preserved untouched when a section is saved in the CMS.
+     *
+     * @var array<string, list<string>>
+     */
+    public const KEYS = [
+        'page_hero' => ['image_key', 'sources'],
+        'rich_text' => ['aside', 'sources'],
+        'stats' => ['items', 'sources'],
+        'benefits' => ['items', 'source_note', 'sources'],
+        'steps' => ['items', 'sources'],
+        'cards' => ['items', 'sources'],
+        'collection' => ['collection', 'filters', 'empty'],
+        'faq' => ['category'],
+        'timeline' => ['items', 'sources'],
+        'gallery' => ['images'],
+        'cta' => ['ctas'],
+        'downloads' => ['items'],
+    ];
 
     /** @return list<Component> */
     public static function for(?string $type): array
     {
         return match ($type) {
-            'page_hero' => [self::imageKey('image_key', 'Hero image')],
-            'rich_text' => [Translatable::make('aside', 'Aside', Translatable::MARKDOWN)],
+            'page_hero' => [self::imageKey('image_key', 'Hero image'), self::sources()],
+            'rich_text' => [Translatable::make('aside', 'Aside', Translatable::MARKDOWN), self::sources()],
             'stats' => [self::items([
                 self::fact()->required(),
                 Translatable::make('caption', 'Caption (overrides the fact label)'),
-            ])],
+            ]), self::sources()],
             'benefits' => [
                 self::items([
                     self::fact(),
@@ -43,18 +65,21 @@ final class SectionDataSchema
                     Translatable::make('body', 'Body', Translatable::MARKDOWN),
                 ]),
                 Translatable::make('source_note', 'Source note (programme / valid as of)', Translatable::TEXTAREA),
+                self::sources(),
             ],
             'steps' => [self::items([
                 Translatable::make('title', 'Title', required: true),
                 Translatable::make('body', 'Body', Translatable::MARKDOWN, required: true),
                 Translatable::make('duration', 'Duration'),
-            ])],
+                self::fact(),
+            ]), self::sources()],
             'cards' => [self::items([
                 self::icon(),
                 Translatable::make('title', 'Title', required: true),
                 Translatable::make('body', 'Body', Translatable::MARKDOWN, required: true),
                 TextInput::make('href')->label('Link (locale-less, e.g. /it-park)')->maxLength(300),
-            ])],
+                self::fact(),
+            ]), self::sources()],
             'collection' => [
                 Select::make('collection')->options(array_combine(Section::COLLECTIONS, Section::COLLECTIONS))->required(),
                 TagsInput::make('filters')->helperText('Filter names shown above the list (e.g. sector, size).'),
@@ -66,10 +91,10 @@ final class SectionDataSchema
                 Translatable::make('title', 'Title', required: true),
                 Translatable::make('body', 'Body', Translatable::MARKDOWN),
                 self::fact(),
-            ])],
+            ]), self::sources()],
             'gallery' => [
-                Select::make('images')->label('Images (image keys)')->multiple()
-                    ->options(static fn (): array => self::imageKeys())->searchable(),
+                TagsInput::make('images')->label('Images (image keys)')->reorderable()
+                    ->suggestions(static fn (): array => array_values(self::imageKeys())),
             ],
             'cta' => [
                 Repeater::make('ctas')->label('Buttons')->schema([
@@ -82,11 +107,6 @@ final class SectionDataSchema
                 Translatable::make('title', 'Title', required: true),
                 TextInput::make('file')->required()->maxLength(300)->helperText('Hidden unless the "show PDF downloads" setting is on.'),
             ])],
-            'scene' => [
-                Select::make('scene')->options(array_combine(Section::SCENES, Section::SCENES))->required(),
-                TagsInput::make('markets')->helperText('ISO country codes (globe scene).'),
-                TagsInput::make('flights')->helperText('Flight connections (globe scene).'),
-            ],
             'contact_form', 'credits' => [Text::make('This section type has no settings.')],
             default => [],
         };
@@ -99,6 +119,17 @@ final class SectionDataSchema
             ->schema($schema)
             ->collapsible()
             ->reorderableWithButtons()
+            ->defaultItems(0);
+    }
+
+    /** "Sources" line under a block: facts whose source/valid-as-of is shown. */
+    private static function sources(): Repeater
+    {
+        return Repeater::make('sources')
+            ->label('Sources (facts cited under the block)')
+            ->schema([self::fact()->required()])
+            ->reorderableWithButtons()
+            ->collapsible()
             ->defaultItems(0);
     }
 
@@ -116,9 +147,14 @@ final class SectionDataSchema
         return Select::make('icon')->options(array_combine(Section::ICONS, Section::ICONS))->searchable();
     }
 
-    private static function imageKey(string $name, string $label): Select
+    /**
+     * Free text with suggestions: seed images are keyed in content/images.yaml
+     * and may be referenced before they are imported into the media table.
+     */
+    private static function imageKey(string $name, string $label): TextInput
     {
-        return Select::make($name)->label($label)->options(static fn (): array => self::imageKeys())->searchable()->nullable();
+        return TextInput::make($name)->label($label)->maxLength(120)->regex('/^[a-z0-9_-]+$/')
+            ->datalist(static fn (): array => array_values(self::imageKeys()));
     }
 
     /** @return array<string, string> fact id => "id — label (value) [status]" */

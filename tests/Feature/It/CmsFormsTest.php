@@ -131,6 +131,48 @@ final class CmsFormsTest extends ItTestCase
             ->assertHasFormErrors(['data_json']);
     }
 
+    public function test_editing_a_seeded_scene_section_keeps_its_nested_data(): void
+    {
+        $page = $this->makePage();
+        $data = [
+            'scene' => 'globe',
+            'markets' => [['code' => 'DE', 'lat' => 52.5, 'lon' => 13.4, 'label' => ['en' => 'Germany'], 'fact' => 'x']],
+            'ctas' => [['label' => ['en' => 'Go'], 'href' => '/it-park', 'variant' => 'primary']],
+            'sources' => [['fact' => 'y']],
+        ];
+        $section = $this->makeSection($page, ['key' => 'globe', 'type' => 'scene', 'data' => $data]);
+
+        Livewire::test(SectionsRelationManager::class, ['ownerRecord' => $page, 'pageClass' => EditSitePage::class])
+            ->callAction(TestAction::make('edit')->table($section), data: ['title' => ['en' => 'New title']])
+            ->assertHasNoFormErrors();
+
+        $section->refresh();
+        $this->assertSame('New title', $section->title['en']);
+        $this->assertEquals($data, $section->data, 'JSON-edited scene data round-trips unchanged');
+    }
+
+    public function test_editing_a_structured_section_keeps_keys_the_form_does_not_show(): void
+    {
+        $page = $this->makePage();
+        $fact = $this->makeFact();
+        $section = $this->makeSection($page, ['key' => 'numbers', 'type' => 'stats', 'data' => [
+            'items' => [['fact' => $fact->id, 'caption' => ['en' => 'Old', 'ru' => null, 'uz' => null]]],
+            'sources' => [['fact' => $fact->id]],
+            'layout' => 'wide',
+        ]]);
+
+        Livewire::test(SectionsRelationManager::class, ['ownerRecord' => $page, 'pageClass' => EditSitePage::class])
+            ->callAction(TestAction::make('edit')->table($section), data: [
+                'data' => ['items' => [['fact' => $fact->id, 'caption' => ['en' => 'New', 'ru' => null, 'uz' => null]]]],
+            ])
+            ->assertHasNoFormErrors();
+
+        $section->refresh();
+        $this->assertSame('New', $section->data['items'][0]['caption']['en']);
+        $this->assertSame([['fact' => $fact->id]], $section->data['sources']);
+        $this->assertSame('wide', $section->data['layout']);
+    }
+
     public function test_forward_to_crm_action_is_hidden_when_flag_is_off(): void
     {
         $lead = Lead::query()->create([

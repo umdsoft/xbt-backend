@@ -9,6 +9,7 @@ use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Models\Contact;
 use App\Domains\Advisor\Outreach\Models\Country;
 use App\Domains\Advisor\Outreach\Models\Touch;
+use App\Domains\Advisor\Outreach\Support\RuleViolation;
 use App\Domains\Advisor\Outreach\Support\Stage;
 use App\Domains\It\Jobs\ForwardLeadToCrm;
 use App\Domains\It\Models\Lead;
@@ -247,6 +248,28 @@ final class CrmForwardTest extends ItTestCase
 
         config(['it.crm.owner_login' => null]);
         $this->assertSame('crm_owner_not_configured', app(LeadCrmForwarder::class)->forward($this->lead()->id)->reason);
+    }
+
+    public function test_duplicate_race_is_transient_other_rule_violations_are_permanent(): void
+    {
+        $this->assertTrue(LeadCrmForwarder::isTransient(new RuleViolation(RuleViolation::DUPLICATE, 'raced')));
+        $this->assertFalse(LeadCrmForwarder::isTransient(new RuleViolation(RuleViolation::COUNTRY_UNKNOWN, 'x')));
+        $this->assertFalse(LeadCrmForwarder::isTransient(new RuleViolation(RuleViolation::COUNTRY_EXCLUDED, 'x')));
+    }
+
+    public function test_second_lead_of_the_same_company_reuses_it(): void
+    {
+        $first = $this->lead();
+        $domain = substr($first->email, strpos($first->email, '@') + 1);
+        $second = $this->lead(['email' => 'cto@'.$domain, 'name' => 'John Roe', 'company' => $first->company]);
+
+        ForwardLeadToCrm::dispatchSync($first->id);
+        ForwardLeadToCrm::dispatchSync($second->id);
+
+        $this->assertSame($first->refresh()->crm_company_id, $second->refresh()->crm_company_id);
+        $this->assertSame(1, Company::query()->where('domain', $domain)->count());
+        $this->assertSame(2, Contact::query()->where('company_id', $first->crm_company_id)->count());
+        $this->assertSame(2, Touch::query()->where('company_id', $first->crm_company_id)->count());
     }
 
     public function test_touch_is_not_duplicated_when_lead_bookkeeping_was_lost(): void
