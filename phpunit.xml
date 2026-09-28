@@ -18,6 +18,12 @@
         </include>
     </source>
     <php>
+        <!--
+            Filament (IT portal CMS) boots its panel + package providers in every
+            test app and the CMS tests render full Livewire pages: the whole suite
+            peaks above PHP's default 128M CLI limit.
+        -->
+        <ini name="memory_limit" value="512M"/>
         <env name="APP_ENV" value="testing"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
