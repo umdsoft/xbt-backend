@@ -7,6 +7,7 @@ namespace Tests\Feature\Advisor\Outreach;
 use App\Domains\Advisor\Outreach\Models\AuditEntry;
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Models\Sender;
+use App\Domains\Advisor\Outreach\Models\SendLogEntry;
 use App\Domains\Advisor\Outreach\Services\Sending\SendControl;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\Stage;
@@ -23,6 +24,33 @@ class SendingAdminTest extends OutreachTestCase
         $m->forceFill(['status' => $status, 'approved_by_user_id' => $this->viloyat()->id, 'approved_at' => now(), 'claimed_at' => now()])->save();
 
         return $m->fresh();
+    }
+
+    public function test_undeliverable_letters_are_set_aside_with_the_reason(): void
+    {
+        $dead = $this->approvedLetter(Message::BOUNCED);
+        $dead->forceFill(['last_error' => 'DSN 5.1.1'])->save();
+        $refused = $this->approvedLetter(Message::BOUNCED);
+        $refused->forceFill(['last_error' => 'DSN 5.4.1'])->save();
+        $failed = $this->approvedLetter(Message::FAILED);
+        $failed->forceFill(['last_error' => '550 relay denied'])->save();
+        $held = $this->approvedLetter();
+        $held->forceFill(['scheduled_for' => now()->addHours(3)])->save();
+        SendLogEntry::query()->create(['message_id' => $held->id, 'outcome' => 'held', 'reason' => 'provider_held']);
+        $sent = $this->approvedLetter(Message::SENT);
+
+        $this->actingAs($this->tuman(), 'sanctum')->getJson(self::BASE.'/undeliverable')->assertForbidden();
+        $rows = collect($this->actingAs($this->viloyat(), 'sanctum')->getJson(self::BASE.'/undeliverable?per_page=100')->assertOk()->json('data'))
+            ->keyBy('message_id');
+
+        $this->assertSame('address_dead', $rows[$dead->id]['reason']);
+        $this->assertSame('rejected', $rows[$refused->id]['reason']);
+        $this->assertSame('DSN 5.4.1', $rows[$refused->id]['detail']);
+        $this->assertSame('send_failed', $rows[$failed->id]['reason']);
+        $this->assertSame('provider_held', $rows[$held->id]['reason']);
+        $this->assertArrayNotHasKey($sent->id, $rows->all());
+        $this->assertSame($dead->contact->company->name, $rows[$dead->id]['company_name']);
+        $this->assertSame($dead->contact->email, $rows[$dead->id]['contact_email']);
     }
 
     public function test_only_viloyat_sees_and_controls_sending(): void

@@ -10,8 +10,12 @@ use App\Domains\Advisor\Outreach\Models\Reply;
 use App\Domains\Advisor\Outreach\Models\Suppression;
 use App\Domains\Advisor\Outreach\Services\Inbox\InboundMail;
 use App\Domains\Advisor\Outreach\Services\Inbox\InboundProcessor;
+use App\Domains\Advisor\Outreach\Services\Sending\Dns;
+use App\Domains\Advisor\Outreach\Services\Sending\ProviderHolds;
+use App\Domains\Advisor\Outreach\Services\Sending\RecipientProvider;
 use App\Domains\Advisor\Outreach\Services\Sending\SendControl;
 use App\Domains\Advisor\Outreach\Support\Stage;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 /**
@@ -21,10 +25,25 @@ use Illuminate\Support\Str;
  */
 class InboundMailTest extends OutreachTestCase
 {
-    /** A sent first letter with an approved follow-up waiting. @return array{0: Message, 1: Message} */
-    private function sentSeries(): array
+    protected function setUp(): void
     {
-        $company = $this->company($this->tuman(), ['tier' => 'A', 'sanctions_status' => 'clear', 'stage' => Stage::SENT]);
+        parent::setUp();
+        Cache::flush();
+        // No network in tests: "ms-*" domains are hosted by Microsoft 365, others have no MX (provider = the domain).
+        $this->app->instance(Dns::class, new class extends Dns
+        {
+            public function mx(string $domain): array
+            {
+                return str_starts_with($domain, 'ms-') ? [$domain.'.mail.protection.outlook.com'] : [];
+            }
+        });
+    }
+
+    /** A sent first letter with an approved follow-up waiting. @return array{0: Message, 1: Message} */
+    private function sentSeries(?string $domain = null): array
+    {
+        $company = $this->company($this->tuman(), ['tier' => 'A', 'sanctions_status' => 'clear', 'stage' => Stage::SENT]
+            + ($domain !== null ? ['domain' => $domain] : []));
         $contact = $this->contact($company, ['email' => 'ceo@'.$company->domain]);
         $series = (string) Str::uuid();
 
@@ -230,8 +249,25 @@ class InboundMailTest extends OutreachTestCase
         $this->assertFalse(Suppression::query()->where('email', $first->contact->email)->exists());
     }
 
-    public function test_repeated_policy_blocks_stop_sending_for_a_person_to_check(): void
+    public function test_a_policy_block_sets_only_that_provider_aside_and_sending_goes_on(): void
     {
+        // Microsoft refuses us: its customers wait 24 h, everyone else is still mailed.
+        [$a] = $this->sentSeries('ms-'.Str::lower(Str::random(6)).'.test');
+        [$b] = $this->sentSeries('ms-'.Str::lower(Str::random(6)).'.test');
+
+        $this->process($this->dsn($a->contact->email, '5.7.1', $a->message_id_header));
+        $this->process($this->dsn($b->contact->email, '5.7.1', $b->message_id_header));
+
+        $this->assertNull(app(SendControl::class)->stopReason(), 'one provider blocking us never stops everything');
+        $this->assertArrayHasKey('outlook.com', app(ProviderHolds::class)->active(now()));
+        $providers = app(RecipientProvider::class);
+        $this->assertTrue($providers->isHeld('ceo@ms-other.test'), 'other Microsoft-hosted leads wait');
+        $this->assertFalse($providers->isHeld('ceo@selfhosted.test'));
+    }
+
+    public function test_blocks_from_three_different_providers_stop_sending_for_a_person_to_check(): void
+    {
+        // Three unrelated receivers refusing us means our own IP is the problem.
         foreach (range(1, 3) as $i) {
             $this->assertNull(app(SendControl::class)->stopReason(), "still sending before block {$i}");
             [$letter] = $this->sentSeries();
@@ -241,14 +277,29 @@ class InboundMailTest extends OutreachTestCase
         $this->assertSame(SendControl::BREAKER, app(SendControl::class)->stopReason());
     }
 
-    public function test_high_bounce_rate_opens_the_breaker(): void
+    public function test_high_rate_of_dead_addresses_opens_the_breaker(): void
     {
-        $letters = collect(range(1, 20))->map(fn () => $this->sentSeries()[0]);
+        $letters = collect(range(1, 40))->map(fn () => $this->sentSeries()[0]);
 
-        foreach ($letters->take(2) as $letter) {
+        foreach ($letters->take(4) as $letter) {
             $this->process($this->dsn($letter->contact->email, '5.1.1', $letter->message_id_header));
         }
+        $this->assertNull(app(SendControl::class)->stopReason(), '4 of 40 (10%) is still tolerated');
 
+        $fifth = $letters->get(4);
+        $this->process($this->dsn($fifth->contact->email, '5.1.1', $fifth->message_id_header));
         $this->assertSame(SendControl::BREAKER, app(SendControl::class)->stopReason());
+    }
+
+    public function test_rejections_that_are_not_dead_addresses_never_stop_sending(): void
+    {
+        $letters = collect(range(1, 40))->map(fn () => $this->sentSeries()[0]);
+
+        foreach ($letters->take(10) as $letter) {   // e.g. Microsoft 365 "5.4.1 Access denied" on a group mailbox
+            $this->process($this->dsn($letter->contact->email, '5.4.1', $letter->message_id_header));
+        }
+
+        $this->assertNull(app(SendControl::class)->stopReason());
+        $this->assertSame(Message::BOUNCED, $letters->first()->fresh()->status, 'set aside');
     }
 }

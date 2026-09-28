@@ -10,8 +10,10 @@ use App\Domains\Advisor\Outreach\Models\Sender;
 use App\Domains\Advisor\Outreach\Models\SendLogEntry;
 use App\Domains\Advisor\Outreach\Models\Suppression;
 use App\Domains\Advisor\Outreach\Services\Sending\Dns;
+use App\Domains\Advisor\Outreach\Services\Sending\LetterSender;
 use App\Domains\Advisor\Outreach\Services\Sending\SendControl;
 use App\Domains\Advisor\Outreach\Services\Sending\SendDispatcher;
+use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\Stage;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -82,6 +84,28 @@ class SendDispatchTest extends OutreachTestCase
         $draft->forceFill(['status' => Message::APPROVED, 'approved_by_user_id' => $this->viloyat()->id, 'approved_at' => now()])->save();
 
         return $draft->fresh();
+    }
+
+    public function test_smtp_breaker_retries_by_itself_after_half_an_hour(): void
+    {
+        // Our own SMTP hiccuped: try again later instead of waiting for a person.
+        $this->sender();
+        $this->approved();
+        app(SendControl::class)->stop(Actor::system(), SendControl::BREAKER, LetterSender::SMTP_BREAKER_REASON);
+
+        $this->assertSame([], $this->tick($this->now->copy()->addMinutes(10)), 'still cooling down');
+        $this->assertEquals(['sent' => 1], $this->tick($this->now->copy()->addMinutes(31)));
+        $this->assertNull(app(SendControl::class)->stopReason());
+    }
+
+    public function test_a_bounce_rate_breaker_waits_for_a_person(): void
+    {
+        $this->sender();
+        $this->approved();
+        app(SendControl::class)->stop(Actor::system(), SendControl::BREAKER, 'dead_address_rate_above_10_percent');
+
+        $this->assertSame([], $this->tick($this->now->copy()->addHours(5)));
+        $this->assertSame(SendControl::BREAKER, app(SendControl::class)->stopReason());
     }
 
     public function test_letters_to_a_held_mail_provider_wait_and_step_out_of_the_queue(): void

@@ -97,6 +97,7 @@ Route::middleware(['auth:sanctum', 'advisor'])
     ->name('api.advisor.outreach.sending.')
     ->group(function () {
         Route::get('/', [SendingController::class, 'overview'])->name('overview');
+        Route::get('/undeliverable', [SendingController::class, 'undeliverable'])->name('undeliverable');
         Route::post('/pause', [SendingController::class, 'pause'])->name('pause');
         Route::post('/resume', [SendingController::class, 'resume'])->name('resume');
         Route::post('/breaker/reset', [SendingController::class, 'resetBreaker'])->name('breaker.reset');

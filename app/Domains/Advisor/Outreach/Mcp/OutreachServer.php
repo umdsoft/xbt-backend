@@ -14,6 +14,7 @@ use App\Domains\Advisor\Outreach\Mcp\Tools\GetThread;
 use App\Domains\Advisor\Outreach\Mcp\Tools\ListApprovals;
 use App\Domains\Advisor\Outreach\Mcp\Tools\ListCountries;
 use App\Domains\Advisor\Outreach\Mcp\Tools\ListReplies;
+use App\Domains\Advisor\Outreach\Mcp\Tools\ListUndeliverable;
 use App\Domains\Advisor\Outreach\Mcp\Tools\LogTouch;
 use App\Domains\Advisor\Outreach\Mcp\Tools\MarkSanctions;
 use App\Domains\Advisor\Outreach\Mcp\Tools\MarkUnsubscribed;
@@ -76,6 +77,7 @@ class OutreachServer extends Server
         CreateSeries::class,
         UpdateDraft::class,
         ListReplies::class,
+        ListUndeliverable::class,
         GetThread::class,
         ClassifyReply::class,
         MarkUnsubscribed::class,

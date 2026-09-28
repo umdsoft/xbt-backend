@@ -8,7 +8,9 @@ use App\Domains\Advisor\Outreach\Http\OutreachPresenter;
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Models\Sender;
 use App\Domains\Advisor\Outreach\Services\OutreachGate;
+use App\Domains\Advisor\Outreach\Services\Sending\ProviderHolds;
 use App\Domains\Advisor\Outreach\Services\Sending\SendingAdmin;
+use App\Domains\Advisor\Outreach\Services\Sending\UndeliverableLetters;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -21,8 +23,22 @@ class SendingController extends OutreachController
         OutreachGate $gate,
         OutreachPresenter $present,
         private readonly SendingAdmin $admin,
+        private readonly UndeliverableLetters $undeliverable,
+        private readonly ProviderHolds $holds,
     ) {
         parent::__construct($gate, $present);
+    }
+
+    /** Letters the campaign stepped over (bounced, failed, cancelled, provider-held), newest first. */
+    public function undeliverable(Request $request): JsonResponse
+    {
+        $actor = $this->authorizeTo($request, OutreachGate::APPROVE);
+        $page = $this->undeliverable->query($actor, Carbon::now())->paginate($this->perPage($request));
+
+        return response()->json([
+            'data' => $page->getCollection()->map(fn (Message $m) => $this->undeliverable->present($m))->all(),
+            'meta' => $this->meta($page),
+        ]);
     }
 
     public function overview(Request $request): JsonResponse
@@ -34,6 +50,9 @@ class SendingController extends OutreachController
             ->orderBy('claimed_at')->limit(50)->get();
 
         return response()->json($overview + [
+            // Providers whose customers wait: by configuration, and automatically after a policy bounce.
+            'hold_mx' => array_values((array) config('outreach.send.hold_mx', [])),
+            'provider_holds' => $this->holds->active(Carbon::now()),
             'unknown' => $unknown->map(fn (Message $m) => $this->present->message($m) + [
                 'last_error' => $m->last_error,
                 'claimed_at' => $m->claimed_at?->toIso8601String(),

@@ -10,6 +10,8 @@ use App\Domains\Advisor\Outreach\Models\Reply;
 use App\Domains\Advisor\Outreach\Models\Suppression;
 use App\Domains\Advisor\Outreach\Services\AuditLogger;
 use App\Domains\Advisor\Outreach\Services\ContactService;
+use App\Domains\Advisor\Outreach\Services\Sending\ProviderHolds;
+use App\Domains\Advisor\Outreach\Services\Sending\RecipientProvider;
 use App\Domains\Advisor\Outreach\Services\Sending\SendControl;
 use App\Domains\Advisor\Outreach\Services\StageMachine;
 use App\Domains\Advisor\Outreach\Support\Actor;
@@ -28,7 +30,8 @@ use Illuminate\Support\Facades\DB;
  *                also marks the email invalid and suppresses it; high bounce
  *                rate opens the circuit breaker
  *   policy block (5.7.x: the receiver refuses our server) letter back to the
- *                queue for tomorrow, contact untouched; 3 a day open the breaker
+ *                queue for tomorrow, contact untouched, that provider held for
+ *                24 h; 3 distinct providers a day open the breaker
  *   auto_reply / soft bounce  stored only; the series continues
  *
  * Deciding what a reply MEANS (interested / later / declined) is Claude's or a
@@ -36,12 +39,15 @@ use Illuminate\Support\Facades\DB;
  */
 final class InboundProcessor
 {
-    private const BOUNCE_WINDOW = 50;
+    /** Dead-address bounces (5.1.x...) above 10% of the last 100 letters (at least 40 sent) stop sending. */
+    private const BOUNCE_WINDOW = 100;
 
-    private const BOUNCE_RATE_LIMIT = 0.05;
+    private const BOUNCE_MIN_SENT = 40;
 
-    /** Policy blocks (5.7.x) within 24 hours that stop sending. */
-    private const POLICY_BLOCK_LIMIT = 3;
+    private const BOUNCE_RATE_LIMIT = 0.10;
+
+    /** Distinct providers refusing our server within 24 hours that stop sending (then our IP is the problem). */
+    private const POLICY_BLOCK_PROVIDERS = 3;
 
     private const AFTER_SEND = [Message::SENT, Message::SEND_UNKNOWN];
 
@@ -50,6 +56,8 @@ final class InboundProcessor
         private readonly StageMachine $stages,
         private readonly SendControl $control,
         private readonly AuditLogger $audit,
+        private readonly RecipientProvider $providers,
+        private readonly ProviderHolds $holds,
     ) {}
 
     public function process(InboundMail $mail): ?Reply
@@ -156,23 +164,28 @@ final class InboundProcessor
 
     /**
      * The receiver refused our server, not the address: the letter goes back
-     * to the queue for the next day and the contact is left alone. Repeated
-     * blocks mean a reputation problem, so sending stops for a person to look.
+     * to the queue for the next day, the contact is left alone, and that
+     * provider's customers wait 24 h while everyone else is still mailed.
+     * Only several unrelated providers refusing us (our IP is the problem)
+     * stops sending for a person to look.
      */
     private function onPolicyBlock(?Message $letter, InboundMail $mail): void
     {
-        if ($letter !== null && in_array($letter->status, self::AFTER_SEND, true)) {
-            $letter->forceFill([
-                'status' => Message::APPROVED,
-                'scheduled_for' => now()->addDay(),
-                'last_error' => 'policy_block:'.$mail->bounceStatus,
-            ])->save();
-            $this->audit->log(Actor::system(), 'message.policy_blocked', 'message', $letter->id, ['status' => $mail->bounceStatus]);
+        if ($letter === null || ! in_array($letter->status, self::AFTER_SEND, true)) {
+            return;
         }
 
-        $recent = Message::query()->where('last_error', 'like', 'policy_block:%')
-            ->where('updated_at', '>=', now()->subDay()->format('Y-m-d H:i:sP'))->count();
-        if ($recent >= self::POLICY_BLOCK_LIMIT) {
+        $letter->forceFill([
+            'status' => Message::APPROVED,
+            'scheduled_for' => now()->addDay(),
+            'last_error' => 'policy_block:'.$mail->bounceStatus,
+        ])->save();
+        $provider = $this->providers->providerOf((string) $letter->contact?->email);
+        $this->audit->log(Actor::system(), 'message.policy_blocked', 'message', $letter->id, ['status' => $mail->bounceStatus, 'provider' => $provider]);
+        $this->holds->hold($provider, 'policy_block:'.$mail->bounceStatus, now());
+
+        $blocking = array_filter($this->holds->active(now()), static fn (array $h): bool => str_starts_with($h['reason'], 'policy_block:'));
+        if (count($blocking) >= self::POLICY_BLOCK_PROVIDERS) {
             $this->control->stop(Actor::system(), SendControl::BREAKER, 'receivers_refuse_our_server');
         }
     }
@@ -202,14 +215,25 @@ final class InboundProcessor
         Suppression::query()->firstOrCreate(['email' => strtolower($email)], ['reason' => $reason, 'source_message_id' => $letter?->id]);
     }
 
-    /** More than 5% hard bounces among the last 50 letters: stop and let a person look. */
+    /**
+     * Too many DEAD addresses means a bad lead list (and spam-trap risk): stop
+     * and let a person look. Other rejections (a group mailbox closed to
+     * outsiders, a full mailbox) are set aside per letter and never stop sending.
+     */
     private function checkBounceRate(): void
     {
-        $recent = Message::query()->whereNotNull('sent_at')->orderByDesc('sent_at')->limit(self::BOUNCE_WINDOW)->pluck('status');
+        $recent = Message::query()->whereNotNull('sent_at')->orderByDesc('sent_at')->limit(self::BOUNCE_WINDOW)->get(['status', 'last_error']);
+        $dead = $recent->filter(fn (Message $m): bool => $m->status === Message::BOUNCED && self::isDeadAddressError((string) $m->last_error))->count();
 
-        if ($recent->count() >= 20 && $recent->filter(fn ($s) => $s === Message::BOUNCED)->count() / $recent->count() > self::BOUNCE_RATE_LIMIT) {
-            $this->control->stop(Actor::system(), SendControl::BREAKER, 'bounce_rate_above_5_percent');
+        if ($recent->count() >= self::BOUNCE_MIN_SENT && $dead / $recent->count() > self::BOUNCE_RATE_LIMIT) {
+            $this->control->stop(Actor::system(), SendControl::BREAKER, 'dead_address_rate_above_10_percent');
         }
+    }
+
+    /** `last_error` of a bounced letter is "DSN <status>". */
+    public static function isDeadAddressError(string $lastError): bool
+    {
+        return (bool) preg_match('/^DSN (5\.1\.\d+|5\.2\.1|5\.4\.4)$/', $lastError);
     }
 
     /** A DSN counts only if it names the recipient of the letter it quotes. */

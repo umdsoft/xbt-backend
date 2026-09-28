@@ -28,6 +28,8 @@ final class SendDispatcher
 
     private const PROVIDER_RECHECK_HOURS = 3;
 
+    private const SMTP_BREAKER_COOLDOWN_MINUTES = 30;
+
     public function __construct(
         private readonly SendGuard $guard,
         private readonly SendControl $control,
@@ -42,6 +44,7 @@ final class SendDispatcher
     {
         $counts = [];
 
+        $this->retrySmtpBreaker($now);
         if (! $this->enabled() || $this->control->stopReason() !== null) {
             return $counts;
         }
@@ -61,6 +64,23 @@ final class SendDispatcher
         }
 
         return $counts;
+    }
+
+    /**
+     * Our own SMTP failing (network, Mailcow restart) is usually temporary:
+     * after a cool-down the breaker closes itself and the next failures, if
+     * any, open it again. Breakers for bad lists or blocked IPs stay closed
+     * until a person looks.
+     */
+    private function retrySmtpBreaker(Carbon $now): void
+    {
+        $breaker = $this->control->get(SendControl::BREAKER);
+        if ($breaker === null || ($breaker['reason'] ?? null) !== LetterSender::SMTP_BREAKER_REASON) {
+            return;
+        }
+        if (Carbon::parse((string) $breaker['at'])->addMinutes(self::SMTP_BREAKER_COOLDOWN_MINUTES)->lessThanOrEqualTo($now)) {
+            $this->control->clear(Actor::system(), SendControl::BREAKER);
+        }
     }
 
     private function handle(Message $message, Carbon $now): string

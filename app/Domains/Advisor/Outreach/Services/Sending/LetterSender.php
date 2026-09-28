@@ -33,6 +33,9 @@ use Throwable;
  */
 final class LetterSender
 {
+    /** Breaker reason for our own SMTP failing repeatedly; the dispatcher retries it after a cool-down. */
+    public const SMTP_BREAKER_REASON = 'consecutive_smtp_failures';
+
     public const SENT = 'sent';
 
     public const DEFERRED = 'deferred';
@@ -246,7 +249,7 @@ final class LetterSender
             ->orderByDesc('created_at')->limit($limit)->pluck('outcome');
 
         if ($recent->count() === $limit && ! $recent->contains(self::SENT)) {
-            $this->control->stop(Actor::system(), SendControl::BREAKER, "{$limit} consecutive failed attempts");
+            $this->control->stop(Actor::system(), SendControl::BREAKER, self::SMTP_BREAKER_REASON);
         }
     }
 

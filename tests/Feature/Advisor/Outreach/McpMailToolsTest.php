@@ -125,13 +125,31 @@ class McpMailToolsTest extends OutreachTestCase
 
         $this->assertSame([
             'classify_reply', 'create_series', 'dedupe_check', 'get_company', 'get_pipeline', 'get_stats', 'get_thread',
-            'list_approvals', 'list_countries', 'list_replies', 'log_touch', 'mark_sanctions', 'mark_unsubscribed', 'save_meeting',
+            'list_approvals', 'list_countries', 'list_replies', 'list_undeliverable', 'log_touch', 'mark_sanctions', 'mark_unsubscribed', 'save_meeting',
             'set_stage', 'update_draft', 'upsert_companies', 'upsert_company', 'upsert_contact', 'upsert_contacts', 'upsert_country',
         ], $names);
 
         foreach ($names as $name) {
             $this->assertDoesNotMatchRegularExpression('/approve|reject|send|delete|remove|purge|destroy/', $name);
         }
+    }
+
+    public function test_claude_sees_undeliverable_letters_to_find_another_contact(): void
+    {
+        $contact = $this->readyContact();
+        $letter = Message::query()->create([
+            'contact_id' => $contact->id, 'sequence_step' => 1, 'language' => 'en',
+            'subject' => 'Khorezm', 'body' => 'Dear team, ...', 'status' => Message::BOUNCED,
+        ]);
+        $letter->forceFill(['last_error' => 'DSN 5.4.1'])->save();
+
+        $result = $this->tool('list_undeliverable');
+
+        $this->assertFalse($result['error'], json_encode($result['data']));
+        $row = collect($result['data']['items'])->firstWhere('message_id', $letter->id);
+        $this->assertSame('rejected', $row['reason']);
+        $this->assertSame($contact->company_id, $row['company_id']);
+        $this->assertSame($contact->email, $row['contact_email']);
     }
 
     public function test_create_series_and_update_draft(): void
