@@ -219,7 +219,7 @@ final class PublicApiTest extends ItTestCase
 
     public function test_event_gallery_keeps_order_and_hides_unpublished_media(): void
     {
-        $make = fn (string $status): MediaAsset => MediaAsset::query()->create([
+        $make = fn (string $status): MediaAsset => MediaAsset::query()->forceCreate([
             'disk' => MediaAsset::DISK_STATIC, 'path' => 'g-'.Str::random(5), 'width' => 640, 'author' => 'A',
             'license' => 'client', 'status' => $status,
         ]);
@@ -275,7 +275,7 @@ final class PublicApiTest extends ItTestCase
 
     public function test_credits_list_published_media_with_licence_data(): void
     {
-        $asset = MediaAsset::query()->create([
+        $asset = MediaAsset::query()->forceCreate([
             'key' => 't-img-'.Str::lower(Str::random(6)), 'disk' => MediaAsset::DISK_STATIC, 'path' => 'kalta-minor',
             'width' => 1920, 'height' => 1280, 'alt' => ['en' => 'Kalta Minor'], 'author' => 'A. Author',
             'license' => 'CC BY-SA 4.0', 'license_url' => 'https://creativecommons.org/licenses/by-sa/4.0/',

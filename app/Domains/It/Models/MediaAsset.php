@@ -38,9 +38,17 @@ class MediaAsset extends ItModel
     /** @var list<string> */
     protected array $localized = ['alt'];
 
+    /**
+     * `disk` is deliberately NOT fillable: CMS uploads always land on the upload
+     * disk (default below); only the importer sets `static` for seed images.
+     */
     protected $fillable = [
-        'key', 'disk', 'path', 'width', 'height', 'mime', 'size_bytes', 'alt', 'author',
+        'key', 'path', 'width', 'height', 'mime', 'size_bytes', 'alt', 'author',
         'license', 'license_url', 'source_url', 'commons_title', 'place', 'focal', 'status', 'sort',
+    ];
+
+    protected $attributes = [
+        'disk' => self::DISK_UPLOAD,
     ];
 
     protected $casts = [
@@ -54,6 +62,12 @@ class MediaAsset extends ItModel
     protected static function booted(): void
     {
         static::saving(function (MediaAsset $asset): void {
+            if (! in_array($asset->disk, [self::DISK_UPLOAD, self::DISK_STATIC], true)) {
+                throw new \DomainException("Unknown media disk \"{$asset->disk}\".");
+            }
+            if ($asset->exists && $asset->isDirty('disk')) {
+                throw new \DomainException('The disk of a media asset cannot be changed.');
+            }
             $asset->assertLicenceComplete();
             $asset->fillUploadMetadata();
         });

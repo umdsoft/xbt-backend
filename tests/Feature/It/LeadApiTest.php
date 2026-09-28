@@ -25,12 +25,16 @@ final class LeadApiTest extends ItTestCase
 
     private bool $turnstileSuccess = true;
 
+    /** @var array<string, string> Extra siteverify fields (action, hostname). */
+    private array $turnstileExtra = [];
+
     protected function setUp(): void
     {
         parent::setUp();
         Http::fake([self::VERIFY_URL => fn () => Http::response([
             'success' => $this->turnstileSuccess,
             'error-codes' => $this->turnstileSuccess ? [] : ['invalid-input-response'],
+            ...$this->turnstileExtra,
         ])]);
     }
 
@@ -162,6 +166,51 @@ final class LeadApiTest extends ItTestCase
 
         $this->assertFalse(Lead::query()->where('email', $email)->exists());
         Http::assertNothingSent();
+    }
+
+    public function test_turnstile_token_for_another_action_is_rejected(): void
+    {
+        $this->turnstileExtra = ['action' => 'newsletter', 'hostname' => 'it.digital-xorazm.uz'];
+
+        $this->submit($this->payload())->assertStatus(422)->assertJsonValidationErrors(['turnstile_token']);
+    }
+
+    public function test_turnstile_hostname_must_match_when_configured(): void
+    {
+        config(['it.turnstile.hostnames' => ['it.digital-xorazm.uz']]);
+
+        $this->turnstileExtra = ['action' => 'lead', 'hostname' => 'evil.example'];
+        $this->submit($this->payload(), '192.0.2.90')->assertStatus(422);
+
+        $this->turnstileExtra = ['action' => 'lead', 'hostname' => 'IT.digital-xorazm.uz'];
+        $this->submit($this->payload(), '192.0.2.91')->assertCreated();
+    }
+
+    public function test_production_requires_action_and_configured_hostnames(): void
+    {
+        $this->app->detectEnvironment(static fn (): string => 'production');
+        $this->turnstileExtra = ['hostname' => 'it.digital-xorazm.uz'];
+
+        config(['it.turnstile.hostnames' => ['it.digital-xorazm.uz']]);
+        $this->submit($this->payload(), '192.0.2.92')->assertStatus(422); // no action in the answer
+
+        $this->turnstileExtra = ['action' => 'lead', 'hostname' => 'it.digital-xorazm.uz'];
+        config(['it.turnstile.hostnames' => []]);
+        $this->submit($this->payload(), '192.0.2.93')->assertStatus(422); // hostnames not configured
+
+        config(['it.turnstile.hostnames' => ['it.digital-xorazm.uz']]);
+        $this->submit($this->payload(), '192.0.2.94')->assertCreated();
+    }
+
+    public function test_spoofed_x_forwarded_for_does_not_bypass_the_ip_limit(): void
+    {
+        for ($i = 0; $i < 5; $i++) {
+            $this->withHeader('X-Forwarded-For', "198.18.0.{$i}")
+                ->submit($this->payload(), '192.0.2.60')->assertCreated();
+        }
+
+        $this->withHeader('X-Forwarded-For', '198.18.0.99')
+            ->submit($this->payload(), '192.0.2.60')->assertStatus(429);
     }
 
     public function test_rate_limit_five_per_minute_per_ip(): void

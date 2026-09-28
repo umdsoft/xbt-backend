@@ -53,7 +53,7 @@ final class CmsFormsTest extends ItTestCase
     public function test_every_edit_form_renders(): void
     {
         $tag = Str::lower(Str::random(6));
-        $media = MediaAsset::query()->create([
+        $media = MediaAsset::query()->forceCreate([
             'key' => 't-m-'.$tag, 'disk' => MediaAsset::DISK_STATIC, 'path' => 'x', 'author' => 'A', 'license' => 'client',
         ]);
         $page = $this->makePage();

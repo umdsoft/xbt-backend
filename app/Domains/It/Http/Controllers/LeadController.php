@@ -7,6 +7,7 @@ namespace App\Domains\It\Http\Controllers;
 use App\Domains\It\Http\Requests\StoreLeadRequest;
 use App\Domains\It\Services\LeadService;
 use App\Domains\It\Services\TurnstileVerifier;
+use App\Domains\It\Support\ClientIp;
 use App\Domains\It\Support\Locale;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -47,14 +48,14 @@ final class LeadController
         $form = app(StoreLeadRequest::class);
         $data = $form->validated();
 
-        if (! $this->turnstile->verify((string) $data['turnstile_token'], $request->ip())) {
+        if (! $this->turnstile->verify((string) $data['turnstile_token'], ClientIp::of($request))) {
             return new JsonResponse([
                 'message' => 'The anti-bot check failed. Please try again.',
                 'errors' => ['turnstile_token' => ['The anti-bot check failed. Please try again.']],
             ], 422);
         }
 
-        $lead = $this->leads->store($data, $request->ip());
+        $lead = $this->leads->store($data, ClientIp::of($request));
 
         return $this->accepted($lead->id, $locale);
     }

@@ -43,6 +43,45 @@ final class TurnstileVerifier
             return false;
         }
 
-        return $response->json('success') === true;
+        if ($response->json('success') !== true) {
+            return false;
+        }
+
+        return $this->matchesContext($response->json('action'), $response->json('hostname'));
+    }
+
+    /**
+     * A token solved for another widget (action) or on another site (hostname)
+     * must not pass. Production requires both to match the configuration;
+     * local/testing check them only when present (Cloudflare test keys omit them).
+     */
+    private function matchesContext(mixed $action, mixed $hostname): bool
+    {
+        $strict = app()->isProduction();
+        $expectedAction = (string) config('it.turnstile.action', 'lead');
+        /** @var list<string> $hosts */
+        $hosts = (array) config('it.turnstile.hostnames', []);
+
+        $action = is_string($action) ? $action : '';
+        if (($strict || $action !== '') && $action !== $expectedAction) {
+            Log::warning('it: Turnstile action mismatch', ['action' => $action]);
+
+            return false;
+        }
+
+        if ($strict && $hosts === []) {
+            Log::error('it: IT_TURNSTILE_HOSTNAMES is not configured; rejecting lead');
+
+            return false;
+        }
+
+        $hostname = is_string($hostname) ? strtolower($hostname) : '';
+        if ($hosts !== [] && ! in_array($hostname, array_map('strtolower', $hosts), true)) {
+            Log::warning('it: Turnstile hostname mismatch', ['hostname' => $hostname]);
+
+            return false;
+        }
+
+        return true;
     }
 }

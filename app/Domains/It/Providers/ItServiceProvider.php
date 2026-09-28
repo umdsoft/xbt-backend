@@ -25,6 +25,7 @@ use App\Domains\It\Policies\ContentPolicy;
 use App\Domains\It\Policies\LeadPolicy;
 use App\Domains\It\Policies\SettingPolicy;
 use App\Domains\It\Services\ContentChangeNotifier;
+use App\Domains\It\Support\ClientIp;
 use App\Domains\It\Support\IpHasher;
 use App\Domains\It\Support\ItAccess;
 use Illuminate\Cache\RateLimiting\Limit;
@@ -85,10 +86,10 @@ final class ItServiceProvider extends ServiceProvider
 
         RateLimiter::for('it-public', static fn (Request $request): Limit => Limit::perMinute(
             (int) config('it.public.per_minute', 120),
-        )->by('it-public:'.IpHasher::hash($request->ip())));
+        )->by('it-public:'.IpHasher::hash(ClientIp::of($request))));
 
         RateLimiter::for('it-leads', static function (Request $request): array {
-            $ip = IpHasher::hash($request->ip());
+            $ip = IpHasher::hash(ClientIp::of($request));
             $limits = [
                 Limit::perMinute((int) config('it.leads.per_minute_ip', 5))->by('it-leads:min:'.$ip),
                 Limit::perDay((int) config('it.leads.per_day_ip', 20))->by('it-leads:day:'.$ip),

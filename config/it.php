@@ -40,6 +40,10 @@ return [
         'secret' => env('IT_TURNSTILE_SECRET', $isDevEnv ? '1x0000000000000000000000000000000AA' : null),
         'verify_url' => 'https://challenges.cloudflare.com/turnstile/v0/siteverify',
         'timeout' => 5,
+        // The widget's `action` (ContactForm.vue) and the hosts it may be solved on.
+        // Production requires both to match; elsewhere they are checked when present.
+        'action' => 'lead',
+        'hostnames' => array_values(array_filter(array_map('trim', explode(',', (string) env('IT_TURNSTILE_HOSTNAMES', ''))))),
     ],
 
     // Lead -> Outreach CRM (advisor domain, in-process). Off by default.

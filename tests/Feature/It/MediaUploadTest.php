@@ -86,6 +86,20 @@ final class MediaUploadTest extends ItTestCase
             ->assertHasFormErrors(['license_url', 'source_url']);
 
         $this->expectException(ValidationException::class);
-        MediaAsset::query()->create(['disk' => MediaAsset::DISK_STATIC, 'path' => 'x', 'author' => 'A', 'license' => 'CC0 1.0']);
+        MediaAsset::query()->forceCreate(['disk' => MediaAsset::DISK_STATIC, 'path' => 'x', 'author' => 'A', 'license' => 'CC0 1.0']);
+    }
+
+    public function test_disk_cannot_be_mass_assigned_or_changed(): void
+    {
+        $asset = MediaAsset::query()->forceCreate([
+            'disk' => MediaAsset::DISK_STATIC, 'path' => 'kalta-minor', 'author' => 'A', 'license' => 'client',
+        ]);
+
+        $asset->fill(['disk' => 'local', 'path' => 'kalta-minor-2']);
+        $this->assertSame(MediaAsset::DISK_STATIC, $asset->disk, 'disk is not fillable');
+
+        $asset->disk = MediaAsset::DISK_UPLOAD;
+        $this->expectException(\DomainException::class);
+        $asset->save();
     }
 }
