@@ -13,6 +13,7 @@ use App\Domains\Advisor\Outreach\Services\Sending\Dns;
 use App\Domains\Advisor\Outreach\Services\Sending\LetterSender;
 use App\Domains\Advisor\Outreach\Services\Sending\SendControl;
 use App\Domains\Advisor\Outreach\Services\Sending\SendDispatcher;
+use App\Domains\Advisor\Outreach\Services\Sending\SentCopy;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\Stage;
 use Illuminate\Support\Carbon;
@@ -84,6 +85,46 @@ class SendDispatchTest extends OutreachTestCase
         $draft->forceFill(['status' => Message::APPROVED, 'approved_by_user_id' => $this->viloyat()->id, 'approved_at' => now()])->save();
 
         return $draft->fresh();
+    }
+
+    public function test_a_copy_of_each_sent_letter_goes_to_the_senders_sent_folder(): void
+    {
+        // Owner 2026-09-28: letters must show up in invest@'s "Sent" folder like a mail client's.
+        $copies = new class extends SentCopy
+        {
+            /** @var array<int, string> */
+            public array $stored = [];
+
+            public bool $fail = false;
+
+            public function store(string $raw): bool
+            {
+                $this->stored[] = $raw;
+
+                return ! $this->fail;
+            }
+        };
+        $this->app->instance(SentCopy::class, $copies);
+        $this->sender();
+        $m = $this->approved();
+
+        $this->assertEquals(['sent' => 1], $this->tick());
+
+        $this->assertCount(1, $copies->stored);
+        $this->assertStringContainsString('Message-ID: <'.$m->fresh()->message_id_header.'>', $copies->stored[0], 'the exact letter that went out');
+        $this->assertStringContainsString('multipart/alternative', $copies->stored[0]);
+
+        // A failing copy never undoes or blocks the send.
+        $copies->fail = true;
+        $this->approved();
+        $this->assertEquals(['sent' => 1], $this->tick($this->now->copy()->addMinutes(10)));
+    }
+
+    public function test_sent_copy_is_off_without_a_mailbox(): void
+    {
+        config(['outreach.send.sent_copy.host' => '']);
+
+        $this->assertFalse(app(SentCopy::class)->store("Subject: x\r\n\r\nbody"));
     }
 
     public function test_hourly_cap_spreads_letters_over_the_day(): void

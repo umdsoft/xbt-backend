@@ -51,6 +51,7 @@ final class LetterSender
         private readonly StageMachine $stages,
         private readonly SendControl $control,
         private readonly LetterComposer $letters,
+        private readonly SentCopy $sentCopy,
     ) {}
 
     public function deliver(Message $message, Sender $sender, Carbon $now): string
@@ -77,7 +78,7 @@ final class LetterSender
 
         try {
             // multipart/alternative: the plain-text letter + the designed HTML part.
-            Mail::mailer('outreach')->send($bodies, [], function (MailMessage $mail) use ($message, $sender, $contact, $messageId, $unsubscribeUrl): void {
+            $sent = Mail::mailer('outreach')->send($bodies, [], function (MailMessage $mail) use ($message, $sender, $contact, $messageId, $unsubscribeUrl): void {
                 $this->compose($mail, $message, $sender, (string) $contact->email, $messageId, $unsubscribeUrl);
             });
         } catch (TransportExceptionInterface $e) {
@@ -85,6 +86,9 @@ final class LetterSender
         }
 
         $this->onSent($message, $sender, $messageId, $now);
+        if ($sent !== null) {
+            $this->sentCopy->store($sent->toString());   // best effort, after the send is recorded
+        }
 
         return self::SENT;
     }

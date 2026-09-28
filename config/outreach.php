@@ -102,6 +102,18 @@ return [
         'doh_url' => env('OUTREACH_DOH_URL', 'https://cloudflare-dns.com/dns-query'),
         'test_from' => env('OUTREACH_PREFLIGHT_FROM'),
 
+        // Copy of each sent letter into the sending mailbox's Sent folder (IMAP APPEND), like a
+        // mail client. Empty host = off. Best effort: never blocks sending.
+        'sent_copy' => [
+            'host' => env('OUTREACH_SENT_COPY_HOST', ''),
+            'port' => (int) env('OUTREACH_SENT_COPY_PORT', 993),
+            'encryption' => env('OUTREACH_SENT_COPY_ENCRYPTION', 'ssl'),
+            'username' => env('OUTREACH_SENT_COPY_USERNAME'),
+            'password' => env('OUTREACH_SENT_COPY_PASSWORD'),
+            'folder' => env('OUTREACH_SENT_COPY_FOLDER', 'Sent'),
+            'validate_cert' => (bool) env('OUTREACH_SENT_COPY_VALIDATE_CERT', true),
+        ],
+
         // Envelope sender for bounces (a Mailcow mailbox read by the poller).
         'bounce_address' => env('OUTREACH_BOUNCE_ADDRESS'),
 
