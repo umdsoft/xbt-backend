@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use App\Domains\Advisor\Outreach\Http\Controllers\OAuthController;
-use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -22,9 +22,9 @@ Route::get('/.well-known/oauth-authorization-server/{path}', [OAuthController::c
 
 // Machine-to-machine endpoints: JSON/form bodies from the client, no browser session.
 Route::post('/oauth/register', [OAuthController::class, 'register'])
-    ->withoutMiddleware([ValidateCsrfToken::class])->middleware('throttle:20,60')->name('outreach.oauth.register');
+    ->withoutMiddleware([PreventRequestForgery::class])->middleware('throttle:20,60')->name('outreach.oauth.register');
 Route::post('/oauth/token', [OAuthController::class, 'token'])
-    ->withoutMiddleware([ValidateCsrfToken::class])->middleware('throttle:60,1')->name('outreach.oauth.token');
+    ->withoutMiddleware([PreventRequestForgery::class])->middleware('throttle:60,1')->name('outreach.oauth.token');
 
 // Browser consent page (web middleware: session + CSRF).
 Route::get('/oauth/authorize', [OAuthController::class, 'showAuthorize'])

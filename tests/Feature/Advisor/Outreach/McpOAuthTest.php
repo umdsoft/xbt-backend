@@ -9,6 +9,7 @@ use App\Domains\Advisor\Outreach\Models\McpToken;
 use App\Domains\Advisor\Outreach\Services\McpTokenService;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Models\User;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
@@ -96,6 +97,19 @@ class McpOAuthTest extends OutreachTestCase
             ->assertUnauthorized()->headers->get('WWW-Authenticate');
         $this->assertStringContainsString('resource_metadata=', (string) $header);
         $this->assertStringContainsString('/.well-known/oauth-protected-resource/api/mcp/outreach', (string) $header);
+    }
+
+    public function test_csrf_protection_is_off_for_machine_endpoints_and_on_for_the_consent_form(): void
+    {
+        // Unit tests skip CSRF checks, so assert the middleware stack itself
+        // (a wrong class name here once made /oauth/register answer 419 in production).
+        $router = app('router');
+        $stack = fn (string $name): array => $router->gatherRouteMiddleware($router->getRoutes()->getByName($name));
+        $forgery = PreventRequestForgery::class;
+
+        $this->assertNotContains($forgery, $stack('outreach.oauth.register'));
+        $this->assertNotContains($forgery, $stack('outreach.oauth.token'));
+        $this->assertContains($forgery, $stack('outreach.oauth.authorize.submit'));
     }
 
     public function test_registration_only_accepts_claude_and_loopback_redirects(): void
