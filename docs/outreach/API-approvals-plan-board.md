@@ -113,6 +113,7 @@ Query: `country`, `wave`, `industry`, `tier`, `owner`, `source`, `q` (same as `/
   then newest. `GET /companies` uses the same order.
 - `next_stages`: stages a person may move a lead of this column to from the UI (drag and drop
   targets). Moving uses the existing `POST /companies/{id}/stage` `{ "to": "<stage>", "reason"?: "..." }`;
-  the server re-validates and answers 422 `invalid_transition` when not allowed.
+  the server re-validates and answers 422 `transition_not_allowed` (or `transition_precondition`)
+  when not allowed, with a readable `message`.
 - More cards of one column: existing `GET /companies?stage=<stage>&page=N&per_page=20`
   (same order as the board).
