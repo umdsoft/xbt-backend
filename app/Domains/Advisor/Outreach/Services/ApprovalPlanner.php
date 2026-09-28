@@ -109,7 +109,8 @@ final class ApprovalPlanner
             ],
             'blocked' => [
                 'total' => $count(self::BLOCKED),
-                'by_check' => $rows->where('bucket', self::BLOCKED)->groupBy('blocked_check')->map(fn ($g): int => (int) $g->sum('n'))->all(),
+                // An object even when empty ({} not []), as the contract says.
+                'by_check' => (object) $rows->where('bucket', self::BLOCKED)->groupBy('blocked_check')->map(fn ($g): int => (int) $g->sum('n'))->all(),
             ],
             'suggested' => $suggested,
             'suggested_basis' => $basis,
