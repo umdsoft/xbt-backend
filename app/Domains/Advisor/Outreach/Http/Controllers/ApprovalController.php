@@ -28,7 +28,7 @@ class ApprovalController extends OutreachController
     /** Drafts of one view: today (default), upcoming or blocked — API-approvals-plan-board.md. */
     public function index(Request $request): JsonResponse
     {
-        $this->authorizeTo($request, OutreachGate::APPROVE);
+        $actor = $this->authorizeTo($request, OutreachGate::APPROVE);
         $f = $request->validate([
             'view' => ['nullable', Rule::in(ApprovalPlanner::VIEWS)],
             'country' => ['nullable', 'string', 'size:2'],
@@ -40,7 +40,7 @@ class ApprovalController extends OutreachController
         $view = $f['view'] ?? ApprovalPlanner::TODAY;
         $now = now();
 
-        $page = $this->planner->query($view, $f, $now)
+        $page = $this->planner->query($actor, $view, $f, $now)
             ->with('contact.company.country')
             ->paginate($this->perPage($request, ApprovalService::BULK_MAX));
 
@@ -64,9 +64,9 @@ class ApprovalController extends OutreachController
     /** Today's numbers and how many letters to approve today. */
     public function plan(Request $request): JsonResponse
     {
-        $this->authorizeTo($request, OutreachGate::APPROVE);
+        $actor = $this->authorizeTo($request, OutreachGate::APPROVE);
 
-        return response()->json($this->planner->plan([], now()));
+        return response()->json($this->planner->plan($actor, [], now()));
     }
 
     public function approve(Request $request, string $id): JsonResponse

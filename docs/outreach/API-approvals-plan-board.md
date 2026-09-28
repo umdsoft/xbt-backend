@@ -21,9 +21,13 @@ A draft letter is in exactly one bucket:
 | `upcoming` | step > 1 and previous step still pending (`draft`/`approved`/`sending`/`rejected`), or `scheduled_for` ≥ end of today |
 | `blocked` | cannot be approved now (see `check` codes) |
 
-`blocked` check codes (first match wins, same order as the approve endpoint):
-`contact_inactive`, `sanctions`, `lead_closed`, `low_tier` (tier not A/B), `country_excluded`,
-`series_stopped` (follow-up whose earlier letter bounced/was cancelled or the lead moved past `sent`, e.g. replied).
+`blocked` check codes (first match wins). First the approve endpoint's refusals, in its order:
+`contact_inactive`, `sanctions` (hit), `lead_closed`, `low_tier` (tier not A/B), `country_excluded`.
+Then what the sender (SendGuard) would hold or cancel, with its reason names:
+`sanctions_unchecked` (only leads checked `clear` are mailed; new leads start `unchecked`),
+`stage_not_ready` (lead is still `found`/`verified`), `series_stopped` (the lead is already past
+`sent`, e.g. replied, or an earlier letter bounced/was cancelled), `series_broken` (a follow-up
+without its earlier letter).
 
 `scheduled_for` of letters 2 and 3 is set when letter 1 is actually sent (+4 and +10 days).
 
@@ -49,7 +53,8 @@ A draft letter is in exactly one bucket:
 
 - `capacity.total` = sum of today's warm-up caps of usable mailboxes; `sent_today` = letters
   already taken today; `queued_today` = approved letters that will go today; `free` =
-  max(0, total − sent_today − queued_today).
+  max(0, Σ per mailbox max(0, cap − sent) − queued_today) — a mailbox that went over its cap
+  does not eat into the others' room. Clients show `free` as returned.
 - `suggested` = min(`free`, `due.total`) when `capacity.total` > 0 (`suggested_basis: "capacity"`),
   otherwise min(`outreach.send.default_daily_approvals` (default 50), `due.total`)
   (`suggested_basis: "default"`). The UI lets the approver change the number.

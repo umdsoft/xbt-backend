@@ -35,10 +35,12 @@ class ApprovalPlanTest extends OutreachTestCase
         Message::query()->whereIn('status', [Message::DRAFT, Message::APPROVED, Message::SENDING])->update(['status' => Message::CANCELLED]);
     }
 
-    /** @param  array<string, mixed>  $attrs */
-    private function lead(array $attrs = []): Contact
+    /** A lead ready for letters: tier A, sanctions checked clear, awaiting approval. */
+    private function lead(array $attrs = [], array $contact = []): Contact
     {
-        return $this->contact($this->company($this->owner, $attrs + ['tier' => 'A', 'icp_score' => 80, 'stage' => Stage::AWAITING_APPROVAL]));
+        return $this->contact($this->company($this->owner, $attrs + [
+            'tier' => 'A', 'icp_score' => 80, 'stage' => Stage::AWAITING_APPROVAL, 'sanctions_status' => 'clear',
+        ]), $contact);
     }
 
     /**
@@ -107,7 +109,10 @@ class ApprovalPlanTest extends OutreachTestCase
     public function test_letters_that_cannot_be_approved_are_blocked_with_the_reason(): void
     {
         $lowTier = $this->draft($this->lead(['tier' => 'C', 'icp_score' => 30]));
-        $optedOut = $this->draft($this->contact($this->company($this->owner, ['tier' => 'A', 'icp_score' => 80, 'stage' => Stage::AWAITING_APPROVAL]), ['do_not_contact' => true]));
+        $optedOut = $this->draft($this->lead([], ['do_not_contact' => true]));
+        $unchecked = $this->draft($this->lead(['sanctions_status' => 'unchecked']));
+        $movedBack = $this->draft($this->lead(['stage' => Stage::VERIFIED]));
+        $orphan = $this->draft($this->lead(['stage' => Stage::SENT]), ['sequence_step' => 2, 'scheduled_for' => now()->subDay()]);
         $replied = $this->series($this->lead(['stage' => Stage::REPLIED]), [
             1 => ['status' => Message::SENT, 'sent_at' => now()->subDays(5)],
             2 => ['scheduled_for' => now()->subDay()],
@@ -121,9 +126,55 @@ class ApprovalPlanTest extends OutreachTestCase
         $this->assertEquals([
             $lowTier->id => 'low_tier',
             $optedOut->id => 'contact_inactive',
+            $unchecked->id => 'sanctions_unchecked',     // the sender mails only sanctions-clear leads
+            $movedBack->id => 'stage_not_ready',         // e.g. dragged back to "verified" on the board
+            $orphan->id => 'series_broken',
             $replied[2]->id => 'series_stopped',
             $replied[3]->id => 'series_stopped',
         ], $checks);
+    }
+
+    public function test_follow_up_waits_while_letter_one_is_being_rewritten(): void
+    {
+        $letters = $this->series($this->lead(), [1 => ['status' => Message::REJECTED]]);
+
+        $this->assertSame([], $this->queue('today')->json('data'));
+        $this->assertSame([$letters[2]->id, $letters[3]->id], array_column($this->queue('upcoming')->json('data'), 'id'));
+    }
+
+    public function test_the_day_ends_at_tashkent_midnight(): void
+    {
+        $this->travelTo(now()->setTimezone('Asia/Tashkent')->setTime(23, 50));
+        $lead = $this->lead(['stage' => Stage::SENT]);
+        $tonight = $this->series($lead, [
+            1 => ['status' => Message::SENT, 'sent_at' => now()->subDays(4)],
+            2 => ['scheduled_for' => now()->setTimezone('Asia/Tashkent')->setTime(23, 55)],
+        ]);
+        $tomorrow = $this->series($this->lead(['stage' => Stage::SENT]), [
+            1 => ['status' => Message::SENT, 'sent_at' => now()->subDays(4)],
+            2 => ['scheduled_for' => now()->setTimezone('Asia/Tashkent')->addDay()->setTime(0, 5)],
+        ]);
+
+        $this->assertSame([$tonight[2]->id], array_column($this->queue('today')->json('data'), 'id'));
+        $this->assertContains($tomorrow[2]->id, array_column($this->queue('upcoming')->json('data'), 'id'));
+    }
+
+    public function test_capacity_room_is_counted_per_mailbox(): void
+    {
+        $mailbox = fn (int $cap): Sender => Sender::query()->create([
+            'email' => 'cap'.Str::random(5).'@invest.test', 'mailer' => 'outreach', 'display_name' => 'Cap',
+            'warmup_started_on' => now()->subDays(60)->toDateString(), 'daily_cap_max' => $cap, 'active' => true,
+        ]);
+        $over = $mailbox(2);
+        $mailbox(10);
+        foreach (range(1, 3) as $_) {      // the first mailbox went over its cap (e.g. its cap was lowered today)
+            $this->draft($this->lead(), ['status' => Message::SENT, 'sent_at' => now()])
+                ->forceFill(['sender_id' => $over->id, 'claimed_at' => now()])->save();
+        }
+
+        $capacity = $this->actingAs($this->approver, 'sanctum')->getJson(self::BASE.'/approvals/plan')->assertOk()->json('capacity');
+
+        $this->assertSame(['total' => 12, 'sent_today' => 3, 'queued_today' => 0, 'free' => 10], $capacity, 'the over-cap mailbox does not eat the other one\'s room');
     }
 
     public function test_plan_suggests_the_free_sending_capacity(): void

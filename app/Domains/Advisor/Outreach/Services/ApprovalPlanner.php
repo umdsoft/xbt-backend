@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace App\Domains\Advisor\Outreach\Services;
 
+use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Models\Sender;
 use App\Domains\Advisor\Outreach\Services\Sending\SenderPool;
+use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\Stage;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
@@ -33,22 +35,28 @@ final class ApprovalPlanner
 
     public const VIEWS = [self::TODAY, self::UPCOMING, self::BLOCKED];
 
-    /** Lead stages in which a letter can still go out (SendGuard: first letter or follow-up). */
-    private const SENDABLE_STAGES = [Stage::FOUND, Stage::VERIFIED, Stage::AWAITING_APPROVAL, Stage::SENT];
+    /** SendGuard: letter 1 goes out in these lead stages (a second contact's letter 1 in `sent` too). */
+    private const FIRST_LETTER_STAGES = [Stage::AWAITING_APPROVAL, Stage::SENT];
+
+    /** SendGuard holds letters of leads not yet at "awaiting approval". */
+    private const NOT_READY_STAGES = [Stage::FOUND, Stage::VERIFIED];
 
     /** Earlier letter still on its way: the follow-up waits (SendGuard holds; a rejected letter 1 gets rewritten). */
     private const PREVIOUS_PENDING = [Message::DRAFT, Message::APPROVED, Message::SENDING, Message::REJECTED];
 
-    public function __construct(private readonly SenderPool $pool) {}
+    public function __construct(
+        private readonly SenderPool $pool,
+        private readonly OutreachGate $gate,
+    ) {}
 
     /**
      * Drafts of one view in that view's order. Each row carries `bucket` and `blocked_check`.
      *
      * @param  array{country?: ?string, tier?: ?string, owner?: ?string}  $filters
      */
-    public function query(string $view, array $filters, Carbon $now): Builder
+    public function query(Actor $actor, string $view, array $filters, Carbon $now): Builder
     {
-        $q = $this->drafts($filters, $now)->whereRaw('('.$this->bucketSql().') = ?', [$this->tonight($now), $view]);
+        $q = $this->drafts($actor, $filters, $now)->whereRaw('('.$this->bucketSql().') = ?', [$this->tonight($now), $view]);
 
         return match ($view) {
             self::TODAY => $q
@@ -69,12 +77,12 @@ final class ApprovalPlanner
      * @param  array{country?: ?string, tier?: ?string, owner?: ?string}  $filters
      * @return array<string, mixed>
      */
-    public function plan(array $filters, Carbon $now): array
+    public function plan(Actor $actor, array $filters, Carbon $now): array
     {
         $day = $this->pool->day($now);
         $capacity = $this->capacity($now);
 
-        $rows = DB::connection('advisor')->query()->fromSub($this->drafts($filters, $now), 'd')
+        $rows = DB::connection('advisor')->query()->fromSub($this->drafts($actor, $filters, $now), 'd')
             ->selectRaw('bucket, blocked_check, (sequence_step > 1) as follow_up, count(*) as n, min(scheduled_for) as next_due')
             ->groupBy('bucket', 'blocked_check', DB::raw('(sequence_step > 1)'))
             ->get();
@@ -148,7 +156,7 @@ final class ApprovalPlanner
     }
 
     /** @param  array{country?: ?string, tier?: ?string, owner?: ?string}  $filters */
-    private function drafts(array $filters, Carbon $now): Builder
+    private function drafts(Actor $actor, array $filters, Carbon $now): Builder
     {
         return Message::query()->from('outreach_messages as m')
             ->join('outreach_contacts as ct', 'ct.id', '=', 'm.contact_id')
@@ -157,6 +165,7 @@ final class ApprovalPlanner
             ->leftJoin('outreach_messages as p', fn ($j) => $j->on('p.series_id', '=', 'm.series_id')
                 ->on('p.sequence_step', '=', DB::raw('m.sequence_step - 1')))
             ->where('m.status', Message::DRAFT)
+            ->whereIn('c.id', $this->gate->scope(Company::query(), $actor)->select('id'))   // only leads the actor may see
             ->when($filters['country'] ?? null, fn (Builder $q, string $v) => $q->where('c.country_code', strtoupper($v)))
             ->when($filters['tier'] ?? null, fn (Builder $q, string $v) => $q->where('c.tier', $v))
             ->when($filters['owner'] ?? null, fn (Builder $q, string $v) => $q->where('c.owner_user_id', $v))
@@ -165,7 +174,11 @@ final class ApprovalPlanner
             ->selectRaw('('.$this->bucketSql().') as bucket', [$this->tonight($now)]);
     }
 
-    /** First failing rule, in ApprovalService's order, then SendGuard's series rules. */
+    /**
+     * First failing rule: ApprovalService's refusals in its order, then what
+     * SendGuard would hold or cancel (sanctions not checked clear, lead stage,
+     * series continuity) — with SendGuard's reason names.
+     */
     private function checkSql(): string
     {
         $in = static fn (array $values): string => "'".implode("','", $values)."'";
@@ -176,8 +189,11 @@ final class ApprovalPlanner
             .' when c.stage in ('.$in(Stage::CLOSED).") then 'lead_closed'"
             .' when c.tier is null or c.tier not in ('.$in(ApprovalService::APPROVABLE_TIERS).") then 'low_tier'"
             ." when k.code is null or k.excluded then 'country_excluded'"
-            .' when c.stage not in ('.$in(self::SENDABLE_STAGES).") then 'series_stopped'"
-            .' when m.sequence_step > 1 and (p.id is null or p.status not in ('.$in([...self::PREVIOUS_PENDING, Message::SENT]).")) then 'series_stopped'"
+            ." when c.sanctions_status is distinct from 'clear' then 'sanctions_unchecked'"
+            .' when c.stage in ('.$in(self::NOT_READY_STAGES).") then 'stage_not_ready'"
+            .' when c.stage not in ('.$in(self::FIRST_LETTER_STAGES).") then 'series_stopped'"   // the lead is already in a conversation
+            ." when m.sequence_step > 1 and p.id is null then 'series_broken'"
+            .' when m.sequence_step > 1 and p.status not in ('.$in([...self::PREVIOUS_PENDING, Message::SENT]).") then 'series_stopped'"
             .' else null end';
     }
 

@@ -113,7 +113,7 @@ class OutreachApiTest extends OutreachTestCase
     public function test_approvals_are_viloyat_only_and_bulk_reports_failures(): void
     {
         $owner = $this->tuman();
-        $good = $this->draft($this->contact($this->company($owner, ['tier' => 'A'])));
+        $good = $this->draft($this->contact($this->company($owner, ['tier' => 'A', 'stage' => Stage::AWAITING_APPROVAL, 'sanctions_status' => 'clear'])));
         $low = $this->draft($this->contact($this->company($owner, ['tier' => 'C'])));
 
         $this->actingAs($owner, 'sanctum')->getJson(self::BASE.'/approvals')->assertForbidden();
@@ -121,7 +121,7 @@ class OutreachApiTest extends OutreachTestCase
             ->assertForbidden();
 
         $viloyat = $this->actingAs($this->viloyat(), 'sanctum');
-        $ids = collect($viloyat->getJson(self::BASE.'/approvals?per_page=100')->assertOk()->json('data'))->pluck('id');
+        $ids = collect($viloyat->getJson(self::BASE.'/approvals?per_page=100&owner='.$owner->id)->assertOk()->json('data'))->pluck('id');
         $this->assertTrue($ids->contains($good->id));
 
         $viloyat->postJson(self::BASE.'/approvals/bulk-approve', ['items' => [
