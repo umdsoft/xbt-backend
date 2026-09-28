@@ -22,7 +22,18 @@ use Illuminate\Support\Facades\RateLimiter;
  */
 class OAuthController extends Controller
 {
+    /** Failed logins per client address + login, per minute. */
     private const LOGIN_ATTEMPTS = 5;
+
+    /** Failed logins per login from any address, per hour (stops distributed guessing). */
+    private const ACCOUNT_ATTEMPTS = 20;
+
+    private const ACCOUNT_LOCK_SECONDS = 3600;
+
+    /** New client registrations per hour, all callers together (bounds table and audit growth). */
+    public const REGISTRATIONS_PER_HOUR = 60;
+
+    public const REGISTER_LIMIT_KEY = 'outreach-oauth-register';
 
     /** Parameters carried from the authorize request through the consent form. */
     private const AUTH_PARAMS = ['response_type', 'client_id', 'redirect_uri', 'state', 'code_challenge', 'code_challenge_method', 'scope', 'resource'];
@@ -41,11 +52,18 @@ class OAuthController extends Controller
 
     public function register(Request $request): JsonResponse
     {
+        if (RateLimiter::tooManyAttempts(self::REGISTER_LIMIT_KEY, self::REGISTRATIONS_PER_HOUR)) {
+            return response()->json(['error' => 'temporarily_unavailable', 'error_description' => 'Too many client registrations, try again later.'], 429);
+        }
+
         try {
-            return response()->json($this->oauth->register((array) $request->json()->all()), 201)->header('Cache-Control', 'no-store');
+            $client = $this->oauth->register((array) $request->json()->all());
         } catch (OAuthError $e) {
             return response()->json($e->toArray(), 400);
         }
+        RateLimiter::hit(self::REGISTER_LIMIT_KEY, 3600);
+
+        return response()->json($client, 201)->header('Cache-Control', 'no-store');
     }
 
     public function showAuthorize(Request $request): Response|RedirectResponse
@@ -73,34 +91,61 @@ class OAuthController extends Controller
             return redirect()->away($this->oauth->redirectWith($req['redirect_uri'], ['error' => 'access_denied', 'state' => $req['state']]));
         }
 
-        $login = mb_strtolower(trim((string) $request->input('login')));
-        $key = 'outreach-oauth-login:'.$request->ip().'|'.$login;
-        if (RateLimiter::tooManyAttempts($key, self::LOGIN_ATTEMPTS)) {
-            return $this->page($clientName, $params, 'Жуда кўп уриниш. '.RateLimiter::availableIn($key).' сониядан кейин қайта уриниб кўринг.', 429);
+        $login = trim((string) $request->input('login'));
+        $password = (string) $request->input('password');
+        $ip = $this->clientIp($request);
+        // Limiter keys are case-folded so "Admin" and "admin" share one budget.
+        $limits = [
+            'outreach-oauth-login:'.$ip.'|'.mb_strtolower($login) => [self::LOGIN_ATTEMPTS, 60],
+            'outreach-oauth-account:'.mb_strtolower($login) => [self::ACCOUNT_ATTEMPTS, self::ACCOUNT_LOCK_SECONDS],
+        ];
+        foreach ($limits as $key => [$max]) {
+            if (RateLimiter::tooManyAttempts($key, $max)) {
+                return $this->page($clientName, $params, 'Жуда кўп уриниш. '.RateLimiter::availableIn($key).' сониядан кейин қайта уриниб кўринг.', 429);
+            }
         }
 
-        $user = User::query()->whereRaw('lower(login) = ?', [$login])->first();
-        $ok = $user !== null && Hash::check((string) $request->input('password'), (string) $user->password) && $this->oauth->mayAuthorize($user);
+        // Exact-case, like the platform login (AuthController).
+        $user = User::query()->where('login', $login)->first();
+        if ($user === null) {
+            Hash::make($password);  // same cost as a check: the response time does not reveal unknown logins
+        }
+        $ok = $user !== null && Hash::check($password, (string) $user->password) && $this->oauth->mayAuthorize($user);
         if (! $ok) {
-            RateLimiter::hit($key, 60);
+            foreach ($limits as $key => [, $decay]) {
+                RateLimiter::hit($key, $decay);
+            }
 
             // One message for every failure: do not reveal which logins exist or have MCP rights.
             return $this->page($clientName, $params, 'Логин ёки парол нотўғри, ёки бу ҳисобда MCP ҳуқуқи йўқ.', 401);
         }
-        RateLimiter::clear($key);
+        foreach (array_keys($limits) as $key) {
+            RateLimiter::clear($key);
+        }
 
-        return redirect()->away($this->oauth->approve($user, $req, $request->ip()));
+        return redirect()->away($this->oauth->approve($user, $req, $ip));
     }
 
     public function token(Request $request): JsonResponse
     {
         try {
-            $body = $this->oauth->token($request->all(), $request->ip());
+            $body = $this->oauth->token($request->all(), $this->clientIp($request));
 
             return response()->json($body)->header('Cache-Control', 'no-store')->header('Pragma', 'no-cache');
         } catch (OAuthError $e) {
             return response()->json($e->toArray(), $e->status)->header('Cache-Control', 'no-store');
         }
+    }
+
+    /**
+     * The address nginx saw; it takes Cloudflare's CF-Connecting-IP only from
+     * Cloudflare peers. Not $request->ip(): the app trusts every proxy, so that
+     * honours a client-supplied X-Forwarded-For and a brute-forcer could rotate
+     * the limiter key on every request.
+     */
+    private function clientIp(Request $request): string
+    {
+        return (string) $request->server('REMOTE_ADDR', '');
     }
 
     /** @param  array<string, mixed>  $params */
@@ -126,9 +171,13 @@ class OAuthController extends Controller
         }
         $err = $error ? '<p class="err">'.e($error).'</p>' : '';
         $name = e($clientName);
+        // The name is self-declared at registration; the redirect host is what we actually enforce.
+        $host = e((string) parse_url((string) ($params['redirect_uri'] ?? ''), PHP_URL_HOST));
         $csrf = e(csrf_token());
         $body = <<<HTML
-            <p><strong>{$name}</strong> «Хорижий инвесторлар» CRM'ига MCP орқали уланмоқчи.</p>
+            <p><strong>{$name}</strong> «Хорижий инвесторлар» CRM'ига MCP орқали уланмоқчи.
+            Рухсат кодини олувчи манзил: <strong>{$host}</strong>.</p>
+            <p class="warn">Бу уланишни ўзингиз Claude'да бошламаган бўлсангиз, «Рад этиш»ни босинг.</p>
             <ul>
               <li>Лидлар, давлатлар ва контактларни кўриш ва ёзиш;</li>
               <li>хат қораламаларини тайёрлаш ва жавобларни таҳлил қилиш.</li>
@@ -166,7 +215,7 @@ class OAuthController extends Controller
               label{display:block;margin:.6rem 0;font-size:.9rem} input{display:block;width:100%;box-sizing:border-box;margin-top:.25rem;padding:.55rem .6rem;border:1px solid var(--line);border-radius:8px;background:transparent;color:inherit;font:inherit}
               .row{display:flex;gap:.5rem;margin-top:1rem} button{flex:1;padding:.6rem;border:0;border-radius:8px;background:var(--acc);color:#fff;font:inherit;cursor:pointer}
               button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)} button:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-              .err{color:#b91c1c;font-weight:600}
+              .err{color:#b91c1c;font-weight:600} .warn{font-size:.85rem;padding:.5rem .65rem;border:1px solid var(--line);border-radius:8px}
             </style></head><body><main><h1>{$title}</h1>{$body}</main></body></html>
             HTML;
 

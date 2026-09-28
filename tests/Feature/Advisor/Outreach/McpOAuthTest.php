@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Advisor\Outreach;
 
+use App\Domains\Advisor\Outreach\Http\Controllers\OAuthController;
 use App\Domains\Advisor\Outreach\Models\AuditEntry;
 use App\Domains\Advisor\Outreach\Models\McpToken;
 use App\Domains\Advisor\Outreach\Services\McpTokenService;
@@ -140,7 +141,8 @@ class McpOAuthTest extends OutreachTestCase
     public function test_consent_page_requires_a_viloyat_login(): void
     {
         $clientId = $this->registerClient();
-        $this->get('/oauth/authorize?'.http_build_query($this->authParams($clientId)))->assertOk()->assertSee('Рухсат бериш');
+        $this->get('/oauth/authorize?'.http_build_query($this->authParams($clientId)))->assertOk()->assertSee('Рухсат бериш')
+            ->assertSee('<strong>claude.ai</strong>', false);   // the enforced redirect host, not just the self-declared name
 
         $this->post('/oauth/authorize', $this->authParams($clientId) + ['login' => $this->viloyat->login, 'password' => 'wrong', 'decision' => 'allow'])
             ->assertStatus(401);
@@ -219,5 +221,51 @@ class McpOAuthTest extends OutreachTestCase
 
         $this->post('/oauth/authorize', $this->authParams($clientId) + ['login' => $this->viloyat->login, 'password' => 'secret', 'decision' => 'allow'])
             ->assertStatus(429);
+    }
+
+    public function test_login_is_case_sensitive_like_the_platform_login(): void
+    {
+        $clientId = $this->registerClient();
+        $upper = mb_strtoupper($this->viloyat->login);
+        $this->assertNotSame($this->viloyat->login, $upper);
+
+        $this->post('/oauth/authorize', $this->authParams($clientId) + ['login' => $upper, 'password' => 'secret', 'decision' => 'allow'])
+            ->assertStatus(401);
+    }
+
+    public function test_forged_forwarded_for_does_not_reset_the_login_lockout(): void
+    {
+        $clientId = $this->registerClient();
+        foreach (range(1, 5) as $i) {
+            $this->withHeader('X-Forwarded-For', "203.0.113.{$i}")
+                ->post('/oauth/authorize', $this->authParams($clientId) + ['login' => $this->viloyat->login, 'password' => 'nope', 'decision' => 'allow'])
+                ->assertStatus(401);
+        }
+
+        $this->withHeader('X-Forwarded-For', '203.0.113.99')
+            ->post('/oauth/authorize', $this->authParams($clientId) + ['login' => $this->viloyat->login, 'password' => 'secret', 'decision' => 'allow'])
+            ->assertStatus(429);
+    }
+
+    public function test_one_login_is_locked_after_many_failures_from_different_addresses(): void
+    {
+        $clientId = $this->registerClient();
+        foreach (range(1, 20) as $i) {
+            $this->withServerVariables(['REMOTE_ADDR' => "198.51.100.{$i}"])
+                ->post('/oauth/authorize', $this->authParams($clientId) + ['login' => $this->viloyat->login, 'password' => 'nope', 'decision' => 'allow'])
+                ->assertStatus(401);
+        }
+
+        $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.200'])
+            ->post('/oauth/authorize', $this->authParams($clientId) + ['login' => $this->viloyat->login, 'password' => 'secret', 'decision' => 'allow'])
+            ->assertStatus(429);
+    }
+
+    public function test_client_registration_has_a_global_hourly_cap(): void
+    {
+        RateLimiter::increment(OAuthController::REGISTER_LIMIT_KEY, 3600, OAuthController::REGISTRATIONS_PER_HOUR);
+
+        $this->postJson('/oauth/register', ['client_name' => 'Claude', 'redirect_uris' => [self::CALLBACK]])
+            ->assertStatus(429)->assertJsonPath('error', 'temporarily_unavailable');
     }
 }
