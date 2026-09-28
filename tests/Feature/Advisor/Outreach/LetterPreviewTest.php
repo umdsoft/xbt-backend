@@ -33,7 +33,14 @@ class LetterPreviewTest extends OutreachTestCase
         $csp = (string) $response->headers->get('Content-Security-Policy');
         $this->assertStringContainsString("default-src 'none'", $csp);   // no scripts, no remote loads
         $this->assertStringContainsString('sandbox', $csp);
+        $this->assertStringContainsString("frame-ancestors 'self'", $csp);   // only the SPA (same origin) may frame it
+        $this->assertSame('SAMEORIGIN', $response->headers->get('X-Frame-Options'));
+        $this->assertSame('no-referrer', $response->headers->get('Referrer-Policy'));
         $this->assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
+
+        // Every other API response keeps the global default.
+        $this->actingAs($this->viloyat(), 'sanctum')->getJson('/api/advisor/outreach/countries')
+            ->assertHeader('X-Frame-Options', 'DENY')->assertHeader('Referrer-Policy', 'same-origin');
 
         $html = (string) $response->getContent();
         $this->assertStringContainsString('<title>Invitation &lt;to&gt; Khorezm</title>', $html);
@@ -47,17 +54,20 @@ class LetterPreviewTest extends OutreachTestCase
         $this->assertStringNotContainsString('signature=', $html);
     }
 
-    public function test_missing_sender_identity_shows_visible_placeholders(): void
+    public function test_missing_sender_identity_is_reported_in_a_header_not_in_the_letter(): void
     {
-        config(['outreach.send.identity' => ['name' => '', 'title' => null, 'organization' => 'Khorezm Regional Government', 'address' => '']]);
+        config(['outreach.send.identity' => ['name' => '', 'title' => null, 'organization' => '', 'address' => '']]);
         $m = $this->letter($this->tuman());
 
-        $html = (string) $this->actingAs($this->viloyat(), 'sanctum')->get($this->url($m->id))->assertOk()->getContent();
+        $response = $this->actingAs($this->viloyat(), 'sanctum')->get($this->url($m->id))->assertOk();
+        $html = (string) $response->getContent();
+        $visible = html_entity_decode(strip_tags((string) preg_replace('~<div style="display:none;.*?</div>~s', '', $html)));
 
-        $this->assertStringContainsString('[OUTREACH_SENDER_NAME not set]', $html);
-        $this->assertStringContainsString('[OUTREACH_SENDER_TITLE not set]', $html);
-        $this->assertStringContainsString('[OUTREACH_SENDER_ADDRESS not set]', $html);
-        $this->assertStringContainsString('Khorezm Regional Government', $html);
+        $this->assertSame('OUTREACH_SENDER_NAME,OUTREACH_SENDER_TITLE', $response->headers->get('X-Outreach-Identity-Missing'));
+        foreach (['Placeholder', 'not set', 'OUTREACH_', '[', ']'] as $artefact) {
+            $this->assertStringNotContainsString($artefact, $visible, $artefact);
+        }
+        $this->assertStringContainsString('Khorezm Regional Government · Urgench, Khorezm Region, Uzbekistan', $visible);
     }
 
     public function test_tuman_previews_only_its_own_leads(): void

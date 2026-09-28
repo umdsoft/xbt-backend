@@ -4,12 +4,21 @@
     Rules for this template:
     - every value is escaped with {{ }}; the only {!! !!} output is $paragraphs,
       which LetterBody has already escaped piece by piece (untrusted AI text);
-    - tables + inline styles only; no web fonts, scripts, images or tracking;
-      works in Gmail, Outlook (Word engine) and Apple Mail;
-    - light design with explicit colours that survive clients' automatic dark mode.
+    - tables + inline styles; the one <style> rule only narrows the side padding
+      on phones. No web fonts, scripts, remote images or tracking;
+    - centred four ways so webmail sanitisers (Roundcube, Gmail) and Outlook
+      agree: <center>, align="center" on the outer and inner tables,
+      width="600" on the inner table, and an MSO ghost table;
+    - the signature shows only configured identity fields — never a placeholder.
     Changing this file does not require re-approving letters: the approval hash
     covers subject + body only.
 --}}
+@php
+    // Unquoted family names (valid CSS) so {{ }} escaping leaves the style attributes untouched.
+    $sans = 'font-family:Segoe UI,Helvetica,Arial,sans-serif;';
+    $serif = 'font-family:Georgia,Times New Roman,Times,serif;';
+    $contact = array_values(array_filter([$contactEmail !== '' ? 'email' : null, $identity['phone'] !== '' ? 'phone' : null, $identity['website'] !== '' ? 'website' : null]));
+@endphp
 <!DOCTYPE html>
 <html lang="{{ $lang }}" xmlns="http://www.w3.org/1999/xhtml" xmlns:o="urn:schemas-microsoft-com:office:office">
 <head>
@@ -22,70 +31,87 @@
 <meta name="supported-color-schemes" content="light">
 <title>{{ $subject }}</title>
 <!--[if mso]><xml><o:OfficeDocumentSettings><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->
+<style>
+@media only screen and (max-width: 620px) {
+  .xz-pad { padding-left: 24px !important; padding-right: 24px !important; }
+  .xz-outer { padding-left: 0 !important; padding-right: 0 !important; }
+}
+</style>
 </head>
-<body style="margin:0;padding:0;width:100%;background-color:#eef1f5;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;">
+<body style="margin:0;padding:0;width:100%;background-color:#f1f3f6;-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%;">
+<center style="width:100%;background-color:#f1f3f6;">
 <div style="display:none;max-height:0;max-width:0;overflow:hidden;mso-hide:all;font-size:1px;line-height:1px;">{{ $preheader }}</div>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#eef1f5" style="width:100%;background-color:#eef1f5;border-collapse:collapse;">
+<table role="presentation" width="100%" align="center" cellpadding="0" cellspacing="0" border="0" bgcolor="#f1f3f6" style="width:100%;background-color:#f1f3f6;border-collapse:collapse;">
 <tr>
-<td align="center" style="padding:28px 12px 28px 12px;">
-<!--[if mso]><table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" align="center"><tr><td><![endif]-->
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#ffffff" style="width:100%;max-width:600px;background-color:#ffffff;border:1px solid #d7dde5;border-collapse:collapse;">
-    {{-- Header band: text wordmark (no logo image to be blocked). --}}
-    <tr>
-        <td bgcolor="#12304f" style="background-color:#12304f;padding:24px 32px 22px 32px;">
-            <div style="font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:11px;line-height:16px;letter-spacing:2px;text-transform:uppercase;color:#c8d5e6;">{{ $labels['region'] }}</div>
-            <div style="font-family:Georgia,'Times New Roman',Times,serif;font-size:22px;line-height:30px;color:#ffffff;padding-top:4px;">{{ $labels['tagline'] }}</div>
-        </td>
-    </tr>
-    <tr>
-        <td bgcolor="#b8913a" height="3" style="background-color:#b8913a;height:3px;line-height:3px;font-size:3px;mso-line-height-rule:exactly;">&nbsp;</td>
-    </tr>
-    {{-- Letter body (approved text). --}}
-    <tr>
-        <td style="padding:34px 32px 10px 32px;font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:16px;line-height:26px;color:#1f2933;word-wrap:break-word;overflow-wrap:break-word;">
-@foreach ($paragraphs as $paragraph)
-            <p style="margin:0 0 16px 0;font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:16px;line-height:26px;color:#1f2933;">{!! $paragraph !!}</p>
-@endforeach
-        </td>
-    </tr>
-    {{-- Signature: the real sender identity (SPEC §4.3). --}}
-@if (! empty($identity))
-    <tr>
-        <td style="padding:6px 32px 32px 32px;">
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
-                <tr>
-                    <td style="border-top:1px solid #e1e6ec;padding-top:18px;font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:14px;line-height:21px;color:#52606d;">
-@isset($identity['name'])
-                        <div style="font-size:16px;line-height:24px;font-weight:bold;color:#12304f;">{{ $identity['name'] }}</div>
-@endisset
-@isset($identity['title'])
-                        <div>{{ $identity['title'] }}</div>
-@endisset
-@isset($identity['organization'])
-                        <div>{{ $identity['organization'] }}</div>
-@endisset
-@isset($identity['address'])
-                        <div style="color:#6b7785;">{{ $identity['address'] }}</div>
-@endisset
-                    </td>
-                </tr>
-            </table>
-        </td>
-    </tr>
+<td align="center" class="xz-outer" style="padding:32px 12px 32px 12px;">
+<!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td width="600"><![endif]-->
+<table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;margin:0 auto;border-collapse:collapse;">
+<tr>
+<td align="left" bgcolor="#ffffff" style="background-color:#ffffff;border:1px solid #dde2e8;">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
+        {{-- Letterhead --}}
+        <tr>
+            <td class="xz-pad" style="padding:36px 40px 0 40px;">
+                <div style="{{ $sans }}font-size:11px;line-height:16px;letter-spacing:2px;text-transform:uppercase;color:#8a6d2f;">{{ $labels['country'] }}</div>
+                <div style="{{ $serif }}font-size:24px;line-height:32px;color:#1b2f4b;padding-top:6px;">{{ $identity['organization'] }}</div>
+@if ($identity['office'] !== '')
+                <div style="{{ $sans }}font-size:14px;line-height:20px;color:#5b6674;padding-top:2px;">{{ $identity['office'] }}</div>
 @endif
-</table>
-{{-- Footer: why the recipient gets this letter + one-click opt-out (same URL as List-Unsubscribe). --}}
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;border-collapse:collapse;">
-    <tr>
-        <td style="padding:18px 32px 0 32px;font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:#5f6b7a;">
-            <p style="margin:0 0 8px 0;font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:#5f6b7a;">{{ $labels['why'] }}</p>
-            <p style="margin:0;font-family:'Segoe UI',Helvetica,Arial,sans-serif;font-size:12px;line-height:18px;color:#5f6b7a;">{{ $labels['unsubscribe_text'] }} <a href="{{ $unsubscribeUrl }}" style="color:#12304f;text-decoration:underline;">{{ $labels['unsubscribe_link'] }}</a></p>
-        </td>
-    </tr>
+            </td>
+        </tr>
+        <tr>
+            <td class="xz-pad" style="padding:20px 40px 0 40px;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;">
+                    <tr><td height="2" bgcolor="#b8913a" style="height:2px;line-height:2px;font-size:2px;background-color:#b8913a;mso-line-height-rule:exactly;">&nbsp;</td></tr>
+                </table>
+            </td>
+        </tr>
+        {{-- Letter body (approved text) --}}
+        <tr>
+            <td class="xz-pad" style="padding:32px 40px 8px 40px;{{ $sans }}font-size:16px;line-height:26px;color:#2b3440;word-wrap:break-word;overflow-wrap:break-word;">
+@foreach ($paragraphs as $paragraph)
+                <p style="margin:0 0 16px 0;{{ $sans }}font-size:16px;line-height:26px;color:#2b3440;">{!! $paragraph !!}</p>
+@endforeach
+            </td>
+        </tr>
+        {{-- Signature: configured fields only (SPEC §4.3) --}}
+        <tr>
+            <td class="xz-pad" style="padding:12px 40px 40px 40px;{{ $sans }}font-size:14px;line-height:22px;color:#4a5563;">
+@if ($identity['name'] !== '')
+                <div style="font-size:16px;line-height:24px;font-weight:bold;color:#1b2f4b;">{{ $identity['name'] }}</div>
+@endif
+@if ($identity['title'] !== '')
+                <div>{{ $identity['title'] }}</div>
+@endif
+                <div>{{ $identity['organization'] }}</div>
+@if ($contact !== [])
+                <div style="padding-top:6px;">
+@foreach ($contact as $i => $kind)
+@if ($i > 0)<span style="color:#9aa3ad;">&nbsp;·&nbsp;</span>@endif
+@if ($kind === 'email')<a href="mailto:{{ $contactEmail }}" style="color:#1a4f8b;text-decoration:none;">{{ $contactEmail }}</a>@endif
+@if ($kind === 'phone')<span style="white-space:nowrap;">{{ $identity['phone'] }}</span>@endif
+@if ($kind === 'website')<a href="{{ $identity['website'] }}" style="color:#1a4f8b;text-decoration:none;">{{ $websiteLabel }}</a>@endif
+@endforeach
+                </div>
+@endif
+            </td>
+        </tr>
+    </table>
+</td>
+</tr>
+{{-- Footer: organization and address, why this letter, one-click opt-out (same URL as List-Unsubscribe) --}}
+<tr>
+<td align="center" class="xz-pad" style="padding:24px 40px 8px 40px;{{ $sans }}font-size:12px;line-height:18px;color:#6b7480;text-align:center;">
+    <p style="margin:0 0 6px 0;{{ $sans }}font-size:12px;line-height:18px;color:#6b7480;text-align:center;">{{ $identity['organization'] }} · {{ $identity['address'] }}</p>
+    <p style="margin:0 0 6px 0;{{ $sans }}font-size:12px;line-height:18px;color:#6b7480;text-align:center;">{{ $labels['why'] }}</p>
+    <p style="margin:0;{{ $sans }}font-size:12px;line-height:18px;color:#6b7480;text-align:center;">{{ $labels['unsubscribe_text'] }} <a href="{{ $unsubscribeUrl }}" style="color:#1b2f4b;text-decoration:underline;">{{ $labels['unsubscribe_link'] }}</a></p>
+</td>
+</tr>
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
 </td>
 </tr>
 </table>
+</center>
 </body>
 </html>

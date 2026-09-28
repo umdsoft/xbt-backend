@@ -55,14 +55,14 @@ final class LetterSender
         $contact = $message->contact;
         $domain = substr((string) strrchr($sender->email, '@'), 1);
         $messageId = Str::uuid()->toString().'@'.$domain;
-        $unsubscribeUrl = $this->letters->unsubscribeUrl($message);
 
         // Render before anything goes out: a template error must release the
         // claim (retry later, breaker counts it), never leave the letter stuck in `sending`.
         try {
+            $unsubscribeUrl = $this->letters->unsubscribeUrl($message);
             $bodies = [
-                'html' => new HtmlString($this->letters->html($message, $unsubscribeUrl, $this->letters->identity())),
-                'raw' => $this->letters->text($message, $unsubscribeUrl),
+                'html' => new HtmlString($this->letters->html($message, $unsubscribeUrl, $sender->email)),
+                'raw' => $this->letters->text($message, $unsubscribeUrl, $sender->email),
             ];
         } catch (Throwable $e) {
             report($e);
@@ -89,9 +89,12 @@ final class LetterSender
     private function compose(MailMessage $mail, Message $message, Sender $sender, string $email, string $messageId, string $unsubscribeUrl): void
     {
         $test = config('outreach.send.mode') === 'test';
+        // The person (OUTREACH_SENDER_NAME) or else the organization; the pool
+        // row's display_name is only a label in the sending dashboard.
+        $name = SenderIdentity::fromName();
 
-        $mail->from($sender->email, $sender->display_name)
-            ->replyTo($sender->email, $sender->display_name)
+        $mail->from($sender->email, $name)
+            ->replyTo($sender->email, $name)
             ->to($test ? (string) config('outreach.send.test_recipient') : $email)
             ->subject((string) $message->subject);
 

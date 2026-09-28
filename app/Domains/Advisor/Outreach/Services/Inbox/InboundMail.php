@@ -140,9 +140,42 @@ final class InboundMail
         return Str::contains($own, self::UNSUBSCRIBE_PHRASES);
     }
 
+    /**
+     * Removes exactly our own unsubscribe URLs and nothing next to them, so
+     * "unsubscribe:https://…" still reads as an opt-out. The URL may be
+     * hard-wrapped by the replier's client (a line break plus indentation or
+     * "> " anywhere inside it); such a URL is removed as a whole, so a lone
+     * "unsubscribe" fragment of it cannot read as an opt-out either.
+     */
     private static function withoutOwnLinks(string $text): string
     {
-        return (string) preg_replace('~\S*/outreach/unsubscribe/\S*~i', ' ', $text);
+        $text = str_replace(["\r\n", "\r"], "\n", $text);
+
+        return (string) preg_replace(self::ownUnsubscribeUrl(), ' ', $text);
+    }
+
+    /**
+     * https://<host>/…/outreach/unsubscribe/<uuid|preview>[?signature=<64 hex>]
+     * (URL::signedRoute of `api.outreach.unsubscribe`), with an optional soft
+     * line break between any two characters. Fixed-length id and signature:
+     * the match can never run into the words that follow.
+     */
+    private static function ownUnsubscribeUrl(): string
+    {
+        static $pattern = null;
+
+        if ($pattern === null) {
+            $soft = '(?:\n[ \t>]*)?';
+            $literal = fn (string $s): string => implode($soft, array_map(fn (string $c): string => preg_quote($c, '~'), str_split($s)));
+            $run = fn (string $class, int $length): string => "(?:{$class}{$soft}){".($length - 1)."}{$class}";
+
+            $pattern = '~'.$literal('http').'(?:'.$soft.'s)?'.$soft.$literal('://').$soft
+                .'(?:[a-z0-9._\~%:/-]'.$soft.')*?'.$literal('/outreach/unsubscribe/').$soft
+                .'(?:'.$run('[0-9a-f-]', 36).'|'.$literal('preview').')'
+                .'(?:'.$soft.$literal('?signature=').$soft.$run('[0-9a-f]', 64).')?~i';
+        }
+
+        return $pattern;
     }
 
     private static function withoutQuote(string $text): string

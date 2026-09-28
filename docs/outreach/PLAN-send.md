@@ -144,34 +144,46 @@ qilgan email'lar (va kerak bo'lsa butun domen). Kontakt o'chirilib, qayta qo'shi
 
 ## 7a. Dizaynli HTML xat (2026-09-28)
 
-Xat `multipart/alternative` bo'lib ketadi: **oddiy matn qismi (avvalgidek, bayt-baytigacha o'zgarmagan)**
-+ dizaynli HTML qismi (`LetterComposer`).
+Xat `multipart/alternative` bo'lib ketadi: oddiy matn qismi + dizaynli HTML qismi (`LetterComposer`).
 
-- **Shablon:** `resources/views/mail/outreach/letter.blade.php` — jadval asosida, eni ≤ 600px, barcha
-  stillar inline; web-shrift, JavaScript, kuzatuv pikseli va tashqi rasm yo'q (logo o'rniga matnli belgi
-  "Khorezm Region · Uzbekistan — IT & Investment"). Gmail, Outlook, Apple Mail'da o'qiladi; ranglar
-  aniq berilgan, mijozlarning avtomatik qorong'i rejimida ham o'qiladi.
-- **Tarkib:** sarlavha tasmasi → xat matni → imzo (`outreach.send.identity`: ism, lavozim, tashkilot,
-  manzil) → pastki qism: xat nega kelgani (bir qator) + bir bosishda obunadan chiqish havolasi
-  (`List-Unsubscribe` sarlavhasidagi **aynan o'sha** URL).
+- **Shablon:** `resources/views/mail/outreach/letter.blade.php` — rasmiy, bosiq blank: kichik harfli
+  "REPUBLIC OF UZBEKISTAN" (tilga qarab), serif shriftda tashkilot nomi (`OUTREACH_SENDER_ORG`, bo'lmasa
+  "Khorezm Regional Government"), ixtiyoriy bo'lim qatori (`OUTREACH_SENDER_OFFICE`), ingichka oltin chiziq.
+  Jadval asosida, eni 600px, stillar inline (yagona `<style>` qoidasi — telefonda yon chekinish 40→24px);
+  web-shrift, JavaScript, kuzatuv pikseli, tashqi rasm yo'q; yashirin preheader = matnning birinchi gapi.
+- **Markazlash** webmail sanitayzerlaridan (Roundcube, Gmail) va Outlook'dan o'tadi: `<center>`, tashqi va
+  ichki jadvalda `align="center"`, ichki jadvalda `width="600"`, Outlook uchun MSO jadvali. Roundcube'ning
+  o'z sanitayzeri (`rcube_washtml`) bilan tekshirildi.
+- **Imzo — faqat sozlangan maydonlar**, hech qachon "[Placeholder]" yoki bo'sh qator emas: ism (qalin),
+  lavozim, tashkilot, aloqa qatori (jo'natuvchi manzil `mailto:` havola bilan; telefon va sayt faqat
+  `OUTREACH_SENDER_PHONE` / `OUTREACH_SENDER_WEBSITE` berilgan bo'lsa). Pastki qism: tashkilot · manzil,
+  xat nega kelgani, bir bosishda obunadan chiqish havolasi (`List-Unsubscribe`dagi **aynan o'sha** URL).
+- **From ismi:** `OUTREACH_SENDER_NAME`, bo'lmasa tashkilot nomi. Pool qatoridagi `display_name` — faqat UI yorlig'i.
+- **Jonli rejim talabi (SPEC §4.3):** ism, lavozim, tashkilot, manzil. Tashkilot va manzilning faktik
+  standart qiymati bor ("Khorezm Regional Government", "Urgench, Khorezm Region, Uzbekistan"), shuning
+  uchun amalda `OUTREACH_SENDER_NAME` va `OUTREACH_SENDER_TITLE` shart (preflight va dispatcher, `SenderIdentity`).
 - **Matn ishonchsiz (AI yozgan):** avval oddiy matn va `http(s)://` havolalarga bo'linadi, keyin har bir
   bo'lak `e()` bilan ekranlanadi (`LetterBody`). Paragraflar saqlanadi; faqat http(s) havolalar `<a>`
-  bo'ladi; `<script>` yoki xom HTML matn sifatida ko'rinadi.
-- **Shablon yorliqlari** (sarlavha, pastki qism) `message.language` bo'yicha: en, de, fr, tr, ru, zh;
-  boshqa til — inglizcha (`LetterLabels`). Yorliqlarda InboundMail "obunadan chiqish" iboralari
-  ishlatilmaydi, javobdagi o'z unsubscribe URL'imiz ham hisobga olinmaydi — xatimizni iqtibos qilgan
-  javob (masalan, nemischa Outlook "Von: …") obunadan chiqish deb tushunilmaydi.
+  bo'ladi (authority'da `user@` bo'lsa — oddiy matn); `<script>` yoki xom HTML matn sifatida ko'rinadi.
+  UTF-8 bo'lmagan matn jim tashlab yuborilmaydi — render xatosi sifatida qaytadi (pastda).
+- **Oddiy matn qismi:** matn + imzo (o'sha maydonlar) + obunadan chiqish jumlasi xat tilida (inglizchasi
+  avvalgidek: "If you would rather not hear from us again:") + URL.
+- **Shablon yorliqlari** `message.language` bo'yicha: en, de, fr, tr, ru, zh; boshqa til — inglizcha
+  (`LetterLabels`). Yorliqlarda InboundMail "obunadan chiqish" iboralari ishlatilmaydi. Javobdagi o'z
+  unsubscribe URL'imiz (qatorlarga bo'lingan bo'lsa ham) aniq chegaralangan naqsh bilan olib tashlanadi,
+  yonidagi so'zlarga tegilmaydi — "unsubscribe:https://…" baribir obunadan chiqish.
 - **Tasdiq xeshi faqat mavzu + matnni qamraydi** (`sha256(subject + "\n" + body)`). Shablon qat'iy va
   kodda turadi, shuning uchun **shablonni o'zgartirish xatlarni qayta tasdiqlashni talab qilmaydi**.
   Shunday qolishi kerak: shablonga xatga xos (tasdiqlanmagan) matn qo'shilmaydi.
 - **Sarlavhalar o'zgarmadi:** `List-Unsubscribe`, `List-Unsubscribe-Post`, `Message-ID` (javob/bounce
   bog'lash), bounce manzili (`Return-Path`).
 - **Tasdiqlovchi uchun ko'rinish:** `GET /api/advisor/outreach/messages/{id}/preview` → `text/html`
-  (namuna obunadan chiqish havolasi — imzosiz, hech kimni chiqarmaydi; imzo sozlanmagan bo'lsa
-  ko'rinadigan `[OUTREACH_SENDER_… not set]`). Ruxsat lidlar kabi: viloyat — hammasi, tuman — faqat
-  o'z lidlari (boshqasi 404).
-- **Shablon render bo'lmasa** xat yuborilmaydi: 4xx kabi navbatga qaytadi (urinish sanaladi, breaker
-  hisobga oladi) — `sending` holatida qotib qolmaydi.
+  (namuna obunadan chiqish havolasi — imzosiz, hech kimni chiqarmaydi). Yetishmayotgan imzo maydonlari
+  xatda emas, `X-Outreach-Identity-Missing` sarlavhasida. Faqat o'sha domendan iframe'ga (`frame-ancestors
+  'self'`, `X-Frame-Options: SAMEORIGIN`). Ruxsat lidlar kabi: viloyat — hammasi, tuman — faqat o'z
+  lidlari (boshqasi 404).
+- **Shablon render bo'lmasa** (jumladan UTF-8 bo'lmagan matn) xat yuborilmaydi: 4xx kabi navbatga qaytadi
+  (urinish sanaladi, breaker hisobga oladi) — `sending` holatida qotib qolmaydi.
 
 ## 8. Avtomatik himoya (circuit breaker) va qo'lda to'xtatish
 

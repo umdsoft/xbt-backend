@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domains\Advisor\Outreach\Services\Sending;
 
 use Illuminate\Support\HtmlString;
+use InvalidArgumentException;
 
 /**
  * Turns a letter body (plain text written by an AI, therefore untrusted) into
@@ -30,9 +31,13 @@ final class LetterBody
      * Paragraphs split on blank lines; single line breaks become <br>.
      *
      * @return array<int, HtmlString>
+     *
+     * @throws InvalidArgumentException when the text is not valid UTF-8: the
+     *                                  letter must not go out with silently dropped text
      */
     public static function paragraphs(string $text): array
     {
+        self::assertUtf8($text, 'body');
         $text = str_replace(["\r\n", "\r"], "\n", $text);
         $blocks = preg_split('/\n(?:[ \t]*\n)+/', trim($text)) ?: [];
 
@@ -47,10 +52,29 @@ final class LetterBody
         return $out;
     }
 
-    /** First words of the body for the inbox preview line (plain text, not escaped). */
-    public static function excerpt(string $text, int $limit = 140): string
+    public static function assertUtf8(string $text, string $what): void
     {
-        $flat = trim((string) preg_replace('/\s+/u', ' ', $text));
+        if (! mb_check_encoding($text, 'UTF-8')) {
+            throw new InvalidArgumentException("Letter {$what} is not valid UTF-8.");
+        }
+    }
+
+    /**
+     * The body's first sentence for the hidden inbox preview line (plain text,
+     * not escaped). A short salutation paragraph ("Dear Ms. Keller,") is
+     * skipped; a sentence must be 30+ characters so "Ms." does not end it.
+     */
+    public static function firstSentence(string $text, int $limit = 140): string
+    {
+        $paragraphs = preg_split('/\n\s*\n/u', trim(str_replace(["\r\n", "\r"], "\n", $text))) ?: [];
+        if (count($paragraphs) > 1 && mb_strlen(trim($paragraphs[0])) <= 80 && preg_match('/[,:]\s*$/u', $paragraphs[0]) === 1) {
+            array_shift($paragraphs);
+        }
+
+        $flat = trim((string) preg_replace('/\s+/u', ' ', implode(' ', $paragraphs)));
+        if (preg_match('/^(.{30,}?[.!?。！？])(?=\s|$)/u', $flat, $m) === 1) {
+            $flat = $m[1];
+        }
 
         return mb_strlen($flat) > $limit ? rtrim(mb_substr($flat, 0, $limit - 1)).'…' : $flat;
     }
@@ -64,8 +88,10 @@ final class LetterBody
         preg_match_all(self::URL, $line, $matches, PREG_OFFSET_CAPTURE);
         foreach ($matches[0] as [$url, $start]) {
             $url = self::trimUrl($url);
-            if (! preg_match('~^https?://[^/?#]+~i', $url)) {
-                continue;   // no host left ("https://."): stays plain text
+            // No host left ("https://.") or userinfo in the authority
+            // ("https://looks-legit.gov.uz@evil.tld/"): stays plain, escaped text.
+            if (! preg_match('~^https?://([^/?#]+)~i', $url, $authority) || str_contains($authority[1], '@')) {
+                continue;
             }
             $html .= e(substr($line, $offset, $start - $offset))
                 .'<a href="'.e($url).'" style="'.self::LINK_STYLE.'">'.e($url).'</a>';

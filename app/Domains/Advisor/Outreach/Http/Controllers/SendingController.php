@@ -68,8 +68,6 @@ class SendingController extends OutreachController
         $data = $request->validate([
             'email' => ['required', 'email:rfc', 'max:255', Rule::unique(Sender::class, 'email')],
             'display_name' => ['required', 'string', 'max:120'],
-            // Deprecated and ignored: warm-up starts with the first live letter.
-            'warmup_started_on' => ['nullable', 'date'],
             'daily_cap_max' => ['nullable', 'integer', 'min:1', 'max:200'],
         ]);
 

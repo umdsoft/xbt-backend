@@ -49,6 +49,8 @@ Route::middleware(['auth:sanctum', 'advisor'])
         Route::patch('/messages/{id}', [ApprovalController::class, 'edit'])->name('messages.edit');
         Route::post('/messages/{id}/approve', [ApprovalController::class, 'approve'])->name('messages.approve');
         Route::post('/messages/{id}/reject', [ApprovalController::class, 'reject'])->name('messages.reject');
+        // Rendered HTML letter (text/html) for approvers, scoped like leads — PLAN-send.md §7a.
+        Route::get('/messages/{id}/preview', [LetterPreviewController::class, 'show'])->name('messages.preview');
 
         // Incoming mail, series, meetings, opt-out, sanctions (docs/outreach/API-contract.md "Mail").
         Route::get('/replies', [InboxController::class, 'index'])->name('replies.index');
@@ -102,15 +104,4 @@ Route::middleware(['auth:sanctum', 'advisor'])
         Route::patch('/senders/{id}', [SendingController::class, 'updateSender'])->name('senders.update');
         Route::post('/messages/{id}/unqueue', [SendingController::class, 'unqueue'])->name('messages.unqueue');
         Route::post('/messages/{id}/resolve', [SendingController::class, 'resolveUnknown'])->name('messages.resolve');
-    });
-
-/*
- * Rendered HTML letter for approvers (text/html) — PLAN-send.md §7a.
- * Scoped like the leads: tuman advisors see only their own.
- */
-Route::middleware(['auth:sanctum', 'advisor'])
-    ->prefix('advisor/outreach')
-    ->name('api.advisor.outreach.')
-    ->group(function () {
-        Route::get('/messages/{id}/preview', [LetterPreviewController::class, 'show'])->name('messages.preview');
     });

@@ -51,14 +51,14 @@ final class SendPreflight
         return ! in_array(self::FAIL, array_column($results, 'status'), true);
     }
 
+    /** Name, title, organization and address (the last two have factual defaults). */
     private function identity(callable $add): void
     {
-        $id = (array) config('outreach.send.identity');
-        $envKeys = ['name' => 'OUTREACH_SENDER_NAME', 'organization' => 'OUTREACH_SENDER_ORG', 'address' => 'OUTREACH_SENDER_ADDRESS'];
-        $missing = array_values(array_intersect_key($envKeys, array_filter($envKeys, fn ($_, $k) => empty($id[$k] ?? null), ARRAY_FILTER_USE_BOTH)));
+        $id = SenderIdentity::current();
+        $missing = SenderIdentity::missingForLive();
 
         $add('sender identity', $missing === [] ? self::PASS : self::FAIL, $missing === []
-            ? "{$id['name']}, {$id['organization']}"
+            ? "{$id['name']}, {$id['title']}, {$id['organization']}"
             : 'Missing '.implode(', ', $missing).' (required by SPEC §4.3 in every letter).');
     }
 

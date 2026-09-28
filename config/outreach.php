@@ -90,12 +90,18 @@ return [
         // Envelope sender for bounces (a Mailcow mailbox read by the poller).
         'bounce_address' => env('OUTREACH_BOUNCE_ADDRESS'),
 
-        // Real sender identity printed under every letter (SPEC §4.3). Required in live mode.
+        // Real sender identity printed under every letter (SPEC §4.3). Only set
+        // fields are shown; organization and address default to the regional
+        // government and its seat (SenderIdentity). Live mode requires name,
+        // title, organization and address.
         'identity' => [
             'name' => env('OUTREACH_SENDER_NAME'),
             'title' => env('OUTREACH_SENDER_TITLE'),
             'organization' => env('OUTREACH_SENDER_ORG'),
+            'office' => env('OUTREACH_SENDER_OFFICE'),       // optional subline under the letterhead
             'address' => env('OUTREACH_SENDER_ADDRESS'),
+            'phone' => env('OUTREACH_SENDER_PHONE'),         // optional
+            'website' => env('OUTREACH_SENDER_WEBSITE'),     // optional, http(s)
         ],
     ],
 

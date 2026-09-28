@@ -175,9 +175,9 @@ final class SendDispatcher
         }
 
         if ($mode === 'live') {
-            $id = (array) config('outreach.send.identity');
-            if (empty($id['name']) || empty($id['organization']) || empty($id['address'])) {
-                Log::error('outreach.send: live mode without sender identity (OUTREACH_SENDER_*); nothing sent.');
+            $missing = SenderIdentity::missingForLive();
+            if ($missing !== []) {
+                Log::error('outreach.send: live mode without sender identity ('.implode(', ', $missing).'); nothing sent.');
 
                 return false;
             }

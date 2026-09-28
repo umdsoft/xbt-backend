@@ -81,6 +81,11 @@ Egasining qarori (PLAN-send §11, 5): xatlar `invest@digital-xorazm.uz` nomidan 
   qayta skan qilindi (IP 89.249.62.68): `R_SPF_ALLOW`, `R_DKIM_ALLOW [invest.digital-xorazm.uz:s=dkim]`,
   `DMARC_POLICY_ALLOW [digital-xorazm.uz]`, ball 1.49 (no action). `FORGED_SENDER` +0.3 — envelope From'dan
   farq qilgani uchun, kichik.
+- Qutining Mailcow'dagi ismi: "Khorezm Regional Government" (webmail'dan yozilganda From ismi).
+- 2-ichki sinov (yangi blank dizayn, ism/lavozim sozlanmagan, From "Khorezm Regional Government"):
+  `status=sent` (queue `84B97C342A`), SPF/DKIM/DMARC PASS, imzoda placeholder yo'q. Rspamd'dagi
+  `MX_TIMEOUT_CONNECT`/`REPLYTO_MX_TIMEOUT_CONNECT` (+2/+2) — LAN ichidan o'z public MX'imizga ulanib
+  bo'lmagani (hairpin), tashqi qabul qiluvchida bo'lmaydi.
 
 ### 9.2 Oqim
 ```
@@ -131,11 +136,18 @@ Gmail uchun asosiy to'siq o'zgarmadi: Spamhaus PBL (§2).
    ```
 3. `.env` — **o'zgarmaydi** (faqat tekshiring): `OUTREACH_SMTP_USERNAME=outreach@invest.digital-xorazm.uz`,
    `OUTREACH_INBOX_USERNAME=outreach@invest.digital-xorazm.uz`, `OUTREACH_BOUNCE_ADDRESS=outreach@invest.digital-xorazm.uz`.
-   **To'ldiriladi** (egasidan, hali yo'q): `OUTREACH_SENDER_NAME`, `OUTREACH_SENDER_TITLE`, `OUTREACH_SENDER_ORG`,
-   `OUTREACH_SENDER_ADDRESS`. `OUTREACH_SEND_MODE=off` qoladi (keyin 7–8-qadamlar). So'ng `php artisan config:cache`.
+   Imzo kalitlari (egasidan):
+   - **jonli rejim uchun shart:** `OUTREACH_SENDER_NAME`, `OUTREACH_SENDER_TITLE` (hali yo'q);
+   - standart qiymati bor, kerak bo'lsa almashtiriladi: `OUTREACH_SENDER_ORG` ("Khorezm Regional Government"),
+     `OUTREACH_SENDER_ADDRESS` ("Urgench, Khorezm Region, Uzbekistan");
+   - ixtiyoriy, faqat berilsa ko'rinadi (to'qib chiqarilmaydi): `OUTREACH_SENDER_OFFICE` (blankdagi bo'lim qatori),
+     `OUTREACH_SENDER_PHONE`, `OUTREACH_SENDER_WEBSITE` (http/https).
+   From ismi = `OUTREACH_SENDER_NAME`, bo'lmasa tashkilot nomi. `OUTREACH_SEND_MODE=off` qoladi (keyin 7–8-qadamlar).
+   So'ng `php artisan config:cache`.
 4. Jo'natuvchi qatori — UI: **Ҳорижий инвесторлар → Юбориш → Қути қўшиш**: email `invest@digital-xorazm.uz`,
-   ism = `OUTREACH_SENDER_NAME` bilan bir xil, `daily_cap_max` 40. "Қиздириш боши" e'tiborga olinmaydi — qizdirish
-   birinchi jonli xat kuni boshlanadi. `invest1..3@invest…` qutilari qo'shilmaydi (kerak bo'lsa keyin, hajm uchun).
+   ism — faqat UI yorlig'i (xatning From ismi 3-qadamdagi qoidadan olinadi), `daily_cap_max` 40. Qizdirish
+   birinchi jonli xat kuni boshlanadi (API sana qabul qilmaydi). `invest1..3@invest…` qutilari qo'shilmaydi
+   (kerak bo'lsa keyin, hajm uchun).
 5. `php artisan outreach:send-preflight` — endi From domeni (`digital-xorazm.uz`) va envelope domeni
    (`invest.digital-xorazm.uz`) ikkalasi tekshiriladi; PTR/Spamhaus'dan tashqari hammasi PASS bo'lishi kerak.
 6. BCC nusxasini sinash (egasi ruxsati bilan): ichki qutidan `invest@digital-xorazm.uz` ga qisqa xat →

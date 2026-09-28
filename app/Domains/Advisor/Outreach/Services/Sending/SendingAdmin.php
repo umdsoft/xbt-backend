@@ -52,7 +52,7 @@ final class SendingAdmin
     /**
      * The warm-up clock is not set here: it starts with the mailbox's first
      * live letter (LetterSender), so a mailbox added weeks before go-live does
-     * not skip the ramp. A `warmup_started_on` in `$data` is ignored.
+     * not skip the ramp. The API does not accept a start date.
      *
      * @param  array<string, mixed>  $data
      */

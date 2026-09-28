@@ -107,7 +107,7 @@ other advisor routes. JSON everywhere. Dates ISO-8601.
   warmup_started_on, daily_cap_max, cap_today, sent_today }], unknown: [Message & { last_error, claimed_at }] }`
 - `POST /sending/pause` `{ reason }` · `POST /sending/resume` · `POST /sending/breaker/reset` → same as `GET /sending`
 - `POST /sending/senders` `{ email, display_name, daily_cap_max? }` → `201 { sender: { id, email } }`
-  - `warmup_started_on` is no longer taken from the request (ignored if sent): it is `null` until the mailbox
+  - `warmup_started_on` is not part of the request any more (not validated, ignored if sent): it is `null` until the mailbox
     sends its first **live** letter and is then set to that Tashkent date. While `null`, `cap_today` is the
     first warm-up week's cap. The UI should show "starts with the first letter" instead of a date input.
 - `PATCH /sending/senders/{id}` `{ active?, daily_cap_max?, display_name?, resume? }` → `{ sender: { id, active, paused_at } }`
@@ -117,11 +117,14 @@ other advisor routes. JSON everywhere. Dates ISO-8601.
 - Public (no login): `GET|POST /api/outreach/unsubscribe/{contact}?signature=…` — confirmation page / one-click unsubscribe.
 
 ### Letter preview (outreach.view, scoped like leads) — PLAN-send.md §7a
-- `GET /messages/{id}/preview` → `200 text/html` — the letter's HTML part exactly as sent (any status), with a
-  sample, non-working unsubscribe link and visible `[OUTREACH_SENDER_… not set]` placeholders for missing
-  sender details. viloyat: every letter; tuman: only letters of its own leads (others `404 not_found`);
-  no `outreach.view` → `403`. Sent with a strict CSP (`default-src 'none'`, `sandbox`), so show it in an
-  `<iframe>` (`srcdoc` from an authenticated fetch, or `src` with the session cookie) or a new tab.
+- `GET /messages/{id}/preview` → `200 text/html` — the letter's HTML part as it would be sent (any status),
+  with a sample, non-working unsubscribe link. The letter never contains placeholders: sender fields that
+  are not configured are left out, and the response header `X-Outreach-Identity-Missing` lists the .env keys
+  still required for live sending (e.g. `OUTREACH_SENDER_NAME,OUTREACH_SENDER_TITLE`; empty when complete) —
+  show that as a warning next to the preview. viloyat: every letter; tuman: only letters of its own leads
+  (others `404 not_found`); no `outreach.view` → `403`. Strict CSP (`default-src 'none'`, `sandbox`,
+  `frame-ancestors 'self'`) and `X-Frame-Options: SAMEORIGIN`: embed it in an `<iframe src=…>` from the
+  same origin (session cookie) or open it in a new tab.
 
 ## Mail: inbox, series, meetings, opt-out, sanctions
 

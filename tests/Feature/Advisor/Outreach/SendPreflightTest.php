@@ -120,7 +120,8 @@ class SendPreflightTest extends OutreachTestCase
         $this->assertSame('fail', $s['DKIM dkim._domainkey.send.example.test']['status']);
         $this->assertSame('fail', $s['DMARC send.example.test']['status']);
         $this->assertSame('fail', $s['sender identity']['status']);
-        $this->assertStringContainsString('OUTREACH_SENDER_NAME, OUTREACH_SENDER_ADDRESS', $s['sender identity']['detail']);
+        // Name and title are required; organization and address fall back to factual defaults.
+        $this->assertStringContainsString('Missing OUTREACH_SENDER_NAME, OUTREACH_SENDER_TITLE (', $s['sender identity']['detail']);
 
         Sender::query()->update(['active' => false]);
         $this->assertSame('fail', $this->statuses()['mailbox pool']);

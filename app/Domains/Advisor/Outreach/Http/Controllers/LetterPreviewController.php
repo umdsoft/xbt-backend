@@ -8,6 +8,7 @@ use App\Domains\Advisor\Outreach\Http\OutreachPresenter;
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Services\OutreachGate;
 use App\Domains\Advisor\Outreach\Services\Sending\LetterComposer;
+use App\Domains\Advisor\Outreach\Services\Sending\SenderIdentity;
 use App\Domains\Advisor\Outreach\Support\RuleViolation;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -27,7 +28,9 @@ class LetterPreviewController extends OutreachController
 {
     private const HEADERS = [
         'Content-Type' => 'text/html; charset=UTF-8',
-        'Content-Security-Policy' => "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; sandbox allow-popups allow-popups-to-escape-sandbox",
+        // The advisor SPA embeds the preview in an iframe from the same origin; nobody else may frame it.
+        'Content-Security-Policy' => "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; sandbox allow-popups allow-popups-to-escape-sandbox",
+        'X-Frame-Options' => 'SAMEORIGIN',
         'X-Content-Type-Options' => 'nosniff',
         'Referrer-Policy' => 'no-referrer',
         'Cache-Control' => 'no-store, private',
@@ -55,6 +58,9 @@ class LetterPreviewController extends OutreachController
             throw new RuleViolation(RuleViolation::NOT_FOUND, 'Хат топилмади.');
         }
 
-        return response($this->letters->preview($message), 200, self::HEADERS);
+        // The letter never shows placeholders; the UI can warn from this header instead.
+        return response($this->letters->preview($message), 200, self::HEADERS + [
+            'X-Outreach-Identity-Missing' => implode(',', SenderIdentity::missingForLive()),
+        ]);
     }
 }
