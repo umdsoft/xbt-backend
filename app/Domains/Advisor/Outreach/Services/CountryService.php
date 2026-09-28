@@ -71,7 +71,8 @@ final class CountryService
             }
 
             $country->fill(array_intersect_key($data, array_flip(['wave', 'score', 'default_language', 'timezone', 'notes', 'source'])));
-            $country->name = trim((string) ($data['name'] ?? '')) !== '' ? (string) $data['name'] : ($country->name ?? $isoName);
+            // One standard name per code, whatever the caller sent: statistics group and display by it.
+            $country->name = self::displayName($code) ?? $isoName;
             if ($wantsExcluded !== null) {
                 $country->excluded = $wantsExcluded;
                 $country->excluded_reason = $wantsExcluded ? (string) $data['excluded_reason'] : null;
@@ -87,6 +88,22 @@ final class CountryService
 
             return ['country' => $country, 'created' => $created];
         });
+    }
+
+    /** The standard display name of a country (Uzbek Cyrillic, like the UI), or null for a non-region. */
+    public static function displayName(string $code): ?string
+    {
+        if (self::isoName($code) === null) {
+            return null;
+        }
+
+        try {
+            $name = Locale::getDisplayRegion('-'.$code, 'uz_Cyrl');
+        } catch (Throwable) {
+            return null;
+        }
+
+        return $name === '' || $name === $code ? null : $name;
     }
 
     /** English name of an ISO 3166-1 alpha-2 region, or null if it is not one. */

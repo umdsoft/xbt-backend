@@ -59,6 +59,7 @@ final class OutreachPresenter
             'country_code' => $c->country_code,
             'country_name' => $c->country?->name,
             'wave' => $c->country?->wave,
+            'industry' => $c->industry,
             'stage' => $c->stage,
             'tier' => $c->tier,
             'icp_score' => $c->icp_score,
@@ -81,7 +82,6 @@ final class OutreachPresenter
         return $this->companyRow($c) + [
             'region_city' => $c->region_city,
             'employees' => $c->employees,
-            'industry' => $c->industry,
             'has_offshore_center' => $c->has_offshore_center,
             'open_roles_6m' => $c->open_roles_6m,
             'client_regions' => $c->client_regions ?? [],

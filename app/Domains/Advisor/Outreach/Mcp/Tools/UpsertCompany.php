@@ -50,7 +50,12 @@ class UpsertCompany extends OutreachTool
             'country_code' => $schema->string()->description('ISO 3166-1 alpha-2 of the headquarters. Required when creating.'),
             'region_city' => $schema->string(),
             'employees' => $schema->integer()->min(0),
-            'industry' => $schema->string()->enum(CompanyService::INDUSTRIES),
+            'industry' => $schema->string()->enum(CompanyService::INDUSTRIES)->description(
+                'Pick by main revenue: outsourcing = custom development / IT services for clients; '
+                .'bpo_kpo = business or knowledge process outsourcing (support, back office, data, QA-as-a-service); '
+                .'logistics_dispatch = freight dispatch and logistics operations; agro_it = agritech; gamedev = game studios; '
+                .'software = sells its own software product (SaaS/licences); other = none of these.'
+            ),
             'has_offshore_center' => $schema->boolean()->description('Already runs an offshore/nearshore delivery center.'),
             'open_roles_6m' => $schema->integer()->min(0)->description('Open engineering roles in the last 6 months.'),
             'client_regions' => $schema->array()->items($schema->string()->enum(CompanyService::CLIENT_REGIONS)),

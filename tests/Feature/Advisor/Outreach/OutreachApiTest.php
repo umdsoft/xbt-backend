@@ -151,6 +151,15 @@ class OutreachApiTest extends OutreachTestCase
         $this->actingAs($owner, 'sanctum')->getJson(self::BASE.'/advisors')->assertForbidden();
 
         $this->actingAs($this->viloyat(), 'sanctum')->getJson(self::BASE.'/stats')
-            ->assertOk()->assertJsonStructure(['by_country', 'by_owner', 'totals']);
+            ->assertOk()->assertJsonStructure(['by_country', 'by_industry', 'by_owner', 'totals']);
+    }
+
+    public function test_lead_list_rows_carry_the_industry(): void
+    {
+        $owner = $this->tuman();
+        $this->company($owner, ['industry' => 'gamedev']);
+
+        $this->actingAs($owner, 'sanctum')->getJson(self::BASE.'/companies')
+            ->assertOk()->assertJsonPath('data.0.industry', 'gamedev');
     }
 }

@@ -16,9 +16,11 @@ use Illuminate\Support\Facades\DB;
  * found     all leads
  * verified  leads that passed research (stage >= verified, or declined later)
  * sent      leads with at least one sent/replied/bounced message
- * replied   leads with at least one reply
+ * replied   leads with at least one reply from a person (not a bounce or auto-reply)
  * meetings  leads with a booked or held meeting
- * positive  leads with a reply classified `positive`
+ * positive  leads with a reply classified `interested`
+ *
+ * Split by country, by industry and (viloyat only) by owner.
  */
 final class StatsService
 {
@@ -26,6 +28,9 @@ final class StatsService
         Stage::VERIFIED, Stage::AWAITING_APPROVAL, Stage::SENT, Stage::REPLIED, Stage::MEETING_BOOKED,
         Stage::MEETING_DONE, Stage::VISIT_OR_MOU, Stage::RESIDENT_OR_OFFICE, Stage::CLOSED_DECLINED,
     ];
+
+    /** by_industry key for leads whose industry was not recorded. */
+    public const UNKNOWN_INDUSTRY = 'unknown';
 
     public function __construct(private readonly OutreachGate $gate) {}
 
@@ -39,8 +44,12 @@ final class StatsService
                 'wave' => $r->wave,
             ] + $this->row($r))->all();
 
+        $byIndustry = $this->grouped($actor, $wave, ['c.industry'])
+            ->map(fn (object $r): array => ['industry' => $r->industry ?? self::UNKNOWN_INDUSTRY] + $this->row($r))->all();
+
         $result = [
             'by_country' => $byCountry,
+            'by_industry' => $byIndustry,
             'totals' => $this->row($this->base($actor, $wave)->selectRaw($this->metricsSql())->first()),
         ];
 
@@ -86,14 +95,16 @@ final class StatsService
         $verified = "'".implode("','", self::VERIFIED_OR_LATER)."'";
         $messages = 'select 1 from outreach_messages m join outreach_contacts ct on ct.id = m.contact_id where ct.company_id = c.id';
         $replies = 'select 1 from outreach_replies r join outreach_messages m on m.id = r.message_id join outreach_contacts ct on ct.id = m.contact_id where ct.company_id = c.id';
+        // A person answered: bounces and auto-replies arrive in the same table but are not replies.
+        $human = "r.kind = 'reply' and (r.classification is null or r.classification not in ('auto_reply', 'bounce'))";
 
         return implode(', ', [
             'count(*) as found',
             "count(*) filter (where c.stage in ({$verified})) as verified",
             "count(*) filter (where exists ({$messages} and m.status in ('sent','replied','bounced'))) as sent",
-            "count(*) filter (where exists ({$replies})) as replied",
+            "count(*) filter (where exists ({$replies} and {$human})) as replied",
             "count(*) filter (where exists (select 1 from outreach_meetings mt where mt.company_id = c.id and mt.status in ('booked','done'))) as meetings",
-            "count(*) filter (where exists ({$replies} and r.classification = 'positive')) as positive",
+            "count(*) filter (where exists ({$replies} and r.classification = 'interested')) as positive",
         ]);
     }
 

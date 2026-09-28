@@ -41,7 +41,7 @@ class UpsertCountry extends OutreachTool
     {
         return [
             'code' => $schema->string()->description('ISO 3166-1 alpha-2, e.g. DE, TR, US.')->required(),
-            'name' => $schema->string()->description('Defaults to the ISO English name.'),
+            'name' => $schema->string()->description('Ignored: the server always names the country from its ISO code (one standard name for statistics).'),
             'wave' => $schema->string()->enum(CountryService::WAVES),
             'score' => $schema->integer()->min(0)->max(100),
             'default_language' => $schema->string()->description('Main business language for letters, ISO 639-1 (en, ru, tr, de...).'),

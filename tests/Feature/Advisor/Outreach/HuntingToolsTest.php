@@ -56,7 +56,7 @@ class HuntingToolsTest extends OutreachTestCase
             'notes' => 'Small but rich market; many EU fintech vendors.', 'source' => 'Eurostat ICT 2025',
         ]);
         $this->assertFalse($country['error'], json_encode($country['data']));
-        $this->assertSame('Luxembourg', $country['data']['country']['name'], 'name defaults to the ISO name');
+        $this->assertSame('Люксембург', $country['data']['country']['name'], 'name comes from the ISO code, in Uzbek Cyrillic');
 
         $this->assertFalse($this->tool('upsert_company', ['domain' => 'lux-it.test', 'name' => 'Lux IT', 'country_code' => 'LU'])['error']);
 
@@ -124,8 +124,17 @@ class HuntingToolsTest extends OutreachTestCase
         $this->assertSame('write_rate_limited', $tooMany['data']['reason']);
     }
 
+    public function test_a_name_sent_by_claude_is_replaced_by_the_standard_one(): void
+    {
+        $r = $this->tool('upsert_country', ['code' => 'TR', 'name' => 'Türkiye', 'wave' => '1']);
+
+        $this->assertFalse($r['error'], json_encode($r['data']));
+        $this->assertSame('Туркия', $r['data']['country']['name']);
+    }
+
     public function test_iso_name_helper(): void
     {
+        $this->assertSame('Германия', CountryService::displayName('DE'));
         $this->assertSame('Germany', CountryService::isoName('DE'));
         $this->assertNull(CountryService::isoName('QZ'));
         $this->assertNull(CountryService::isoName('d1'));
