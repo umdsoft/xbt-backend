@@ -1,0 +1,10 @@
+- key: test-residency-who
+  category: it-park
+  sort: 10
+  question: { en: "Who can become a resident?", ru: "Кто может стать резидентом?", uz: "Kim rezident boʻla oladi?" }
+  answer: { en: "Companies in the IT sector.", ru: "Компании IT-сектора.", uz: "IT sohasidagi kompaniyalar." }
+- key: test-residency-cost
+  category: it-park
+  sort: 20
+  question: { en: "How much does it cost?" }
+  answer: { en: "See the {{fact:test_import_residents}} residents." }

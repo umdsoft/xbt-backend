@@ -1,0 +1,17 @@
+- key: test-fixture-image
+  file: test-fixture-image
+  width: 1920
+  height: 1280
+  place: "Kalta Minor, Itchan Kala, Khiva"
+  alt: { en: "Kalta Minor minaret", ru: "Минарет Кальта-Минор", uz: "Kalta Minor minorasi" }
+  author: "Test Author"
+  license: "CC BY-SA 4.0"
+  license_url: "https://creativecommons.org/licenses/by-sa/4.0/"
+  source_url: "https://commons.wikimedia.org/wiki/File:Test.jpg"
+  commons_title: "File:Test.jpg"
+  focal: [0.5, 0.4]
+- key: test-fixture-unlicensed
+  file: test-fixture-unlicensed
+  width: 640
+  height: 480
+  author: "Someone"

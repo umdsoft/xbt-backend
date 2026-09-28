@@ -73,5 +73,7 @@ return [
 
     // Local-only dev accounts (ItDevSeeder). Generated when empty.
     'seed_password' => env('IT_SEED_PASSWORD'),
+    // Where ItDevSeeder writes the dev logins (outside every repository).
+    'dev_credentials_file' => env('IT_DEV_CREDENTIALS_FILE', dirname(base_path()).DIRECTORY_SEPARATOR.'it-dev-hisoblar.txt'),
 
 ];

@@ -10,6 +10,8 @@ use App\Domains\Advisor\Outreach\Console\SanctionsPreviewCommand;
 use App\Domains\Advisor\Outreach\Console\SanctionsRefreshCommand;
 use App\Domains\Advisor\Outreach\Console\SendDueLettersCommand;
 use App\Domains\Advisor\Outreach\Console\SendPreflightCommand;
+use App\Domains\It\Console\Commands\MakeItUserCommand;
+use App\Domains\It\Console\Commands\SeedContentCommand;
 use App\Console\Commands\ReanalyzeStuckObservations;
 use App\Domains\Ayollar\Console\Commands\MakeAyollarUserCommand;
 use App\Domains\Ayollar\Console\Commands\PurgeAyollarDataCommand;
@@ -78,6 +80,9 @@ ConsoleApplication::starting(function ($artisan) {
     $artisan->resolve(ContactsTidyCommand::class);
     $artisan->resolve(SanctionsRefreshCommand::class);
     $artisan->resolve(SanctionsPreviewCommand::class);
+    // IT investment portal: content seed import and CMS accounts.
+    $artisan->resolve(SeedContentCommand::class);
+    $artisan->resolve(MakeItUserCommand::class);
 });
 
 /*

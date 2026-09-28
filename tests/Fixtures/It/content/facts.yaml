@@ -1,0 +1,33 @@
+# Test fixture (tests/Feature/It/ContentImportTest.php). Ids are test_-prefixed.
+- id: test_import_residents
+  value: '98'
+  label:
+    en: Resident IT companies in Khorezm region
+    ru: Резиденты IT Park в Хорезмской области
+    uz: Xorazm viloyatidagi IT Park rezidentlari
+  quote: '98'
+  source: docs/it-park/Regions of Uzbekistan.pdf, p. 2
+  valid_as_of: undated
+  scope: khorezm
+  category: ecosystem_stat
+  status: verified
+- id: test_import_growth
+  value: $4.3B
+  label:
+    en: Growth
+  source: test source
+  valid_as_of: '2025'
+  scope: national
+  category: ecosystem_stat
+  region: Tashkent
+  status: verified
+- id: test_import_unverified
+  value: 12-floor
+  label:
+    en: Building height
+  source: somewhere
+  valid_as_of: unknown
+  scope: khorezm
+  category: infrastructure
+  status: unverified
+- value: no id here

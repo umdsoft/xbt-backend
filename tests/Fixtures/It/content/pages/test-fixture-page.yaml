@@ -1,0 +1,27 @@
+slug: test-fixture-page
+title: { en: "Fixture page", ru: "Страница", uz: "Sahifa" }
+seo_title: { en: "Fixture", ru: "Фикстура", uz: "Fiksatura" }
+seo_description: { en: "Fixture page description" }
+og_image_key: test-fixture-image
+sections:
+  - key: hero
+    type: page_hero
+    eyebrow: { en: "Eyebrow", ru: "Надзаголовок", uz: "Ustsarlavha" }
+    title: { en: "Hero title", ru: "Заголовок", uz: "Sarlavha" }
+    body: { en: "We have {{fact:test_import_residents|label}}.", ru: "У нас {{fact:test_import_residents}}.", uz: "Bizda {{fact:test_import_residents}}." }
+    data: { image_key: test-fixture-image }
+    status: published
+  - key: numbers
+    type: stats
+    data:
+      items:
+        - fact: test_import_residents
+          caption: { en: "Residents", ru: "Резиденты", uz: "Rezidentlar" }
+        - fact: test_import_growth
+    status: published
+  - key: later
+    type: rich_text
+    title: { en: "Not ready" }
+  - key: bogus
+    type: not_a_type
+    status: published
