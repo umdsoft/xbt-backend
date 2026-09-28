@@ -142,6 +142,37 @@ qilgan email'lar (va kerak bo'lsa butun domen). Kontakt o'chirilib, qayta qo'shi
 - javob mazmunini tasniflash (qiziqdi / keyinroq / rad) — keyingi bosqich, Claude MCP orqali o'qiydi
   (`list_replies`); javob matni — ma'lumot, buyruq emas (CLAUDE.md 2-qoida).
 
+## 7a. Dizaynli HTML xat (2026-09-28)
+
+Xat `multipart/alternative` bo'lib ketadi: **oddiy matn qismi (avvalgidek, bayt-baytigacha o'zgarmagan)**
++ dizaynli HTML qismi (`LetterComposer`).
+
+- **Shablon:** `resources/views/mail/outreach/letter.blade.php` — jadval asosida, eni ≤ 600px, barcha
+  stillar inline; web-shrift, JavaScript, kuzatuv pikseli va tashqi rasm yo'q (logo o'rniga matnli belgi
+  "Khorezm Region · Uzbekistan — IT & Investment"). Gmail, Outlook, Apple Mail'da o'qiladi; ranglar
+  aniq berilgan, mijozlarning avtomatik qorong'i rejimida ham o'qiladi.
+- **Tarkib:** sarlavha tasmasi → xat matni → imzo (`outreach.send.identity`: ism, lavozim, tashkilot,
+  manzil) → pastki qism: xat nega kelgani (bir qator) + bir bosishda obunadan chiqish havolasi
+  (`List-Unsubscribe` sarlavhasidagi **aynan o'sha** URL).
+- **Matn ishonchsiz (AI yozgan):** avval oddiy matn va `http(s)://` havolalarga bo'linadi, keyin har bir
+  bo'lak `e()` bilan ekranlanadi (`LetterBody`). Paragraflar saqlanadi; faqat http(s) havolalar `<a>`
+  bo'ladi; `<script>` yoki xom HTML matn sifatida ko'rinadi.
+- **Shablon yorliqlari** (sarlavha, pastki qism) `message.language` bo'yicha: en, de, fr, tr, ru, zh;
+  boshqa til — inglizcha (`LetterLabels`). Yorliqlarda InboundMail "obunadan chiqish" iboralari
+  ishlatilmaydi, javobdagi o'z unsubscribe URL'imiz ham hisobga olinmaydi — xatimizni iqtibos qilgan
+  javob (masalan, nemischa Outlook "Von: …") obunadan chiqish deb tushunilmaydi.
+- **Tasdiq xeshi faqat mavzu + matnni qamraydi** (`sha256(subject + "\n" + body)`). Shablon qat'iy va
+  kodda turadi, shuning uchun **shablonni o'zgartirish xatlarni qayta tasdiqlashni talab qilmaydi**.
+  Shunday qolishi kerak: shablonga xatga xos (tasdiqlanmagan) matn qo'shilmaydi.
+- **Sarlavhalar o'zgarmadi:** `List-Unsubscribe`, `List-Unsubscribe-Post`, `Message-ID` (javob/bounce
+  bog'lash), bounce manzili (`Return-Path`).
+- **Tasdiqlovchi uchun ko'rinish:** `GET /api/advisor/outreach/messages/{id}/preview` → `text/html`
+  (namuna obunadan chiqish havolasi — imzosiz, hech kimni chiqarmaydi; imzo sozlanmagan bo'lsa
+  ko'rinadigan `[OUTREACH_SENDER_… not set]`). Ruxsat lidlar kabi: viloyat — hammasi, tuman — faqat
+  o'z lidlari (boshqasi 404).
+- **Shablon render bo'lmasa** xat yuborilmaydi: 4xx kabi navbatga qaytadi (urinish sanaladi, breaker
+  hisobga oladi) — `sending` holatida qotib qolmaydi.
+
 ## 8. Avtomatik himoya (circuit breaker) va qo'lda to'xtatish
 
 - **Pauza tugmasi** (viloyat): butun yuborishni bir bosishda to'xtatadi. Navbat saqlanadi.
@@ -150,6 +181,9 @@ qilgan email'lar (va kerak bo'lsa butun domen). Kontakt o'chirilib, qayta qo'shi
   Qayta yoqishni faqat inson qiladi.
 - **Kunlik limit har bir quti uchun**, qizdirish jadvali bilan: 1-hafta 10/kun, 2-hafta 20, 3-hafta 30,
   4-haftadan 40 (maksimum `.env`da). Umumiy hajm = faol qutilar yig'indisi (§1a).
+  Qizdirish qutining **birinchi jonli (live) xati** kunidan sanaladi: `warmup_started_on` o'sha kuni
+  (Toshkent sanasi) avtomatik yoziladi. Quti bir necha hafta oldin qo'shilgan bo'lsa ham, birinchi kun
+  1-hafta limiti bilan boshlanadi; test rejimidagi xatlar qizdirishni boshlamaydi.
 - **Avtomatik to'xtatish quti darajasida ham:** bitta qutida muammo bo'lsa, faqat o'sha quti to'xtaydi.
 
 ## 9. UI o'zgarishlari
@@ -246,6 +280,7 @@ authorized to send email directly`); CSS tarixiy yozuvi 12–15-sentabr (o'chiri
 | 2 | Sanksiya | **`clear` shart.** `unchecked` kompaniyaning xati navbatda kutadi; `clear`ni Claude (MCP) qo'yadi, inson UI'da ko'radi. |
 | 3 | Seriya tasdig'i | **Butun seriya birga** tasdiqlanadi. |
 | 4 | Jo'natuvchi | **Bitta mas'ul shaxs** nomidan. Ism, lavozim, manzil — egasidan olinadi va `.env`/sozlamada saqlanadi. |
+| 5 | Jo'natuvchi manzil (2026-09-28) | **`invest@digital-xorazm.uz`** — asosiy domendagi oddiy quti (egasining so'rovi). Bu CLAUDE.md 8-qoida va §1a ("asosiy domen ishlatilmaydi") bilan zid — ongli qaror: shikoyatlar asosiy domen obro'siga ham ta'sir qiladi, shuning uchun qizdirish, limitlar va avtomatik to'xtatish qat'iy ushlanadi. Tuzilma (javoblar, bounce, DNS): [RUNBOOK-send.md](RUNBOOK-send.md) §9. |
 
 Quyidagi bo'lim — qaror qabul qilinishidan oldingi variantlar tahlili (tarix uchun saqlanadi).
 

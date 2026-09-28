@@ -164,4 +164,25 @@ class SendPreflightTest extends OutreachTestCase
         $this->dns([]);
         $this->artisan('outreach:send-preflight')->assertFailed();
     }
+
+    public function test_the_envelope_bounce_domain_is_checked_too(): void
+    {
+        // From: team@send.example.test, envelope: bounces@bounce.example.test (Mailcow signs with the envelope domain).
+        config(['outreach.send.bounce_address' => 'bounces@bounce.example.test']);
+        $dns = $this->healthy();
+        $this->dns($dns);
+
+        $s = $this->statuses();
+        $this->assertSame('pass', $s['SPF send.example.test']);
+        $this->assertSame('fail', $s['SPF bounce.example.test']);
+        $this->assertSame('fail', $s['DKIM dkim._domainkey.bounce.example.test']);
+
+        $dns['txt'] += [
+            'bounce.example.test' => ['v=spf1 ip4:'.self::IP.' -all'],
+            'dkim._domainkey.bounce.example.test' => ['v=DKIM1;k=rsa;p=MIIB'],
+            '_dmarc.bounce.example.test' => ['v=DMARC1; p=none'],
+        ];
+        $this->dns($dns);
+        $this->assertTrue(SendPreflight::passed(app(SendPreflight::class)->run()));
+    }
 }

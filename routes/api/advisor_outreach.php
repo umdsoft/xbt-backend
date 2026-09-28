@@ -6,6 +6,7 @@ use App\Domains\Advisor\Outreach\Http\Controllers\ActivityController;
 use App\Domains\Advisor\Outreach\Http\Controllers\ApprovalController;
 use App\Domains\Advisor\Outreach\Http\Controllers\CompanyController;
 use App\Domains\Advisor\Outreach\Http\Controllers\InboxController;
+use App\Domains\Advisor\Outreach\Http\Controllers\LetterPreviewController;
 use App\Domains\Advisor\Outreach\Http\Controllers\MailController;
 use App\Domains\Advisor\Outreach\Http\Controllers\McpTokenController;
 use App\Domains\Advisor\Outreach\Http\Controllers\ReferenceController;
@@ -101,4 +102,15 @@ Route::middleware(['auth:sanctum', 'advisor'])
         Route::patch('/senders/{id}', [SendingController::class, 'updateSender'])->name('senders.update');
         Route::post('/messages/{id}/unqueue', [SendingController::class, 'unqueue'])->name('messages.unqueue');
         Route::post('/messages/{id}/resolve', [SendingController::class, 'resolveUnknown'])->name('messages.resolve');
+    });
+
+/*
+ * Rendered HTML letter for approvers (text/html) — PLAN-send.md §7a.
+ * Scoped like the leads: tuman advisors see only their own.
+ */
+Route::middleware(['auth:sanctum', 'advisor'])
+    ->prefix('advisor/outreach')
+    ->name('api.advisor.outreach.')
+    ->group(function () {
+        Route::get('/messages/{id}/preview', [LetterPreviewController::class, 'show'])->name('messages.preview');
     });

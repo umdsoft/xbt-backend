@@ -13,6 +13,8 @@ use Illuminate\Support\Carbon;
  * One sender mailbox of the pool (PLAN-send.md §1a). Only state lives here;
  * SMTP host/login/password belong to the Laravel mailer named in `mailer`,
  * configured from .env.
+ *
+ * `warmup_started_on` is NULL until the mailbox sends its first live letter.
  */
 class Sender extends Model
 {
@@ -42,9 +44,19 @@ class Sender extends Model
     /**
      * Letters this mailbox may send on `$day`: the warm-up ramp from
      * config('outreach.send.warmup') week by week, then daily_cap_max.
+     *
+     * The ramp counts from the mailbox's first live letter
+     * (`warmup_started_on`, filled in by LetterSender). Until then the
+     * mailbox is in its first warm-up week.
      */
     public function capOn(Carbon $day): int
     {
+        $ramp = (array) config('outreach.send.warmup', [10, 20, 30]);
+
+        if ($this->warmup_started_on === null) {
+            return min($this->daily_cap_max, (int) ($ramp[0] ?? $this->daily_cap_max));
+        }
+
         // Compare calendar dates only: `$day` is a local (Tashkent) day, the
         // column is a plain date — mixing their time zones shifts the ramp.
         $today = Carbon::parse($day->toDateString(), 'UTC');
@@ -54,9 +66,18 @@ class Sender extends Model
             return 0;
         }
 
-        $ramp = (array) config('outreach.send.warmup', [10, 20, 30]);
         $week = intdiv((int) $start->diffInDays($today), 7);
 
         return min($this->daily_cap_max, (int) ($ramp[$week] ?? $this->daily_cap_max));
+    }
+
+    /**
+     * Start the warm-up clock on `$day` unless it already runs. A conditional
+     * update, so two workers sending the first letters at once agree.
+     */
+    public static function startWarmup(string $senderId, Carbon $day): void
+    {
+        self::query()->whereKey($senderId)->whereNull('warmup_started_on')
+            ->update(['warmup_started_on' => $day->toDateString()]);
     }
 }

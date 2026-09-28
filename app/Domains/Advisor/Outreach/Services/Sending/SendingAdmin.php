@@ -49,7 +49,13 @@ final class SendingAdmin
         $this->control->clear($actor, SendControl::BREAKER);
     }
 
-    /** @param  array<string, mixed>  $data */
+    /**
+     * The warm-up clock is not set here: it starts with the mailbox's first
+     * live letter (LetterSender), so a mailbox added weeks before go-live does
+     * not skip the ramp. A `warmup_started_on` in `$data` is ignored.
+     *
+     * @param  array<string, mixed>  $data
+     */
     public function addSender(Actor $actor, array $data): Sender
     {
         $this->authorize($actor);
@@ -59,7 +65,7 @@ final class SendingAdmin
                 'email' => strtolower((string) $data['email']),
                 'mailer' => 'outreach',
                 'display_name' => $data['display_name'],
-                'warmup_started_on' => $data['warmup_started_on'] ?? now()->toDateString(),
+                'warmup_started_on' => null,
                 'daily_cap_max' => $data['daily_cap_max'] ?? 40,
             ]);
             $this->audit->log($actor, 'sender.added', 'sender', $sender->id, ['email' => $sender->email]);

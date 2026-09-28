@@ -100,11 +100,18 @@ final class SendPreflight
         });
     }
 
-    /** @param  Collection<int, Sender>  $senders
-     * @return array<int, string> */
+    /**
+     * The From domains of the pool plus the envelope (bounce) domain: SPF is
+     * checked against the envelope and Mailcow DKIM-signs with the envelope
+     * domain (dkim_signing use_domain = "envelope"), so both must be in order.
+     *
+     * @param  Collection<int, Sender>  $senders
+     * @return array<int, string>
+     */
     private function domains($senders): array
     {
-        return $senders->map(fn (Sender $s) => strtolower(substr((string) strrchr($s->email, '@'), 1)))
+        return $senders->pluck('email')->push((string) config('outreach.send.bounce_address'))
+            ->map(fn ($email) => strtolower(substr((string) strrchr((string) $email, '@'), 1)))
             ->filter()->unique()->values()->all();
     }
 

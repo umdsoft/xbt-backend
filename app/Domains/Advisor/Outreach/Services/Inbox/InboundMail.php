@@ -126,12 +126,23 @@ final class InboundMail
             || Str::startsWith(strtolower(trim($subject)), self::AUTO_SUBJECT_PREFIXES);
     }
 
-    /** Only the part the person wrote: quoted history below would contain our own footer's "unsubscribe" link. */
+    /**
+     * Only the part the person wrote: quoted history below would contain our
+     * own footer's "unsubscribe" link. Our unsubscribe URL is removed as well,
+     * for replies that quote the letter without quote markers (e.g. Outlook
+     * in another language: "Von: …" instead of "From: …"); the footer labels
+     * themselves avoid the phrases below (LetterLabels).
+     */
     private static function asksToUnsubscribe(string $subject, string $text): bool
     {
-        $own = strtolower($subject."\n".self::withoutQuote($text));
+        $own = strtolower($subject."\n".self::withoutOwnLinks(self::withoutQuote($text)));
 
         return Str::contains($own, self::UNSUBSCRIBE_PHRASES);
+    }
+
+    private static function withoutOwnLinks(string $text): string
+    {
+        return (string) preg_replace('~\S*/outreach/unsubscribe/\S*~i', ' ', $text);
     }
 
     private static function withoutQuote(string $text): string

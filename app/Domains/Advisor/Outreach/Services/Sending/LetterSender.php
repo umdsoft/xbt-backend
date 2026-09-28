@@ -15,16 +15,19 @@ use Illuminate\Mail\Message as MailMessage;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
-use Illuminate\Support\Facades\URL;
+use Illuminate\Support\HtmlString;
 use Illuminate\Support\Str;
 use Symfony\Component\Mailer\Exception\TransportExceptionInterface;
+use Throwable;
 
 /**
  * Puts one claimed letter on the wire through the `outreach` mailer (Mailcow)
- * and records the outcome (PLAN-send.md §3, §5, §7).
+ * and records the outcome (PLAN-send.md §3, §5, §7). The letter is
+ * multipart/alternative: plain text + the designed HTML part (LetterComposer).
  *
  * Failure handling is deliberately conservative:
  *   4xx / could not connect  -> back to the queue, retried later (server refused, nothing left)
+ *   template did not render  -> same as 4xx (nothing was sent)
  *   5xx                      -> failed (and the mailbox paused if it looks like a block)
  *   anything else            -> send_unknown: may have been delivered, a person decides
  */
@@ -44,6 +47,7 @@ final class LetterSender
         private readonly AuditLogger $audit,
         private readonly StageMachine $stages,
         private readonly SendControl $control,
+        private readonly LetterComposer $letters,
     ) {}
 
     public function deliver(Message $message, Sender $sender, Carbon $now): string
@@ -51,12 +55,27 @@ final class LetterSender
         $contact = $message->contact;
         $domain = substr((string) strrchr($sender->email, '@'), 1);
         $messageId = Str::uuid()->toString().'@'.$domain;
+        $unsubscribeUrl = $this->letters->unsubscribeUrl($message);
+
+        // Render before anything goes out: a template error must release the
+        // claim (retry later, breaker counts it), never leave the letter stuck in `sending`.
+        try {
+            $bodies = [
+                'html' => new HtmlString($this->letters->html($message, $unsubscribeUrl, $this->letters->identity())),
+                'raw' => $this->letters->text($message, $unsubscribeUrl),
+            ];
+        } catch (Throwable $e) {
+            report($e);
+
+            return $this->onRenderFailure($message, $sender, $e, $now);
+        }
 
         $message->forceFill(['message_id_header' => $messageId])->save();
 
         try {
-            Mail::mailer('outreach')->raw($this->text($message), function (MailMessage $mail) use ($message, $sender, $contact, $messageId): void {
-                $this->compose($mail, $message, $sender, (string) $contact->email, $messageId);
+            // multipart/alternative: the plain-text letter + the designed HTML part.
+            Mail::mailer('outreach')->send($bodies, [], function (MailMessage $mail) use ($message, $sender, $contact, $messageId, $unsubscribeUrl): void {
+                $this->compose($mail, $message, $sender, (string) $contact->email, $messageId, $unsubscribeUrl);
             });
         } catch (TransportExceptionInterface $e) {
             return $this->onFailure($message, $sender, $e, $now);
@@ -67,7 +86,7 @@ final class LetterSender
         return self::SENT;
     }
 
-    private function compose(MailMessage $mail, Message $message, Sender $sender, string $email, string $messageId): void
+    private function compose(MailMessage $mail, Message $message, Sender $sender, string $email, string $messageId, string $unsubscribeUrl): void
     {
         $test = config('outreach.send.mode') === 'test';
 
@@ -83,7 +102,7 @@ final class LetterSender
         $headers = $mail->getSymfonyMessage()->getHeaders();
         $headers->addIdHeader('Message-ID', $messageId);
         // RFC 8058 one-click unsubscribe (required by Gmail/Yahoo for bulk senders).
-        $headers->addTextHeader('List-Unsubscribe', '<'.$this->unsubscribeUrl($message).'>');
+        $headers->addTextHeader('List-Unsubscribe', '<'.$unsubscribeUrl.'>');
         $headers->addTextHeader('List-Unsubscribe-Post', 'List-Unsubscribe=One-Click');
 
         if ($previous = $this->threadParent($message)) {
@@ -94,21 +113,6 @@ final class LetterSender
         if ($test) {
             $headers->addTextHeader('X-Outreach-Original-To', $email);
         }
-    }
-
-    /** Body + real sender identity + visible unsubscribe link (SPEC §4.3). */
-    private function text(Message $message): string
-    {
-        $id = (array) config('outreach.send.identity');
-        $signature = implode("\n", array_filter([$id['name'] ?? null, $id['title'] ?? null, $id['organization'] ?? null, $id['address'] ?? null]));
-
-        return rtrim((string) $message->body)."\n\n--\n".$signature
-            ."\n\nIf you would rather not hear from us again: ".$this->unsubscribeUrl($message)."\n";
-    }
-
-    private function unsubscribeUrl(Message $message): string
-    {
-        return URL::signedRoute('api.outreach.unsubscribe', ['contact' => $message->contact_id]);
     }
 
     /** Follow-ups continue the thread of the first letter. */
@@ -134,6 +138,12 @@ final class LetterSender
 
             $this->log($message, $sender, self::SENT, null, null, null);
             $this->audit->log(Actor::system(), 'message.sent', 'message', $message->id, ['sender' => $sender->email, 'step' => $message->sequence_step]);
+
+            // Warm-up counts from the mailbox's first REAL letter (test mode
+            // only reaches our own inbox and builds no reputation).
+            if (config('outreach.send.mode') === 'live') {
+                Sender::startWarmup($sender->id, $now->copy()->setTimezone((string) config('outreach.send.cap_timezone', 'Asia/Tashkent')));
+            }
 
             $company = $message->contact->company()->lockForUpdate()->first();
             if ($company !== null && $company->stage === Stage::AWAITING_APPROVAL) {
@@ -164,10 +174,29 @@ final class LetterSender
 
         $outcome = match (true) {
             $code >= 500 && $code < 600 => self::FAILED,
-            ($code >= 400 && $code < 500) || $this->neverConnected($e) => $attempts >= (int) config('outreach.send.max_attempts', 3) ? self::FAILED : self::DEFERRED,
+            ($code >= 400 && $code < 500) || $this->neverConnected($e) => $this->retryOrFail($attempts),
             default => self::UNKNOWN,
         };
 
+        return $this->settle($message, $sender, $outcome, $attempts, 'smtp', $code ?: null, $detail, $now);
+    }
+
+    /** Nothing reached the SMTP server: back to the queue like a 4xx. */
+    private function onRenderFailure(Message $message, Sender $sender, Throwable $e, Carbon $now): string
+    {
+        $attempts = $message->send_attempts + 1;
+
+        return $this->settle($message, $sender, $this->retryOrFail($attempts), $attempts, 'render', null,
+            Str::limit('Letter could not be rendered: '.$e->getMessage(), 1000), $now);
+    }
+
+    private function retryOrFail(int $attempts): string
+    {
+        return $attempts >= (int) config('outreach.send.max_attempts', 3) ? self::FAILED : self::DEFERRED;
+    }
+
+    private function settle(Message $message, Sender $sender, string $outcome, int $attempts, string $reason, ?int $code, string $detail, Carbon $now): string
+    {
         $message->forceFill([
             'send_attempts' => $attempts,
             'last_error' => $detail,
@@ -181,10 +210,10 @@ final class LetterSender
             'sender_id' => $outcome === self::DEFERRED ? null : $sender->id,
         ])->save();
 
-        $this->log($message, $sender, $outcome, 'smtp', $code ?: null, $detail);
+        $this->log($message, $sender, $outcome, $reason, $code ?: null, $detail);
         $this->audit->log(Actor::system(), 'message.send_'.$outcome, 'message', $message->id, ['sender' => $sender->email, 'smtp_code' => $code ?: null]);
 
-        if ($code >= 500 && $this->looksLikeBlock($detail)) {
+        if ((int) $code >= 500 && $this->looksLikeBlock($detail)) {
             $sender->forceFill(['paused_at' => $now, 'paused_reason' => 'Blocked by recipient server: '.Str::limit($detail, 200)])->save();
             $this->audit->log(Actor::system(), 'sender.paused', 'sender', $sender->id, ['smtp_code' => $code]);
         }
