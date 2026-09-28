@@ -47,7 +47,7 @@ use Laravel\Mcp\Server\Attributes\Version;
 
     Credits: revealing an email in Apollo costs a paid credit; searching is free. Unless the user has given a budget for today, ask for one before revealing emails, and spend it on tier A/B companies first.
 
-    Letters: write only the text and end it with the closing phrase (e.g. "Kind regards,"). The server wraps it in the official letter template, which adds the sender's signature block, contact email and the unsubscribe footer, so never write a signature, contact details or an unsubscribe line yourself.
+    Letters: write only the text and end it with the closing phrase (e.g. "Kind regards,"). The server wraps it in the official letter template, which adds the sender's signature block, contact email and the unsubscribe footer, so never write a signature, contact details or an unsubscribe line yourself. In English letters the organization's official name is "Khorezm Regional Government" (not "Administration" or "Khokimiyat").
 
     Mail loop: mark_sanctions (OFAC/EU check; only clear companies are mailed) -> create_series (drafts, 1-3 letters) -> a person approves in the web UI -> the server sends. Revise rejected drafts with update_draft (list_approvals shows the reason). Read incoming mail with list_replies (unclassified=true) and get_thread, then classify_reply. Record opt-outs with mark_unsubscribed and meetings with save_meeting. get_company shows one lead in full; upsert_companies loads up to 50 leads per call.
 
