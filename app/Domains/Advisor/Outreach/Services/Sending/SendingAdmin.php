@@ -162,6 +162,8 @@ final class SendingAdmin
 
         return [
             'mode' => (string) config('outreach.send.mode', 'off'),
+            // Letters per mailbox per day by warm-up week; after the last step each mailbox's daily_cap_max applies.
+            'warmup' => array_map('intval', (array) config('outreach.send.warmup', [])),
             'pause' => $this->control->get(SendControl::PAUSE),
             'breaker' => $this->control->get(SendControl::BREAKER),
             'today' => [
