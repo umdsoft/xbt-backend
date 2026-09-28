@@ -281,6 +281,7 @@ final class PublicApiTest extends ItTestCase
             'license' => 'CC BY-SA 4.0', 'license_url' => 'https://creativecommons.org/licenses/by-sa/4.0/',
             'source_url' => 'https://commons.wikimedia.org/wiki/File:X.jpg', 'status' => ContentStatus::PUBLISHED,
             'modifications' => 'cropped, resized and re-encoded', 'attribution' => 'Bodleian Libraries',
+            'place' => 'Kalta Minor, Itchan Kala, Khiva',
         ]);
 
         $item = collect($this->getJson('/api/it/public/credits')->assertOk()->json('data'))->firstWhere('id', $asset->id);
@@ -291,6 +292,9 @@ final class PublicApiTest extends ItTestCase
         $this->assertSame('CC BY-SA 4.0', $item['license']);
         $this->assertSame('cropped, resized and re-encoded', $item['modifications'], 'CC BY-SA: changes are indicated');
         $this->assertSame('Bodleian Libraries', $item['attribution']);
+        $this->assertSame('Kalta Minor, Itchan Kala, Khiva', $item['place']);
+        $this->assertContains('/img/kalta-minor-960.webp 960w', $item['variants']['webp']);
+        $this->assertContains('/img/kalta-minor-1920.jpg 1920w', $item['variants']['jpg']);
     }
 
     public function test_site_settings(): void

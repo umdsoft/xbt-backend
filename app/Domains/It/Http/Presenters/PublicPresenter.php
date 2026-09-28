@@ -42,7 +42,7 @@ final class PublicPresenter
 
         [$url, $variants] = $asset->disk === MediaAsset::DISK_STATIC
             ? $this->staticImage($asset)
-            : [Storage::disk(MediaAsset::DISK_UPLOAD)->url($asset->path), ['avif' => [], 'webp' => []]];
+            : [Storage::disk(MediaAsset::DISK_UPLOAD)->url($asset->path), ['avif' => [], 'webp' => [], 'jpg' => []]];
 
         return [
             'id' => $asset->id,
@@ -57,6 +57,7 @@ final class PublicPresenter
             'license_url' => $asset->license_url,
             'source_url' => $asset->source_url,
             'commons_title' => $asset->commons_title,
+            'place' => $asset->place,
             'modifications' => $asset->modifications,
             'attribution' => $asset->attribution,
             'locale_complete' => $asset->isLocaleComplete($this->locale),
@@ -323,7 +324,7 @@ final class PublicPresenter
     {
         $prefix = rtrim((string) config('it.media.static_prefix', '/img'), '/');
         $widths = array_values(array_filter(
-            (array) config('it.media.static_widths', [640, 1280, 1920]),
+            (array) config('it.media.static_widths', [640, 960, 1280, 1920]),
             static fn (int $w): bool => $asset->width === null || $w <= $asset->width,
         ));
         if ($widths === []) {
@@ -331,8 +332,8 @@ final class PublicPresenter
         }
 
         $base = $prefix.'/'.$asset->path;
-        $variants = ['avif' => [], 'webp' => []];
-        foreach (['avif', 'webp'] as $ext) {
+        $variants = ['avif' => [], 'webp' => [], 'jpg' => []];
+        foreach (['avif', 'webp', 'jpg'] as $ext) {
             foreach ($widths as $w) {
                 $variants[$ext][] = "{$base}-{$w}.{$ext} {$w}w";
             }

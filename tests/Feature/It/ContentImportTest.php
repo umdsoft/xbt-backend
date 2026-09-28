@@ -137,6 +137,52 @@ final class ContentImportTest extends ItTestCase
         }
     }
 
+    public function test_source_title_and_url_are_derived_from_shared_sources_list(): void
+    {
+        $root = storage_path('framework/testing/it-import-sources');
+        File::ensureDirectoryExists($root);
+
+        try {
+            File::put("{$root}/sources.yaml", <<<'YAML'
+                - match: 'my\.it-park\.uz'
+                  title: IT Park — my
+                - match: 'it-park\.uz'
+                  title: IT Park site
+                - match: 'Regions of Uzbekistan\.pdf'
+                  title: Regions PDF
+                YAML);
+            File::put("{$root}/facts.yaml", implode(PHP_EOL, [
+                '- id: test_src_web',
+                '  value: "One Stop Shop"',
+                '  source: "https://my.it-park.uz/en/services"',
+                '  status: verified',
+                '- id: test_src_pdf',
+                '  value: "98"',
+                '  source: "docs/it-park/Regions of Uzbekistan.pdf, p. 2"',
+                '  status: verified',
+                '- id: test_src_explicit',
+                '  value: "1"',
+                '  source: "https://it-park.uz/x"',
+                '  source_title: "Explicit"',
+                '  status: verified',
+            ]).PHP_EOL);
+
+            $this->import($root, ['facts']);
+
+            $web = Fact::query()->findOrFail('test_src_web');
+            $this->assertSame('IT Park — my', $web->source_title, 'specific rule wins over the general one');
+            $this->assertSame('https://my.it-park.uz/en/services', $web->source_url);
+
+            $pdf = Fact::query()->findOrFail('test_src_pdf');
+            $this->assertSame('Regions PDF', $pdf->source_title);
+            $this->assertNull($pdf->source_url);
+
+            $this->assertSame('Explicit', Fact::query()->findOrFail('test_src_explicit')->source_title);
+        } finally {
+            File::deleteDirectory($root);
+        }
+    }
+
     public function test_verified_in_yaml_publishes_a_previously_unverified_fact(): void
     {
         $this->import(only: ['facts']);

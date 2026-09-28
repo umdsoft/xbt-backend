@@ -11,6 +11,7 @@ use App\Domains\It\Models\Page;
 use App\Domains\It\Models\Section;
 use App\Domains\It\Services\ContentChangeNotifier;
 use App\Domains\It\Support\ContentStatus;
+use App\Domains\It\Support\FactSourceMeta;
 use App\Domains\It\Support\FactValueParser;
 use App\Domains\It\Support\LocalizedText;
 use Illuminate\Database\Eloquent\Model;
@@ -109,6 +110,7 @@ final class ContentImporter
     {
         $report = new ImportReport('facts');
         $rows = $this->readList($file, $report);
+        $sources = $this->sourceMeta(dirname($file).'/sources.yaml', $report);
 
         foreach ($rows as $i => $row) {
             $id = is_array($row) ? ($row['id'] ?? null) : null;
@@ -119,19 +121,21 @@ final class ContentImporter
                 continue;
             }
 
-            $this->guard($report, "fact {$id}", function () use ($row, $id, $i, $report): void {
+            $this->guard($report, "fact {$id}", function () use ($row, $id, $i, $report, $sources): void {
                 $fact = Fact::query()->find($id) ?? new Fact(['id' => $id]);
                 $value = $this->scalarText($row['value']);
                 $status = ($row['status'] ?? 'unverified') === 'verified' ? ContentStatus::PUBLISHED : ContentStatus::UNVERIFIED;
 
                 $fact->value = $this->factValue($fact, $value, $row['value_l10n'] ?? null);
 
+                $source = $this->nullableText($row['source'] ?? null);
                 $this->assign($fact, [
                     'label' => LocalizedText::normalize($row['label'] ?? null),
                     'quote' => $this->nullableText($row['quote'] ?? null),
-                    'source' => $this->nullableText($row['source'] ?? null),
-                    'source_title' => $this->nullableText($row['source_title'] ?? null),
-                    'source_url' => $this->nullableText($row['source_url'] ?? null),
+                    'source' => $source,
+                    // Explicit values win; otherwise derived like the frontend snapshot does.
+                    'source_title' => $this->nullableText($row['source_title'] ?? null) ?? $sources->title($source),
+                    'source_url' => $this->nullableText($row['source_url'] ?? null) ?? FactSourceMeta::url($source),
                     'valid_as_of' => $this->nullableText($row['valid_as_of'] ?? null),
                     'scope' => $this->nullableText($row['scope'] ?? null),
                     'category' => $this->nullableText($row['category'] ?? null),
@@ -158,6 +162,16 @@ final class ContentImporter
         }
 
         return $report;
+    }
+
+    /** Source-title rules shared with the frontend (content/sources.yaml); optional. */
+    private function sourceMeta(string $file, ImportReport $report): FactSourceMeta
+    {
+        if (! is_file($file)) {
+            return FactSourceMeta::none();
+        }
+
+        return FactSourceMeta::fromRows($this->parse($file, $report));
     }
 
     /**
