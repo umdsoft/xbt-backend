@@ -124,9 +124,7 @@ final class ContentImporter
                 $value = $this->scalarText($row['value']);
                 $status = ($row['status'] ?? 'unverified') === 'verified' ? ContentStatus::PUBLISHED : ContentStatus::UNVERIFIED;
 
-                if (! $fact->exists || LocalizedText::resolve($fact->value, 'en') !== $value) {
-                    $fact->value = ['en' => $value, 'ru' => $value, 'uz' => $value];
-                }
+                $fact->value = $this->factValue($fact, $value, $row['value_l10n'] ?? null);
 
                 $this->assign($fact, [
                     'label' => LocalizedText::normalize($row['label'] ?? null),
@@ -160,6 +158,38 @@ final class ContentImporter
         }
 
         return $report;
+    }
+
+    /**
+     * `value` is the verbatim printed value (English); `value_l10n: {ru, uz}` in the
+     * registry carries translations of descriptive values ("up to 15%" → "до 15%").
+     * A changed English value resets all locales; otherwise a locale is filled from
+     * the registry only while it is still an untranslated copy of English, so
+     * translations edited in the CMS survive re-imports.
+     *
+     * @return array{en: string, ru: string, uz: string}
+     */
+    private function factValue(Fact $fact, string $value, mixed $l10n): array
+    {
+        $l10n = is_array($l10n) ? $l10n : [];
+        $seeded = ['en' => $value];
+        foreach (['ru', 'uz'] as $locale) {
+            $text = $this->scalarText($l10n[$locale] ?? '');
+            $seeded[$locale] = $text !== '' ? $text : $value;
+        }
+
+        if (! $fact->exists || LocalizedText::resolve($fact->value, 'en') !== $value) {
+            return $seeded;
+        }
+
+        $current = is_array($fact->value) ? $fact->value : [];
+        $next = ['en' => $value];
+        foreach (['ru', 'uz'] as $locale) {
+            $stored = is_string($current[$locale] ?? null) ? $current[$locale] : $value;
+            $next[$locale] = $stored === $value ? $seeded[$locale] : $stored;
+        }
+
+        return $next;
     }
 
     // ---------------------------------------------------------------- pages

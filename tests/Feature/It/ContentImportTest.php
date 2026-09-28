@@ -89,6 +89,54 @@ final class ContentImportTest extends ItTestCase
         $this->assertSame('98 компаний', $fact->refresh()->value['ru']);
     }
 
+    public function test_value_l10n_translates_descriptive_values_without_clobbering_cms_edits(): void
+    {
+        $root = storage_path('framework/testing/it-import-l10n');
+        File::ensureDirectoryExists($root);
+        $yaml = static fn (string $ru): string => <<<YAML
+            - id: test_import_l10n
+              value: "up to 15%"
+              value_l10n: { ru: "{$ru}", uz: "15% gacha" }
+              label: { en: "Salary compensation", ru: "Компенсация зарплаты", uz: "Ish haqi kompensatsiyasi" }
+              source: "fixture"
+              status: verified
+            YAML;
+
+        try {
+            File::put("{$root}/facts.yaml", $yaml('до 15%'));
+            $this->import($root, ['facts']);
+            $fact = Fact::query()->findOrFail('test_import_l10n');
+            $this->assertSame(['en' => 'up to 15%', 'ru' => 'до 15%', 'uz' => '15% gacha'], $fact->value);
+
+            // A CMS edit survives a re-import that carries a different registry translation.
+            $fact->value = ['en' => 'up to 15%', 'ru' => 'не более 15%', 'uz' => '15% gacha'];
+            $fact->save();
+            File::put("{$root}/facts.yaml", $yaml('до 15 %'));
+            $this->import($root, ['facts']);
+            $this->assertSame('не более 15%', $fact->refresh()->value['ru']);
+        } finally {
+            File::deleteDirectory($root);
+        }
+    }
+
+    public function test_untranslated_copy_is_filled_from_value_l10n_on_reimport(): void
+    {
+        $root = storage_path('framework/testing/it-import-l10n-fill');
+        File::ensureDirectoryExists($root);
+
+        try {
+            File::put("{$root}/facts.yaml", "- id: test_import_fill\n  value: \"NO\"\n  source: fixture\n  status: verified\n");
+            $this->import($root, ['facts']);
+            $this->assertSame('NO', Fact::query()->findOrFail('test_import_fill')->value['ru']);
+
+            File::put("{$root}/facts.yaml", "- id: test_import_fill\n  value: \"NO\"\n  value_l10n: { ru: \"Нет\", uz: \"Yoʻq\" }\n  source: fixture\n  status: verified\n");
+            $this->import($root, ['facts']);
+            $this->assertSame(['en' => 'NO', 'ru' => 'Нет', 'uz' => 'Yoʻq'], Fact::query()->findOrFail('test_import_fill')->value);
+        } finally {
+            File::deleteDirectory($root);
+        }
+    }
+
     public function test_verified_in_yaml_publishes_a_previously_unverified_fact(): void
     {
         $this->import(only: ['facts']);
