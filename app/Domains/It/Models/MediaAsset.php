@@ -44,7 +44,8 @@ class MediaAsset extends ItModel
      */
     protected $fillable = [
         'key', 'path', 'width', 'height', 'mime', 'size_bytes', 'alt', 'author',
-        'license', 'license_url', 'source_url', 'commons_title', 'place', 'focal', 'status', 'sort',
+        'license', 'license_url', 'source_url', 'commons_title', 'modifications', 'attribution', 'place', 'focal',
+        'status', 'sort',
     ];
 
     protected $attributes = [

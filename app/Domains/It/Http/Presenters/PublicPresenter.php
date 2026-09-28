@@ -57,6 +57,8 @@ final class PublicPresenter
             'license_url' => $asset->license_url,
             'source_url' => $asset->source_url,
             'commons_title' => $asset->commons_title,
+            'modifications' => $asset->modifications,
+            'attribution' => $asset->attribution,
             'locale_complete' => $asset->isLocaleComplete($this->locale),
         ];
     }

@@ -97,6 +97,10 @@ final class MediaAssetResource extends Resource
                     ->required(static fn (Get $get): bool => $get('license') !== MediaAsset::LICENSE_CLIENT),
                 TextInput::make('commons_title')->maxLength(500),
                 TextInput::make('place')->maxLength(500),
+                TextInput::make('modifications')->maxLength(300)
+                    ->helperText('Changes made to the original, e.g. "cropped, resized and re-encoded" (required by CC BY/BY-SA).'),
+                TextInput::make('attribution')->maxLength(500)
+                    ->helperText('Attribution line the source asks for, if any.'),
             ]),
         ])->columns(1);
     }

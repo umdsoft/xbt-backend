@@ -349,6 +349,8 @@ final class ContentImporter
                     'license_url' => $this->nullableText($row['license_url'] ?? null),
                     'source_url' => $this->nullableText($row['source_url'] ?? null),
                     'commons_title' => $this->nullableText($row['commons_title'] ?? null),
+                    'modifications' => $this->nullableText($row['modifications'] ?? null),
+                    'attribution' => $this->nullableText($row['attribution'] ?? null),
                     'place' => $this->nullableText($row['place'] ?? null),
                     'focal' => is_array($row['focal'] ?? null) ? array_values($row['focal']) : null,
                     'status' => $this->status($row['status'] ?? ContentStatus::PUBLISHED),
