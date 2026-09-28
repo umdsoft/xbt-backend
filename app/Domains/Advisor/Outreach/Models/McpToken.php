@@ -23,14 +23,16 @@ class McpToken extends Model
 
     protected $fillable = [
         'user_id', 'name', 'token_hash', 'last_used_at', 'last_used_ip', 'expires_at', 'revoked_at',
+        'oauth_client_id', 'refresh_hash', 'refresh_expires_at',
     ];
 
-    protected $hidden = ['token_hash'];
+    protected $hidden = ['token_hash', 'refresh_hash'];
 
     protected $casts = [
         'last_used_at' => 'datetime',
         'expires_at' => 'datetime',
         'revoked_at' => 'datetime',
+        'refresh_expires_at' => 'datetime',
     ];
 
     public function isUsable(): bool

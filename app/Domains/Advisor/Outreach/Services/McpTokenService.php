@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domains\Advisor\Outreach\Services;
 
 use App\Domains\Advisor\Outreach\Models\McpToken;
+use App\Domains\Advisor\Outreach\Models\OAuthClient;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\RuleViolation;
 use App\Domains\Advisor\Outreach\Support\Stage;
@@ -53,6 +54,57 @@ final class McpTokenService
         });
 
         return ['token' => $token, 'plain_text' => $plain];
+    }
+
+    /**
+     * OAuth connection (claude.ai / Claude Desktop custom connector): one row per
+     * connection, a short-lived access token and a rotating refresh token. The
+     * caller (OAuthServer) has already verified the user may use MCP.
+     *
+     * @return array{token: McpToken, access: string, refresh: string}
+     */
+    public function issueOAuth(User $user, OAuthClient $client, ?string $ip): array
+    {
+        [$access, $refresh] = [$this->newSecret(), $this->newSecret()];
+
+        $token = McpToken::query()->create([
+            'user_id' => $user->id,
+            'name' => mb_substr('OAuth: '.($client->client_name ?: $client->client_id), 0, 100),
+            'token_hash' => hash('sha256', $access),
+            'expires_at' => now()->addMinutes((int) config('outreach.mcp.oauth.access_ttl_minutes', 60)),
+            'oauth_client_id' => $client->client_id,
+            'refresh_hash' => hash('sha256', $refresh),
+            'refresh_expires_at' => now()->addDays((int) config('outreach.mcp.oauth.refresh_ttl_days', 30)),
+        ]);
+        $this->audit->log(Actor::ui($user, $ip), 'mcp_token.oauth_issued', 'mcp_token', $token->id, ['client_id' => $client->client_id]);
+
+        return ['token' => $token, 'access' => $access, 'refresh' => $refresh];
+    }
+
+    /**
+     * Refresh-token rotation: the same connection row gets a new access and a
+     * new refresh token; the old ones stop working immediately.
+     *
+     * @return array{token: McpToken, access: string, refresh: string}
+     */
+    public function rotateOAuth(McpToken $token, User $user, ?string $ip): array
+    {
+        [$access, $refresh] = [$this->newSecret(), $this->newSecret()];
+
+        $token->forceFill([
+            'token_hash' => hash('sha256', $access),
+            'expires_at' => now()->addMinutes((int) config('outreach.mcp.oauth.access_ttl_minutes', 60)),
+            'refresh_hash' => hash('sha256', $refresh),
+            'refresh_expires_at' => now()->addDays((int) config('outreach.mcp.oauth.refresh_ttl_days', 30)),
+        ])->save();
+        $this->audit->log(Actor::mcp($user, $token->id, $ip), 'mcp_token.oauth_refreshed', 'mcp_token', $token->id);
+
+        return ['token' => $token, 'access' => $access, 'refresh' => $refresh];
+    }
+
+    private function newSecret(): string
+    {
+        return self::PREFIX.rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
     }
 
     public function revoke(Actor $actor, string $tokenId): McpToken

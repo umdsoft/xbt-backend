@@ -10,3 +10,6 @@ Route::view('/', 'welcome');
 // middleware `route('login')`ни ишлатади. Nom bo'lmasa 500. Bu action toza JSON
 // 401 qaytaradi (controller-backed — cacheable, closure emas).
 Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
+
+// Outreach MCP: OAuth 2.1 for claude.ai / Claude Desktop custom connectors.
+require __DIR__.'/outreach_oauth.php';

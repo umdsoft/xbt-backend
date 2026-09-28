@@ -20,6 +20,17 @@ return [
         // Write tools only, per token owner.
         'writes_per_minute' => (int) env('OUTREACH_MCP_WRITES_PER_MINUTE', 60),
         'daily_write_cap' => (int) env('OUTREACH_MCP_DAILY_WRITE_CAP', 3000),
+
+        // OAuth 2.1 for claude.ai / Claude Desktop custom connectors.
+        'oauth' => [
+            'access_ttl_minutes' => (int) env('OUTREACH_MCP_OAUTH_ACCESS_TTL', 60),
+            'refresh_ttl_days' => (int) env('OUTREACH_MCP_OAUTH_REFRESH_TTL_DAYS', 30),
+            'code_ttl_seconds' => 300,
+            // https redirect_uri hosts accepted at client registration (and their subdomains).
+            'redirect_hosts' => array_filter(explode(',', (string) env('OUTREACH_MCP_OAUTH_REDIRECT_HOSTS', 'claude.ai,claude.com'))),
+            // http://localhost / 127.0.0.1 callbacks for CLI clients such as Claude Code.
+            'allow_loopback' => (bool) env('OUTREACH_MCP_OAUTH_ALLOW_LOOPBACK', true),
+        ],
     ],
 
     /*
