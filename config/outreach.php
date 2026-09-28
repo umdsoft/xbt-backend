@@ -69,6 +69,11 @@ return [
         'max_attempts' => 3,
         'retry_minutes' => 30,
 
+        // MX host suffixes whose domains wait instead of being mailed, while that
+        // provider refuses our server (e.g. "google.com,googlemail.com" until Gmail
+        // accepts the IP again). Held letters are re-checked every 3 hours.
+        'hold_mx' => array_values(array_filter(array_map('trim', explode(',', (string) env('OUTREACH_HOLD_MX', ''))))),
+
         // Daily approval target shown in the queue while no mailbox capacity is configured.
         'default_daily_approvals' => (int) env('OUTREACH_DEFAULT_DAILY_APPROVALS', 50),
 

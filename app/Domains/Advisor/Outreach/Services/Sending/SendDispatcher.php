@@ -26,6 +26,8 @@ final class SendDispatcher
 {
     private const SCAN_FACTOR = 20;
 
+    private const PROVIDER_RECHECK_HOURS = 3;
+
     public function __construct(
         private readonly SendGuard $guard,
         private readonly SendControl $control,
@@ -73,7 +75,7 @@ final class SendDispatcher
         $decision = $this->guard->check($message);
 
         if (! $decision->allowsSending()) {
-            return $this->apply($message, $decision);
+            return $this->apply($message, $decision, $now);
         }
 
         $contact = $message->contact;
@@ -107,8 +109,14 @@ final class SendDispatcher
         ]) === 1;
     }
 
-    private function apply(Message $message, GuardDecision $decision): string
+    private function apply(Message $message, GuardDecision $decision, Carbon $now): string
     {
+        // A provider hold lasts hours: step out of the scan window so held
+        // letters never crowd out the ones that can go now.
+        if ($decision->action === GuardDecision::HOLD && $decision->reason === SendGuard::PROVIDER_HELD) {
+            $message->forceFill(['scheduled_for' => $now->copy()->addHours(self::PROVIDER_RECHECK_HOURS)])->save();
+        }
+
         switch ($decision->action) {
             case GuardDecision::CANCEL:
                 $message->forceFill(['status' => Message::CANCELLED, 'last_error' => $decision->reason])->save();

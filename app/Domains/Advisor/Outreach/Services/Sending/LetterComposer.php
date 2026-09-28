@@ -23,6 +23,9 @@ use Illuminate\Support\Facades\URL;
  */
 final class LetterComposer
 {
+    /** How far from the end of the text a signature is looked for. */
+    private const SIGNATURE_LINES = 6;
+
     /**
      * Signed one-click unsubscribe URL for the List-Unsubscribe header (RFC 8058):
      * mail clients show it as their own "Unsubscribe" button. The letter itself
@@ -38,7 +41,9 @@ final class LetterComposer
     {
         $id = SenderIdentity::current();
         $contact = implode(' · ', array_filter([(string) $contactEmail, $id['phone'], $id['website']]));
-        $signature = implode("\n", array_filter([$id['name'], $id['title'], $id['organization'], $id['address'], $contact]));
+        $signature = self::signedInText($message, $id)
+            ? $contact
+            : implode("\n", array_filter([$id['name'], $id['title'], $id['organization'], $id['address'], $contact]));
 
         return rtrim((string) $message->body)."\n\n--\n".$signature
             ."\n\n".LetterLabels::for($message->language)['reply_opt_out']."\n";
@@ -59,6 +64,7 @@ final class LetterComposer
             'preheader' => LetterBody::firstSentence((string) $message->body),
             'paragraphs' => LetterBody::paragraphs((string) $message->body),
             'identity' => $id,
+            'signedInText' => self::signedInText($message, $id),
             'contactEmail' => (string) $contactEmail,
             'websiteLabel' => (string) preg_replace('~^https?://~i', '', rtrim($id['website'], '/')),
         ])->render();
@@ -68,6 +74,24 @@ final class LetterComposer
     public function preview(Message $message): string
     {
         return $this->html($message, $this->previewSender($message));
+    }
+
+    /**
+     * The approved text already ends with the sender's own signature (the name
+     * in its last lines): the template then adds only the contact line, so the
+     * letter is not signed twice and approved text never has to change.
+     *
+     * @param  array<string, string>  $identity
+     */
+    private static function signedInText(Message $message, array $identity): bool
+    {
+        $name = trim($identity['name'] ?? '');
+        if ($name === '') {
+            return false;
+        }
+        $lines = array_values(array_filter(array_map('trim', preg_split('/\R/u', (string) $message->body) ?: [])));
+
+        return str_contains(mb_strtolower(implode("\n", array_slice($lines, -self::SIGNATURE_LINES))), mb_strtolower($name));
     }
 
     private function previewSender(Message $message): ?string

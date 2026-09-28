@@ -202,6 +202,45 @@ class InboundMailTest extends OutreachTestCase
         $this->assertSame(1, Reply::query()->where('contact_id', $first->contact_id)->count());
     }
 
+    public function test_policy_block_requeues_the_letter_and_keeps_the_contact(): void
+    {
+        // Gmail's "550 5.7.1 The IP you're using ... is not authorized" rejects OUR server, not the address.
+        [$first, $second] = $this->sentSeries();
+
+        $this->process($this->dsn($first->contact->email, '5.7.1', $first->message_id_header));
+
+        $letter = $first->fresh();
+        $this->assertSame(Message::APPROVED, $letter->status, 'back in the queue');
+        $this->assertTrue($letter->scheduled_for->greaterThan(now()->addHours(12)), 'retried the next day');
+        $this->assertStringStartsWith('policy_block:5.7.1', (string) $letter->last_error);
+        $this->assertSame('verified', $first->contact->fresh()->email_status);
+        $this->assertFalse(Suppression::query()->where('email', $first->contact->email)->exists());
+        $this->assertSame(Message::APPROVED, $second->fresh()->status, 'the series goes on');
+    }
+
+    public function test_other_permanent_failures_bounce_the_letter_but_keep_the_address(): void
+    {
+        [$first, $second] = $this->sentSeries();
+
+        $this->process($this->dsn($first->contact->email, '5.2.2', $first->message_id_header));   // mailbox full
+
+        $this->assertSame(Message::BOUNCED, $first->fresh()->status);
+        $this->assertSame(Message::CANCELLED, $second->fresh()->status);
+        $this->assertSame('verified', $first->contact->fresh()->email_status);
+        $this->assertFalse(Suppression::query()->where('email', $first->contact->email)->exists());
+    }
+
+    public function test_repeated_policy_blocks_stop_sending_for_a_person_to_check(): void
+    {
+        foreach (range(1, 3) as $i) {
+            $this->assertNull(app(SendControl::class)->stopReason(), "still sending before block {$i}");
+            [$letter] = $this->sentSeries();
+            $this->process($this->dsn($letter->contact->email, '5.7.1', $letter->message_id_header));
+        }
+
+        $this->assertSame(SendControl::BREAKER, app(SendControl::class)->stopReason());
+    }
+
     public function test_high_bounce_rate_opens_the_breaker(): void
     {
         $letters = collect(range(1, 20))->map(fn () => $this->sentSeries()[0]);

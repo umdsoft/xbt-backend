@@ -24,8 +24,11 @@ use Illuminate\Support\Facades\DB;
  *
  *   reply        letter -> replied, rest of the series cancelled, lead -> replied
  *   unsubscribe  contact unsubscribed (one-way), email suppressed, series cancelled
- *   hard bounce  letter -> bounced, contact email invalid, email suppressed,
- *                series cancelled; high bounce rate opens the circuit breaker
+ *   hard bounce  letter -> bounced, series cancelled; a dead address (5.1.x)
+ *                also marks the email invalid and suppresses it; high bounce
+ *                rate opens the circuit breaker
+ *   policy block (5.7.x: the receiver refuses our server) letter back to the
+ *                queue for tomorrow, contact untouched; 3 a day open the breaker
  *   auto_reply / soft bounce  stored only; the series continues
  *
  * Deciding what a reply MEANS (interested / later / declined) is Claude's or a
@@ -36,6 +39,9 @@ final class InboundProcessor
     private const BOUNCE_WINDOW = 50;
 
     private const BOUNCE_RATE_LIMIT = 0.05;
+
+    /** Policy blocks (5.7.x) within 24 hours that stop sending. */
+    private const POLICY_BLOCK_LIMIT = 3;
 
     private const AFTER_SEND = [Message::SENT, Message::SEND_UNKNOWN];
 
@@ -94,6 +100,7 @@ final class InboundProcessor
             match (true) {
                 $mail->kind === 'reply' => $this->onReply($letter, $contact),
                 $mail->kind === 'unsubscribe' => $this->onUnsubscribe($letter, $contact),
+                $mail->isPolicyBlock() => $this->onPolicyBlock($letter, $mail),
                 $mail->isHardBounce() => $this->onHardBounce($letter, $contact, $mail),
                 default => null,
             };
@@ -127,17 +134,47 @@ final class InboundProcessor
         $this->stopSeries($letter, $contact, 'unsubscribed');
     }
 
+    /**
+     * Permanent failure. Only a dead address (5.1.x, 5.2.1, 5.4.4) marks the
+     * contact invalid and suppresses it; other permanent failures (mailbox
+     * full, content refused...) end this series but keep the address usable.
+     */
     private function onHardBounce(?Message $letter, ?Contact $contact, InboundMail $mail): void
     {
         if ($letter !== null && in_array($letter->status, self::AFTER_SEND, true)) {
             $letter->forceFill(['status' => Message::BOUNCED, 'last_error' => 'DSN '.$mail->bounceStatus])->save();
         }
-        if ($contact !== null && $contact->email_status !== 'invalid') {
-            $this->contacts->upsert(Actor::system(), ['company_id' => $contact->company_id, 'contact_id' => $contact->id, 'email_status' => 'invalid']);
+        if ($mail->isAddressBounce()) {
+            if ($contact !== null && $contact->email_status !== 'invalid') {
+                $this->contacts->upsert(Actor::system(), ['company_id' => $contact->company_id, 'contact_id' => $contact->id, 'email_status' => 'invalid']);
+            }
+            $this->suppress($mail->bounceRecipient ?? $contact?->email, 'hard_bounce', $letter);
         }
-        $this->suppress($mail->bounceRecipient ?? $contact?->email, 'hard_bounce', $letter);
         $this->stopSeries($letter, $contact, 'bounced');
         $this->checkBounceRate();
+    }
+
+    /**
+     * The receiver refused our server, not the address: the letter goes back
+     * to the queue for the next day and the contact is left alone. Repeated
+     * blocks mean a reputation problem, so sending stops for a person to look.
+     */
+    private function onPolicyBlock(?Message $letter, InboundMail $mail): void
+    {
+        if ($letter !== null && in_array($letter->status, self::AFTER_SEND, true)) {
+            $letter->forceFill([
+                'status' => Message::APPROVED,
+                'scheduled_for' => now()->addDay(),
+                'last_error' => 'policy_block:'.$mail->bounceStatus,
+            ])->save();
+            $this->audit->log(Actor::system(), 'message.policy_blocked', 'message', $letter->id, ['status' => $mail->bounceStatus]);
+        }
+
+        $recent = Message::query()->where('last_error', 'like', 'policy_block:%')
+            ->where('updated_at', '>=', now()->subDay()->format('Y-m-d H:i:sP'))->count();
+        if ($recent >= self::POLICY_BLOCK_LIMIT) {
+            $this->control->stop(Actor::system(), SendControl::BREAKER, 'receivers_refuse_our_server');
+        }
     }
 
     /** Cancel every not-yet-sent letter to this contact. */

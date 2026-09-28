@@ -84,6 +84,23 @@ final class InboundMail
         return $this->kind === 'bounce' && str_starts_with((string) $this->bounceStatus, '5');
     }
 
+    /**
+     * The receiver refused our SERVER (IP reputation, blocklist, policy: 5.7.x),
+     * not the address — e.g. Gmail's "The IP you're using ... is not authorized".
+     */
+    public function isPolicyBlock(): bool
+    {
+        return $this->kind === 'bounce' && str_starts_with((string) $this->bounceStatus, '5.7.');
+    }
+
+    /** The address itself is dead (no such user/domain, mailbox disabled): the only bounces that mark a contact invalid. */
+    public function isAddressBounce(): bool
+    {
+        $status = (string) $this->bounceStatus;
+
+        return $this->kind === 'bounce' && (str_starts_with($status, '5.1.') || in_array($status, ['5.2.1', '5.4.4'], true));
+    }
+
     /** @return array{0: ?string, 1: ?string, 2: ?string} failed recipient, status, original Message-ID */
     private static function dsn(Message $m): array
     {

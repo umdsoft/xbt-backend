@@ -139,6 +139,19 @@ class LetterHtmlTest extends OutreachTestCase
         $this->assertStringNotContainsString('IT &amp; Investment', $html);
     }
 
+    public function test_a_signature_already_in_the_text_is_not_repeated(): void
+    {
+        // 71 letters approved on 2026-09-28 end with the author's own signature; approving them again is not needed.
+        [, $email] = $this->sendOne(['body' => "Dear Jane,\n\nWe would like to invite you.\n\nKind regards,\nTest Sender\nAdvisor to the Governor\nKhorezm Regional Government"]);
+        $html = (string) $email->getHtmlBody();
+
+        $this->assertSame(1, substr_count($this->visibleText($html), 'Test Sender'), 'name once, in the approved text');
+        $this->assertSame(1, substr_count((string) $email->getTextBody(), 'Test Sender'));
+        $this->assertStringNotContainsString('font-weight:bold;color:#1b2f4b;">Test Sender</div>', $html);
+        $this->assertStringContainsString('<a href="mailto:'.self::SENDER.'"', $html, 'contact line stays');
+        $this->assertStringContainsString(self::SENDER, (string) $email->getTextBody());
+    }
+
     public function test_letter_is_centred_for_webmail_and_outlook(): void
     {
         [, $email] = $this->sendOne();

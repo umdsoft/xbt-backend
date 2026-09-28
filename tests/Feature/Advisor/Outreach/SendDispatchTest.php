@@ -9,6 +9,7 @@ use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Models\Sender;
 use App\Domains\Advisor\Outreach\Models\SendLogEntry;
 use App\Domains\Advisor\Outreach\Models\Suppression;
+use App\Domains\Advisor\Outreach\Services\Sending\Dns;
 use App\Domains\Advisor\Outreach\Services\Sending\SendControl;
 use App\Domains\Advisor\Outreach\Services\Sending\SendDispatcher;
 use App\Domains\Advisor\Outreach\Support\Stage;
@@ -81,6 +82,34 @@ class SendDispatchTest extends OutreachTestCase
         $draft->forceFill(['status' => Message::APPROVED, 'approved_by_user_id' => $this->viloyat()->id, 'approved_at' => now()])->save();
 
         return $draft->fresh();
+    }
+
+    public function test_letters_to_a_held_mail_provider_wait_and_step_out_of_the_queue(): void
+    {
+        // While Gmail refuses our IP, Google-hosted recipients wait instead of bouncing.
+        config(['outreach.send.hold_mx' => ['google.com', 'googlemail.com']]);
+        $this->app->instance(Dns::class, new class extends Dns
+        {
+            public function mx(string $domain): array
+            {
+                return str_starts_with($domain, 'gw-') ? ['aspmx.l.google.com', 'alt1.aspmx.l.google.com'] : ['mx.other.test'];
+            }
+        });
+        $this->sender();
+        $google = $this->approved(['domain' => 'gw-'.Str::lower(Str::random(8)).'.test']);
+        $other = $this->approved();
+
+        $this->assertEquals(['hold' => 1, 'sent' => 1], $this->tick());
+
+        $held = $google->fresh();
+        $this->assertSame(Message::APPROVED, $held->status);
+        $this->assertTrue($held->scheduled_for->greaterThanOrEqualTo($this->now->copy()->addHours(3)), 'steps out of the scan window');
+        $this->assertTrue(SendLogEntry::query()->where('message_id', $google->id)->where('reason', 'provider_held')->exists());
+        $this->assertSame(Message::SENT, $other->fresh()->status);
+        $this->assertCount(1, $this->outbox());
+
+        config(['outreach.send.hold_mx' => []]);   // lifted: goes out once due again
+        $this->assertEquals(['sent' => 1], $this->tick($this->now->copy()->addHours(4)));
     }
 
     private function tick(?Carbon $at = null): array

@@ -32,7 +32,13 @@ final class SendGuard
     /** Company stages in which follow-ups may go out (no reply yet). */
     private const FOLLOW_UP_STAGES = [Stage::SENT];
 
-    public function __construct(private readonly SendControl $control) {}
+    /** The recipient's mail provider is refusing our server right now (config outreach.send.hold_mx). */
+    public const PROVIDER_HELD = 'provider_held';
+
+    public function __construct(
+        private readonly SendControl $control,
+        private readonly RecipientProvider $providers,
+    ) {}
 
     public function check(Message $message): GuardDecision
     {
@@ -56,6 +62,7 @@ final class SendGuard
             ?? $this->companyDecision($company)
             ?? $this->seriesDecision($message, $company)
             ?? $this->switchDecision()
+            ?? ($this->providers->isHeld((string) $contact->email) ? GuardDecision::hold(self::PROVIDER_HELD) : null)
             ?? GuardDecision::send();
     }
 

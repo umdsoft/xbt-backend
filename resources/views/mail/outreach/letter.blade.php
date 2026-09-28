@@ -77,6 +77,7 @@
         {{-- Signature: configured fields only (SPEC §4.3) --}}
         <tr>
             <td class="xz-pad" style="padding:12px 40px 40px 40px;{{ $sans }}font-size:14px;line-height:22px;color:#4a5563;">
+@unless ($signedInText)
 @if ($identity['name'] !== '')
                 <div style="font-size:16px;line-height:24px;font-weight:bold;color:#1b2f4b;">{{ $identity['name'] }}</div>
 @endif
@@ -84,6 +85,7 @@
                 <div>{{ $identity['title'] }}</div>
 @endif
                 <div>{{ $identity['organization'] }}</div>
+@endunless
 @if ($contact !== [])
                 <div style="padding-top:6px;">
 @foreach ($contact as $i => $kind)
