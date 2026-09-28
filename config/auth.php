@@ -1,5 +1,6 @@
 <?php
 
+use App\Domains\It\Models\ItAdminUser;
 use App\Models\User;
 
 return [
@@ -42,6 +43,13 @@ return [
             'driver' => 'session',
             'provider' => 'users',
         ],
+
+        // IT portal CMS (Filament panel `it`): own session guard over the central
+        // auth.users, independent of the SSO `web` login.
+        'it_admin' => [
+            'driver' => 'session',
+            'provider' => 'it_admins',
+        ],
     ],
 
     /*
@@ -65,6 +73,11 @@ return [
         'users' => [
             'driver' => 'eloquent',
             'model' => env('AUTH_MODEL', User::class),
+        ],
+
+        'it_admins' => [
+            'driver' => 'eloquent',
+            'model' => ItAdminUser::class,
         ],
 
         // 'users' => [
