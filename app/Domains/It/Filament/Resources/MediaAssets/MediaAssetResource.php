@@ -66,7 +66,9 @@ final class MediaAssetResource extends Resource
                 ->directory('media')
                 ->visibility('public')
                 ->image()
-                ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/svg+xml'])
+                // No SVG: /storage/it is served from the CMS origin, and an SVG
+                // opened directly can run script (stored XSS).
+                ->acceptedFileTypes(['image/jpeg', 'image/png', 'image/webp', 'image/avif'])
                 ->maxSize((int) config('it.media.max_upload_kb', 15360))
                 ->required()
                 ->hidden($isStatic),

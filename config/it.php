@@ -63,7 +63,9 @@ return [
         // CMS uploads (disk registered at runtime by ItServiceProvider).
         'disk' => 'it_public',
         'root' => storage_path('app/public/it'),
-        'url' => rtrim((string) env('APP_URL', 'http://localhost'), '/').'/storage/it',
+        // Public base URL of uploads. Production: the portal host, e.g.
+        // https://it.digital-xorazm.uz/storage/it (nginx serves /storage/it/).
+        'url' => rtrim((string) env('IT_MEDIA_URL', rtrim((string) env('APP_URL', 'http://localhost'), '/').'/storage/it'), '/'),
         // Seed images live in the frontend repo (apps/web/public/img) and are
         // served by Nuxt as /img/{file}-{width}.{ext}.
         'static_prefix' => env('IT_STATIC_IMG_PREFIX', '/img'),
