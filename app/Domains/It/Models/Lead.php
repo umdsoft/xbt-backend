@@ -6,6 +6,7 @@ namespace App\Domains\It\Models;
 
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Support\Carbon;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Incoming request from the contact form ("Incoming requests" in the CMS).
@@ -65,6 +66,20 @@ class Lead extends ItModel
         'crm_forwarded_at' => 'datetime',
         'crm_attempts' => 'integer',
     ];
+
+    protected static function booted(): void
+    {
+        static::updating(function (Lead $lead): void {
+            $from = (string) $lead->getOriginal('status');
+            $to = (string) $lead->status;
+
+            if ($lead->isDirty('status') && ! in_array($to, self::TRANSITIONS[$from] ?? [], true)) {
+                throw ValidationException::withMessages([
+                    'status' => "A request cannot move from \"{$from}\" to \"{$to}\".",
+                ]);
+            }
+        });
+    }
 
     /** @return array<string, string> */
     public static function statusOptions(): array

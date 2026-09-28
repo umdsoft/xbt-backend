@@ -18,6 +18,10 @@
 /public/fonts-manifest.dev.json
 /public/hot
 /public/storage
+# Filament assets: published at deploy with `php artisan filament:assets`
+/public/css/filament
+/public/fonts/filament
+/public/js/filament
 /storage/*.key
 /storage/pail
 /vendor

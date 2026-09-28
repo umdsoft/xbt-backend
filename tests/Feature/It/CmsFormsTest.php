@@ -1,0 +1,164 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature\It;
+
+use App\Domains\Advisor\Outreach\Models\Country;
+use App\Domains\It\Filament\Resources\Leads\Pages\ViewLead;
+use App\Domains\It\Filament\Resources\SitePages\Pages\EditSitePage;
+use App\Domains\It\Filament\Resources\SitePages\RelationManagers\SectionsRelationManager;
+use App\Domains\It\Models\Company;
+use App\Domains\It\Models\EducationCenter;
+use App\Domains\It\Models\Event;
+use App\Domains\It\Models\Faq;
+use App\Domains\It\Models\ItAdminUser;
+use App\Domains\It\Models\Lead;
+use App\Domains\It\Models\MediaAsset;
+use App\Domains\It\Models\NewsPost;
+use App\Domains\It\Models\Partner;
+use App\Domains\It\Models\Project;
+use App\Domains\It\Models\Resident;
+use App\Domains\It\Models\Section;
+use App\Domains\It\Models\Startup;
+use App\Domains\It\Support\ContentStatus;
+use App\Domains\It\Support\IpHasher;
+use App\Domains\It\Support\ItAccess;
+use Filament\Actions\Testing\TestAction;
+use Filament\Facades\Filament;
+use Illuminate\Support\Str;
+use Livewire\Livewire;
+use PragmaRX\Google2FA\Google2FA;
+
+/** Edit forms render for every resource; the section editor adapts to its type. */
+final class CmsFormsTest extends ItTestCase
+{
+    private ItAdminUser $admin;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Filament::setCurrentPanel(Filament::getPanel('it'));
+
+        $this->admin = $this->makeUser(ItAccess::ADMIN);
+        $this->admin->saveAppAuthenticationSecret(app(Google2FA::class)->generateSecretKey(16));
+        $this->actingAs($this->admin->fresh(), 'it_admin');
+    }
+
+    private function base(): string
+    {
+        return '/'.trim((string) config('it.admin_path'), '/');
+    }
+
+    public function test_every_edit_form_renders(): void
+    {
+        $tag = Str::lower(Str::random(6));
+        $media = MediaAsset::query()->create([
+            'key' => 't-m-'.$tag, 'disk' => MediaAsset::DISK_STATIC, 'path' => 'x', 'author' => 'A', 'license' => 'client',
+        ]);
+        $page = $this->makePage();
+        $this->makeSection($page, ['key' => 'numbers', 'type' => 'stats', 'data' => ['items' => [['fact' => 'x']]]]);
+
+        $records = [
+            'pages' => $page,
+            'facts' => $this->makeFact(),
+            'residents' => Resident::query()->create(['slug' => 't-r-'.$tag, 'name' => 'R', 'logo_id' => $media->id]),
+            'partners' => Partner::query()->create(['slug' => 't-p-'.$tag, 'name' => ['en' => 'P']]),
+            'education' => EducationCenter::query()->create(['slug' => 't-e-'.$tag, 'name' => ['en' => 'E'], 'programs' => ['SE']]),
+            'startups' => Startup::query()->create(['slug' => 't-s-'.$tag, 'name' => 'S', 'looking_for' => ['partner']]),
+            'companies' => Company::query()->create(['slug' => 't-c-'.$tag, 'name' => 'C']),
+            'projects' => Project::query()->create(['slug' => 't-pr-'.$tag, 'title' => ['en' => 'Pr']]),
+            'events' => Event::query()->create(['slug' => 't-ev-'.$tag, 'title' => ['en' => 'Ev'], 'starts_at' => now(), 'gallery' => [$media->id]]),
+            'news' => NewsPost::query()->create(['slug' => 't-n-'.$tag, 'title' => ['en' => 'N']]),
+            'faqs' => Faq::query()->create(['key' => 't-f-'.$tag, 'question' => ['en' => 'Q'], 'answer' => ['en' => 'A']]),
+            'media' => $media,
+        ];
+
+        foreach ($records as $slug => $record) {
+            $this->get($this->base().'/'.$slug.'/'.$record->getRouteKey().'/edit')->assertOk();
+        }
+
+        $this->get($this->base().'/pages/'.$page->id)->assertOk();
+    }
+
+    public function test_stats_section_is_created_with_structured_data(): void
+    {
+        $page = $this->makePage();
+        $fact = $this->makeFact();
+
+        Livewire::test(SectionsRelationManager::class, ['ownerRecord' => $page, 'pageClass' => EditSitePage::class])
+            ->callAction(TestAction::make('create')->table(), data: [
+                'key' => 'numbers',
+                'type' => 'stats',
+                'sort' => 20,
+                'status' => ContentStatus::PUBLISHED,
+                'title' => ['en' => 'Numbers', 'ru' => 'Цифры', 'uz' => 'Raqamlar'],
+                'data' => ['items' => [
+                    ['fact' => $fact->id, 'caption' => ['en' => 'Companies', 'ru' => 'Компании', 'uz' => null]],
+                ]],
+            ])
+            ->assertHasNoFormErrors();
+
+        $section = Section::query()->where('page_id', $page->id)->where('key', 'numbers')->firstOrFail();
+        $this->assertSame('stats', $section->type);
+        $this->assertSame($fact->id, $section->data['items'][0]['fact']);
+        $this->assertSame('Компании', $section->data['items'][0]['caption']['ru']);
+        $this->assertSame(['uz'], $section->missingTranslations());
+    }
+
+    public function test_comparison_section_is_edited_as_json(): void
+    {
+        $page = $this->makePage();
+
+        Livewire::test(SectionsRelationManager::class, ['ownerRecord' => $page, 'pageClass' => EditSitePage::class])
+            ->callAction(TestAction::make('create')->table(), data: [
+                'key' => 'comparison',
+                'type' => 'comparison',
+                'sort' => 40,
+                'status' => ContentStatus::DRAFT,
+                'data_json' => '{"columns":[{"en":"Khorezm"}],"rows":[]}',
+            ])
+            ->assertHasNoFormErrors();
+
+        $section = Section::query()->where('page_id', $page->id)->where('key', 'comparison')->firstOrFail();
+        $this->assertSame([['en' => 'Khorezm']], $section->data['columns']);
+
+        Livewire::test(SectionsRelationManager::class, ['ownerRecord' => $page, 'pageClass' => EditSitePage::class])
+            ->callAction(TestAction::make('create')->table(), data: [
+                'key' => 'broken', 'type' => 'comparison', 'sort' => 50, 'status' => ContentStatus::DRAFT,
+                'data_json' => '{not json',
+            ])
+            ->assertHasFormErrors(['data_json']);
+    }
+
+    public function test_forward_to_crm_action_is_hidden_when_flag_is_off(): void
+    {
+        $lead = Lead::query()->create([
+            'company' => 'Acme', 'country' => 'XA', 'sector' => 'software', 'team_size' => '1-10',
+            'interest' => 'invest', 'name' => 'N', 'email' => 'n@acme-'.Str::lower(Str::random(6)).'.test', 'locale' => 'en',
+            'consent_at' => now(), 'ip_hash' => IpHasher::hash('1.1.1.1'),
+        ]);
+
+        config(['it.crm.forward_leads' => false]);
+        Livewire::test(ViewLead::class, ['record' => $lead->getRouteKey()])->assertActionHidden('forwardToCrm');
+
+        config(['it.crm.forward_leads' => true]);
+        Livewire::test(ViewLead::class, ['record' => $lead->getRouteKey()])->assertActionVisible('forwardToCrm');
+    }
+
+    public function test_forward_to_crm_action_records_rejection(): void
+    {
+        Country::query()->updateOrCreate(['code' => 'XA'], ['name' => 'Test XA', 'excluded' => false]);
+        config(['it.crm.forward_leads' => true, 'it.crm.owner_login' => null]);
+        $lead = Lead::query()->create([
+            'company' => 'Acme', 'country' => 'XA', 'sector' => 'software', 'team_size' => '1-10',
+            'interest' => 'invest', 'name' => 'N', 'email' => 'n@acme-'.Str::lower(Str::random(6)).'.test', 'locale' => 'en',
+            'consent_at' => now(), 'ip_hash' => IpHasher::hash('1.1.1.1'),
+        ]);
+
+        Livewire::test(ViewLead::class, ['record' => $lead->getRouteKey()])->callAction('forwardToCrm');
+
+        $this->assertStringStartsWith('crm_owner_not_configured', (string) $lead->refresh()->crm_last_error);
+        $this->assertNull($lead->crm_forwarded_at);
+    }
+}
