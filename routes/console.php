@@ -2,6 +2,7 @@
 
 use App\Console\Commands\PruneInteriorPhotos;
 use App\Domains\Advisor\Outreach\Console\PollInboxCommand;
+use App\Domains\Advisor\Outreach\Console\PreviewLettersCommand;
 use App\Domains\Advisor\Outreach\Console\RunPipelineCommand;
 use App\Domains\Advisor\Outreach\Console\SendDueLettersCommand;
 use App\Domains\Advisor\Outreach\Console\SendPreflightCommand;
@@ -69,6 +70,7 @@ ConsoleApplication::starting(function ($artisan) {
     $artisan->resolve(PollInboxCommand::class);
     $artisan->resolve(SendPreflightCommand::class);
     $artisan->resolve(RunPipelineCommand::class);
+    $artisan->resolve(PreviewLettersCommand::class);
 });
 
 /*
