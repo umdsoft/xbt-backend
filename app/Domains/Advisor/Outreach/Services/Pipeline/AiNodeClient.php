@@ -36,7 +36,11 @@ final class AiNodeClient
 
     public function __construct(private readonly PipelineHealth $health) {}
 
-    /** @return array{what_they_do: string, facts: array<int, string>, enough: bool, model: string} */
+    /**
+     * brand_name is the name the company uses on its own site; '' when the node gives none (older nodes do not).
+     *
+     * @return array{what_they_do: string, facts: array<int, string>, enough: bool, brand_name: string, model: string}
+     */
     public function facts(string $company, string $domain, string $text): array
     {
         $out = $this->post('/outreach/facts', [
@@ -44,11 +48,13 @@ final class AiNodeClient
             'domain' => mb_substr(trim($domain), 0, self::DOMAIN),
             'text' => mb_substr($text, 0, self::TEXT),
         ], 'what_they_do');
+        $brand = $out['brand_name'] ?? null;
 
         return [
             'what_they_do' => trim((string) ($out['what_they_do'] ?? '')),
             'facts' => self::strings($out['facts'] ?? []),
             'enough' => (bool) ($out['enough'] ?? false),
+            'brand_name' => is_string($brand) ? trim($brand) : '',
             'model' => (string) ($out['model'] ?? ''),
         ];
     }

@@ -72,7 +72,7 @@ final class DraftStep
 
     private function draft(Company $company, RejectionStreak $streak): string
     {
-        $name = LetterTemplates::clean((string) $company->name);
+        $name = self::letterName($company);
         if ($name === '') {
             return $this->park($company, 'company_empty');
         }
@@ -95,6 +95,27 @@ final class DraftStep
         $hook ??= LetterTemplates::fallbackHook($language, $name, LetterTemplates::industryKey($company->industry));
 
         return $this->write($company, $name, $language, $hook, $source);
+    }
+
+    /**
+     * The name the whole letter uses (hook request and checks, subject, greeting, body, guard): the brand the
+     * company's own site shows (FactsStep verified it against the site text), else the CRM name, which may be a
+     * registry-style legal name. The CRM name itself is never changed.
+     */
+    private static function letterName(Company $company): string
+    {
+        $facts = is_array($company->facts) ? $company->facts : [];
+        $brand = LetterTemplates::clean(is_string($facts['brand_name'] ?? null) ? $facts['brand_name'] : '');
+
+        return $brand !== '' ? $brand : LetterTemplates::clean((string) $company->name);
+    }
+
+    /** The contact's person name; also null when the contact is named with the company's CRM name (a mailbox). */
+    private static function person(Contact $contact, string $letterName, string $crmName): ?string
+    {
+        $person = LetterTemplates::personName($contact->full_name, $letterName);
+
+        return $person !== null && LetterTemplates::personName($contact->full_name, $crmName) !== null ? $person : null;
     }
 
     /** The node is asked while the lead has usable facts and hook attempts left. */
@@ -170,7 +191,7 @@ final class DraftStep
                     return 'skipped';
                 }
 
-                $person = LetterTemplates::personName($contact->full_name, $name);
+                $person = self::person($contact, $name, (string) $locked->name);
                 $letters = LetterTemplates::series($language, new LetterVars($name, $person, LetterTemplates::industryKey($locked->industry), $hook));
                 $problems = DraftGuard::problems($language, $letters, $name);
                 if ($problems !== []) {

@@ -27,13 +27,13 @@ class AiNodeClientTest extends OutreachTestCase
     public function test_facts_and_hook_follow_the_contract_and_record_health(): void
     {
         Http::fake([
-            'node.test/outreach/facts' => Http::response(['what_they_do' => ' Acme builds apps. ', 'facts' => ['Offices in Riga.', ''], 'enough' => true, 'model' => 'qwen3.6:latest']),
+            'node.test/outreach/facts' => Http::response(['what_they_do' => ' Acme builds apps. ', 'facts' => ['Offices in Riga.', ''], 'enough' => true, 'brand_name' => ' Acme Soft ', 'model' => 'qwen3.6:latest']),
             'node.test/outreach/hook' => Http::response(['ok' => false, 'sentence' => 'x', 'problems' => ['length:1']]),
         ]);
         $node = app(AiNodeClient::class);
 
         $facts = $node->facts('Acme', 'acme.test', 'site text');
-        $this->assertSame(['what_they_do' => 'Acme builds apps.', 'facts' => ['Offices in Riga.'], 'enough' => true, 'model' => 'qwen3.6:latest'], $facts);
+        $this->assertSame(['what_they_do' => 'Acme builds apps.', 'facts' => ['Offices in Riga.'], 'enough' => true, 'brand_name' => 'Acme Soft', 'model' => 'qwen3.6:latest'], $facts);
 
         $hook = $node->hook('Acme', 'en', $facts, 'Riga');
         $this->assertSame(['ok' => false, 'sentence' => 'x', 'problems' => ['length:1']], $hook);
@@ -41,6 +41,19 @@ class AiNodeClientTest extends OutreachTestCase
         Http::assertSent(fn (Request $r) => $r->hasHeader('X-AI-Token', 'secret')
             && $r->url() === 'http://node.test/outreach/hook' && $r['language'] === 'en' && $r['city'] === 'Riga' && $r['facts'] === ['Offices in Riga.']);
         $this->assertTrue(app(PipelineHealth::class)->get()['ok']);
+    }
+
+    public function test_an_older_node_without_a_usable_brand_name_gives_an_empty_one(): void
+    {
+        Http::fakeSequence('node.test/outreach/facts')
+            ->push(['what_they_do' => 'Acme builds apps.', 'facts' => [], 'enough' => true, 'model' => 'm'])
+            ->push(['what_they_do' => 'Acme builds apps.', 'facts' => [], 'enough' => true, 'brand_name' => ['Acme'], 'model' => 'm'])
+            ->push(['what_they_do' => 'Acme builds apps.', 'facts' => [], 'enough' => true, 'brand_name' => null, 'model' => 'm']);
+        $node = app(AiNodeClient::class);
+
+        foreach (range(1, 3) as $ignored) {
+            $this->assertSame('', $node->facts('Acme', 'acme.test', 'x')['brand_name']);
+        }
     }
 
     public function test_a_down_node_throws_and_is_recorded(): void

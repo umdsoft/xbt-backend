@@ -142,6 +142,8 @@ class PipelineStepsTest extends OutreachTestCase
         $this->assertSame('ok', $withSite->fresh()->facts['status']);
         $this->assertSame(['Offices in Riga.'], $withSite->fresh()->facts['facts']);
         $this->assertSame('no_site', $noSite->fresh()->facts['status']);
+        $this->assertSame('', $noSite->fresh()->facts['brand_name']);
+        $this->assertSame('', $withSite->fresh()->facts['brand_name']); // an older node sends no brand name
         Http::assertSentCount(4); // site, facts call, 2 misses for the no-site lead (home + www)
         foreach ([[$withSite, 'ok'], [$noSite, 'no_site']] as [$lead, $status]) {
             $audit = $this->audits($lead, 'company.facts_extracted');
@@ -149,6 +151,65 @@ class PipelineStepsTest extends OutreachTestCase
             $this->assertSame($status, $audit[0]->payload_json['status']);
             $this->assertFalse($audit[0]->payload_json['rejected']);
         }
+    }
+
+    public function test_the_brand_name_the_site_shows_is_stored_and_names_the_company_in_the_letter(): void
+    {
+        // The CRM holds the registry name; the company calls itself "Forte Group" on its own site.
+        $lead = $this->bareLead(['name' => 'ФордэКонсалтинг']);
+        $this->contact($lead, ['full_name' => 'ФордэКонсалтинг', 'role_type' => 'other']); // a mailbox named after the registry name
+        $hook = 'Forte Group designs, builds and operates enterprise software for clients in the United States and Europe.';
+        Http::fake([
+            'https://'.$lead->domain.'/' => Http::response('<html><body><p>'.str_repeat('Forte Group designs, builds and operates enterprise software. ', 6).'</p></body></html>', 200, ['Content-Type' => 'text/html']),
+            'node.test/outreach/facts' => Http::response([
+                'what_they_do' => 'Forte Group designs, builds and operates enterprise software.', 'facts' => ['Clients in the United States and Europe.'],
+                'enough' => true, 'brand_name' => ' Forte Group ', 'model' => 'qwen3.6',
+            ]),
+            'node.test/outreach/hook' => Http::response(['ok' => true, 'sentence' => $hook, 'problems' => []]),
+        ]);
+
+        $this->assertSame(['ok' => 1, 'thin' => 0, 'no_site' => 0], app(FactsStep::class)->run(20, Carbon::now()));
+        $this->assertSame('Forte Group', $lead->fresh()->facts['brand_name']);
+
+        $this->assertSame(1, app(DraftStep::class)->run(20, Carbon::now())['drafted']);
+
+        $messages = Message::query()->whereIn('contact_id', $lead->contacts()->pluck('id'))->orderBy('sequence_step')->get();
+        $this->assertCount(3, $messages);
+        $this->assertSame('A software development centre for Forte Group in Khorezm, Uzbekistan', $messages[0]->subject);
+        $this->assertStringStartsWith('Dear Forte Group team,', $messages[0]->body);
+        $this->assertStringContainsString($hook.' That is why', $messages[0]->body);
+        $this->assertStringNotContainsString('ФордэКонсалтинг', $messages->map(fn (Message $m): string => $m->subject.$m->body)->implode("\n"));
+        Http::assertSent(fn (Request $r): bool => str_ends_with($r->url(), '/outreach/hook') && $r['company'] === 'Forte Group');
+        $this->assertSame('ФордэКонсалтинг', $lead->fresh()->name); // the CRM keeps the registry name
+    }
+
+    public function test_a_brand_name_the_site_does_not_show_or_of_bad_length_is_dropped(): void
+    {
+        $leads = collect(range(1, 3))->map(fn (): Company => $this->lead());
+        $brands = array_combine($leads->pluck('domain')->all(), [
+            'Globex Corporation', // not on the site
+            'A', // on the site, too short
+            trim(str_repeat('Acme Soft builds payment apps for banks. ', 3)), // on the site, longer than 80 characters
+        ]);
+        Http::fake(function (Request $r) use ($brands) {
+            if (str_ends_with($r->url(), '/outreach/facts')) {
+                return Http::response([
+                    'what_they_do' => 'Acme Soft builds payment apps for banks.', 'facts' => ['Offices in Riga and Vilnius.'],
+                    'enough' => true, 'brand_name' => $brands[$r['domain']], 'model' => 'qwen3.6',
+                ]);
+            }
+
+            return str_ends_with($r->url(), '/outreach/hook') ? $this->goodHook() : $this->sitePage();
+        });
+
+        $this->assertSame(3, app(FactsStep::class)->run(20, Carbon::now())['ok']);
+        $leads->each(fn (Company $l) => $this->assertSame('', $l->fresh()->facts['brand_name']));
+
+        $this->assertSame(3, app(DraftStep::class)->run(20, Carbon::now())['drafted']);
+        $subjects = Message::query()->whereIn('contact_id', Contact::query()->whereIn('company_id', $leads->pluck('id'))->select('id'))
+            ->where('sequence_step', 1)->pluck('subject')->unique()->values()->all();
+        $this->assertSame(['A software development centre for Acme Soft in Khorezm, Uzbekistan'], $subjects);
+        $this->assertCount(3, Http::recorded(fn (Request $r): bool => str_ends_with($r->url(), '/outreach/hook') && $r['company'] === 'Acme Soft'));
     }
 
     public function test_a_down_node_leaves_facts_untouched(): void

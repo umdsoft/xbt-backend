@@ -73,6 +73,36 @@ class HookRulesTest extends TestCase
         $this->assertContains('banned:phone', HookRules::problems($ok.' Call +90 212 555 12 34.', 'en', 'Dream Games', self::FACTS));
     }
 
+    public function test_the_company_name_does_not_decide_the_script(): void
+    {
+        // A Latin brand inside a Russian sentence, or a Cyrillic legal name inside an English sentence, must not
+        // decide the language; the rest of the sentence does (mirrors ai-node tests/test_outreach.py).
+        $ruWithLatinBrand = 'Компания Forte Group разрабатывает и сопровождает корпоративное программное обеспечение для крупных заказчиков в Европе и США.';
+        $this->assertSame([], HookRules::problems($ruWithLatinBrand, 'ru', 'Forte Group', ''));
+
+        $enWithCyrillicName = 'ФордэКонсалтинг provides custom software development, IT consulting and staff augmentation services to enterprise clients in Europe.';
+        $this->assertSame([], HookRules::problems($enWithCyrillicName, 'en', 'ФордэКонсалтинг', ''));
+        $this->assertContains('wrong_language', HookRules::problems($enWithCyrillicName, 'en', 'Forte Group', ''));
+
+        $englishWithCyrillicName = 'ТРЭВЕЛ ЛАЙН СИСТЕМС provides booking engines and channel managers for hotels and hostels in many countries of the world.';
+        $this->assertContains('wrong_language', HookRules::problems($englishWithCyrillicName, 'ru', 'ТРЭВЕЛ ЛАЙН СИСТЕМС', ''));
+        $this->assertContains('wrong_language', HookRules::problems($englishWithCyrillicName, 'ru', 'тРЭВЕЛ   лайн системс', ''));
+    }
+
+    public function test_zh_length_limit_is_110_characters(): void
+    {
+        $zh = static function (int $length): string {
+            $prefix = 'FunPlus 开发和发行多款移动游戏';
+
+            return $prefix.str_repeat('游', $length - mb_strlen($prefix) - 1).'。';
+        };
+
+        $this->assertSame(110, HookRules::MAX_ZH_CHARS);
+        $this->assertSame([], HookRules::problems($zh(105), 'zh', 'FunPlus', ''));
+        $this->assertSame([], HookRules::problems($zh(110), 'zh', 'FunPlus', ''));
+        $this->assertContains('length:115', HookRules::problems($zh(115), 'zh', 'FunPlus', ''));
+    }
+
     public function test_empty_company_is_a_problem(): void
     {
         $ok = 'Dream Games develops mobile games for iOS and Android, including Royal Match and Royal Kingdom, from its offices in Istanbul and London.';

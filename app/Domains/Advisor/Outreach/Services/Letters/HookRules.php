@@ -17,7 +17,7 @@ final class HookRules
 
     public const MIN_ZH_CHARS = 20;
 
-    public const MAX_ZH_CHARS = 90;
+    public const MAX_ZH_CHARS = 110;
 
     private const CYRILLIC = '/[\x{0400}-\x{04FF}]/u';
 
@@ -53,7 +53,7 @@ final class HookRules
         if (preg_match('/[.。]$/u', $h) !== 1) {
             $problems[] = 'no_final_stop';
         }
-        if (! self::scriptMatches($h, $language)) {
+        if (! self::scriptMatches(self::withoutCompany($h, $company), $language)) {
             $problems[] = 'wrong_language';
         }
         if (trim($company) === '') {
@@ -79,6 +79,23 @@ final class HookRules
         return $problems;
     }
 
+    /**
+     * The text with every case-insensitive occurrence of the company name removed (any run of spaces inside the
+     * name matches), so a Latin brand in a Russian sentence, or a Cyrillic legal name in an English sentence,
+     * does not decide the language. Same as checks.without_company on the node.
+     */
+    private static function withoutCompany(string $h, string $company): string
+    {
+        $words = preg_split('/\s+/u', trim($company), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        if ($words === []) {
+            return $h;
+        }
+        $pattern = '~'.implode('\s+', array_map(static fn (string $w): string => preg_quote($w, '~'), $words)).'~iu';
+
+        return preg_replace($pattern, ' ', $h) ?? $h;
+    }
+
+    /** Decided by the text outside the company name (see withoutCompany). */
     private static function scriptMatches(string $h, string $language): bool
     {
         $cyrillic = preg_match_all(self::CYRILLIC, $h);
