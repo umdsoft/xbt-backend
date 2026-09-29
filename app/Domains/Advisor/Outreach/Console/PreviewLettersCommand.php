@@ -41,7 +41,11 @@ final class PreviewLettersCommand extends Command
         }
 
         $out = (string) ($this->option('out') ?: storage_path('app/outreach-letters-preview.html'));
-        file_put_contents($out, $this->html());
+        if (@file_put_contents($out, $this->html()) === false) {
+            $this->error("Could not write {$out}");
+
+            return self::FAILURE;
+        }
         $this->info("Preview written: {$out}");
 
         return self::SUCCESS;
@@ -55,7 +59,7 @@ final class PreviewLettersCommand extends Command
                 'С AI-жумла (Jane Doe, software)' => LetterTemplates::series($lang, new LetterVars('Acme Soft', 'Jane Doe', 'software', self::SAMPLE_HOOKS[$lang])),
                 'Фактсиз (жамоага, BPO)' => LetterTemplates::series($lang, new LetterVars('Nova Systems', null, 'bpo_kpo', LetterTemplates::fallbackHook($lang, 'Nova Systems', 'bpo_kpo'))),
             ];
-            $sections .= '<section id="lang-'.$lang.'"><h2>'.e(strtoupper($lang)).' · '.e(LetterTemplates::fingerprint($lang)).'</h2>';
+            $sections .= '<section id="lang-'.e($lang).'"><h2>'.e(strtoupper($lang)).' · '.e(LetterTemplates::fingerprint($lang)).'</h2>';
             foreach ($samples as $title => $series) {
                 $sections .= '<h3>'.e($title).'</h3>';
                 foreach ($series as $i => $letter) {

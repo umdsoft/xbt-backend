@@ -26,4 +26,13 @@ class PreviewLettersCommandTest extends TestCase
         $this->assertStringNotContainsString('{company}', $html);
         @unlink($out);
     }
+
+    public function test_it_fails_when_the_output_path_cannot_be_written(): void
+    {
+        $out = storage_path('app/no-such-dir-'.uniqid().'/x.html');
+
+        $this->artisan('outreach:letters-preview', ['--out' => $out])
+            ->expectsOutputToContain('Could not write')
+            ->assertFailed();
+    }
 }
