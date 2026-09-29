@@ -171,6 +171,8 @@ class PipelineStepsTest extends OutreachTestCase
 
         $this->assertSame(['ok' => 1, 'thin' => 0, 'no_site' => 0], app(FactsStep::class)->run(20, Carbon::now()));
         $this->assertSame('Forte Group', $lead->fresh()->facts['brand_name']);
+        // "Why was this letter addressed to Forte Group?" is answerable from the audit log.
+        $this->assertSame('Forte Group', $this->audits($lead, 'company.facts_extracted')[0]->payload_json['brand_name']);
 
         $this->assertSame(1, app(DraftStep::class)->run(20, Carbon::now())['drafted']);
 

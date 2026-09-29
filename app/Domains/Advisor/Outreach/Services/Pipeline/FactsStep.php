@@ -85,8 +85,10 @@ final class FactsStep
 
         DB::connection('advisor')->transaction(function () use ($company, $facts, $error): void {
             $company->forceFill(['facts' => $facts] + ($error !== null ? ['pipeline_error' => $error] : []))->save();
+            // brand_name is the one automatic decision that renames the letter: keep it answerable from the log.
             $this->audit->log(Actor::system(), 'company.facts_extracted', 'company', $company->id, [
                 'status' => $facts['status'], 'source_url' => $facts['source_url'], 'rejected' => $error !== null,
+                'brand_name' => $facts['brand_name'],
             ]);
         });
 
