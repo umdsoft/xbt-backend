@@ -15,15 +15,23 @@ use App\Domains\Advisor\Outreach\Services\Letters\LetterVars;
 use App\Domains\Advisor\Outreach\Services\SeriesService;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\RuleViolation;
+use App\Domains\Advisor\Outreach\Support\Stage;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 /**
  * ④ Drafts the 3-step series from the approved templates plus one checked AI
  * sentence (spec 2026-09-29 §4, §6). Drafts only: approval stays with a person.
  *
+ * A company gets at most one series. The slow node call runs without a lock;
+ * the series is then written under the company's row lock after the lead is
+ * checked again, so a series someone wrote meanwhile is never doubled.
+ *
  * Outcomes per lead: drafted (AI sentence), fallback (no-facts sentence),
  * retry (bad sentence, try again next run), parked (a person must look),
- * unapproved (language not approved yet; waits without an attempt).
+ * unapproved (language not approved yet; waits without an attempt),
+ * skipped (the lead changed under us; the next run decides again),
+ * limit (left undrafted because the shadow limit was reached).
  */
 final class DraftStep
 {
@@ -35,97 +43,156 @@ final class DraftStep
         private readonly AiNodeClient $node,
         private readonly SeriesService $series,
         private readonly AuditLogger $audit,
+        private readonly PipelineHealth $health,
     ) {}
 
     /**
-     * @return array{drafted: int, fallback: int, retry: int, parked: int, unapproved: int, limit: int}
+     * @return array{drafted: int, fallback: int, retry: int, parked: int, unapproved: int, skipped: int, limit: int}
      *
      * @throws AiNodeUnavailable
      */
     public function run(int $batch, Carbon $now): array
     {
-        $counts = ['drafted' => 0, 'fallback' => 0, 'retry' => 0, 'parked' => 0, 'unapproved' => 0, 'limit' => 0];
+        $counts = ['drafted' => 0, 'fallback' => 0, 'retry' => 0, 'parked' => 0, 'unapproved' => 0, 'skipped' => 0, 'limit' => 0];
+        $streak = new RejectionStreak($this->health);
         $leads = $this->queries->toDraft()->with('country')
             ->orderByRaw('icp_score desc nulls last')->orderBy('created_at')->orderBy('id')
-            ->limit($batch)->get();
+            ->limit($batch)->get()->values();
 
-        foreach ($leads as $company) {
+        foreach ($leads as $i => $company) {
             if ($this->limitReached()) {
-                $counts['limit']++;
+                $counts['limit'] = $leads->count() - $i;
                 break;
             }
-            $counts[$this->draft($company)]++;
+            $counts[$this->draft($company, $streak)]++;
         }
 
         return $counts;
     }
 
-    private function draft(Company $company): string
+    private function draft(Company $company, RejectionStreak $streak): string
     {
-        $contact = $this->contact($company);
-        if ($contact === null) {
-            return 'retry';
+        $name = LetterTemplates::clean((string) $company->name);
+        if ($name === '') {
+            return $this->park($company, 'company_empty');
+        }
+        if ($this->contact($company) === null) {
+            return 'skipped'; // the contact went away after the lead was selected
         }
         $language = $this->language($company);
         if (! LetterTemplates::isApproved($language)) {
             return 'unapproved';
         }
 
-        $name = LetterTemplates::clean((string) $company->name);
-        $industry = LetterTemplates::industryKey($company->industry);
-        $facts = is_array($company->facts) ? $company->facts : [];
-        $maxAttempts = (int) config('outreach.pipeline.max_hook_attempts', 3);
         $hook = null;
-        $source = 'fallback';
-
-        if (($facts['status'] ?? null) === 'ok' && (int) $company->pipeline_attempts < $maxAttempts) {
-            try {
-                $out = $this->node->hook($name, $language, $facts, $company->region_city);
-            } catch (AiNodeRejected $e) {
-                // The node refused this one request; count it as a failed attempt, the run goes on.
-                $out = ['ok' => false, 'sentence' => '', 'problems' => ['node_rejected: '.mb_substr($e->getMessage(), 0, 120)]];
-            }
-            $factsText = implode(' ', array_filter([
-                (string) ($facts['what_they_do'] ?? ''), ...array_map('strval', (array) ($facts['facts'] ?? [])), (string) $company->region_city,
-            ]));
-            $problems = $out['ok']
-                ? HookRules::problems($out['sentence'], $language, $name, $factsText)
-                : ($out['problems'] !== [] ? $out['problems'] : ['node_rejected']);
-
-            if ($problems === []) {
-                $hook = $out['sentence'];
-                $source = 'ai';
-            } else {
-                $attempts = (int) $company->pipeline_attempts + 1;
-                $company->forceFill([
-                    'pipeline_attempts' => $attempts,
-                    'pipeline_error' => mb_substr('hook: '.implode(', ', $problems), 0, 300),
-                ])->save();
-                if ($attempts < $maxAttempts) {
-                    return 'retry';
-                }
+        if ($this->asksNode($company)) {
+            [$hook, $problems] = $this->nodeHook($company, $name, $language, $streak);
+            if ($hook === null && $this->recordRejectedHook($company, $problems) < $this->maxAttempts()) {
+                return 'retry';
             }
         }
-        $hook ??= LetterTemplates::fallbackHook($language, $name, $industry);
+        $source = $hook !== null ? 'ai' : 'fallback';
+        $hook ??= LetterTemplates::fallbackHook($language, $name, LetterTemplates::industryKey($company->industry));
 
-        $letters = LetterTemplates::series($language, new LetterVars($name, LetterTemplates::personName($contact->full_name, $name), $industry, $hook));
-        $problems = DraftGuard::problems($language, $letters, $name);
-        if ($problems !== []) {
-            return $this->park($company, 'draft_guard: '.implode(', ', $problems));
-        }
+        return $this->write($company, $name, $language, $hook, $source);
+    }
 
+    /** The node is asked while the lead has usable facts and hook attempts left. */
+    private function asksNode(Company $company): bool
+    {
+        $facts = is_array($company->facts) ? $company->facts : [];
+
+        return ($facts['status'] ?? null) === 'ok' && (int) $company->pipeline_attempts < $this->maxAttempts();
+    }
+
+    /**
+     * The node's sentence, checked again by our own rules (never trust the node).
+     *
+     * @return array{0: ?string, 1: array<int, string>} [the accepted sentence or null, problems]
+     *
+     * @throws AiNodeUnavailable also on the LIMIT-th refusal in a row
+     */
+    private function nodeHook(Company $company, string $name, string $language, RejectionStreak $streak): array
+    {
+        $facts = is_array($company->facts) ? $company->facts : [];
         try {
-            $this->series->create(Actor::system(), ['contact_id' => $contact->id, 'language' => $language, 'steps' => $letters], 'local_ai');
+            $out = $this->node->hook($name, $language, $facts, $company->region_city);
+            $streak->answered();
+        } catch (AiNodeRejected $e) {
+            // The node refused this one request: a failed attempt for this lead, the run goes on.
+            $streak->rejected();
+
+            return [null, ['node_rejected: '.mb_substr($e->getMessage(), 0, 120)]];
+        }
+        if (! $out['ok']) {
+            return [null, $out['problems'] !== [] ? $out['problems'] : ['node_rejected']];
+        }
+
+        $factsText = implode(' ', array_filter([
+            (string) ($facts['what_they_do'] ?? ''), ...array_map('strval', (array) ($facts['facts'] ?? [])), (string) $company->region_city,
+        ]));
+        $problems = HookRules::problems($out['sentence'], $language, $name, $factsText);
+
+        return [$problems === [] ? $out['sentence'] : null, $problems];
+    }
+
+    /**
+     * @param  array<int, string>  $problems
+     * @return int the attempts now used
+     */
+    private function recordRejectedHook(Company $company, array $problems): int
+    {
+        $attempts = (int) $company->pipeline_attempts + 1;
+        DB::connection('advisor')->transaction(function () use ($company, $problems, $attempts): void {
+            $company->forceFill([
+                'pipeline_attempts' => $attempts,
+                'pipeline_error' => mb_substr('hook: '.implode(', ', $problems), 0, 300),
+            ])->save();
+            $this->audit->log(Actor::system(), 'pipeline.hook_rejected', 'company', $company->id, [
+                'problems' => $problems, 'attempts' => $attempts,
+            ]);
+        });
+
+        return $attempts;
+    }
+
+    /** Compose and store the series under the company's row lock, if the lead still qualifies. */
+    private function write(Company $company, string $name, string $language, string $hook, string $source): string
+    {
+        try {
+            return DB::connection('advisor')->transaction(function () use ($company, $name, $language, $hook, $source): string {
+                $locked = Company::query()->whereKey($company->id)->lockForUpdate()->first();
+                if ($locked === null || ! $this->queries->toDraft()->whereKey($company->id)->exists()) {
+                    return 'skipped'; // someone wrote, parked or changed the lead during the node call
+                }
+                $contact = $this->contact($locked);
+                if ($contact === null) {
+                    return 'skipped';
+                }
+
+                $person = LetterTemplates::personName($contact->full_name, $name);
+                $letters = LetterTemplates::series($language, new LetterVars($name, $person, LetterTemplates::industryKey($locked->industry), $hook));
+                $problems = DraftGuard::problems($language, $letters, $name);
+                if ($problems !== []) {
+                    return $this->park($locked, 'draft_guard: '.implode(', ', $problems));
+                }
+
+                $this->series->create(Actor::system(), ['contact_id' => $contact->id, 'language' => $language, 'steps' => $letters], 'local_ai');
+                $locked->forceFill(['pipeline_attempts' => 0, 'pipeline_error' => null])->save();
+                $this->audit->log(Actor::system(), 'pipeline.drafted', 'company', $locked->id, [
+                    'language' => $language, 'hook' => $source, 'contact_id' => $contact->id,
+                ]);
+
+                return $source === 'ai' ? 'drafted' : 'fallback';
+            });
         } catch (RuleViolation $e) {
+            // The transaction is rolled back; a lost race is not a reason to bother a person.
+            if ($e->reason === RuleViolation::ALREADY_OPEN || $this->stageOf($company) !== Stage::VERIFIED) {
+                return 'skipped';
+            }
+
             return $this->park($company, 'series: '.$e->getMessage());
         }
-
-        $company->forceFill(['pipeline_attempts' => 0, 'pipeline_error' => null])->save();
-        $this->audit->log(Actor::system(), 'pipeline.drafted', 'company', $company->id, [
-            'language' => $language, 'hook' => $source, 'contact_id' => $contact->id,
-        ]);
-
-        return $source === 'ai' ? 'drafted' : 'fallback';
     }
 
     private function contact(Company $company): ?Contact
@@ -149,6 +216,18 @@ final class DraftStep
         return LetterTemplates::has($lang) ? $lang : 'en';
     }
 
+    private function maxAttempts(): int
+    {
+        return (int) config('outreach.pipeline.max_hook_attempts', 3);
+    }
+
+    private function stageOf(Company $company): ?string
+    {
+        $stage = Company::query()->whereKey($company->id)->value('stage');
+
+        return $stage === null ? null : (string) $stage;
+    }
+
     private function limitReached(): bool
     {
         $limit = (int) config('outreach.pipeline.draft_limit', 0);
@@ -158,8 +237,10 @@ final class DraftStep
 
     private function park(Company $company, string $reason): string
     {
-        $company->forceFill(['pipeline_parked_at' => now(), 'pipeline_error' => mb_substr($reason, 0, 300)])->save();
-        $this->audit->log(Actor::system(), 'pipeline.parked', 'company', $company->id, ['reason' => $reason]);
+        DB::connection('advisor')->transaction(function () use ($company, $reason): void {
+            $company->forceFill(['pipeline_parked_at' => now(), 'pipeline_error' => mb_substr($reason, 0, 300)])->save();
+            $this->audit->log(Actor::system(), 'pipeline.parked', 'company', $company->id, ['reason' => $reason]);
+        });
 
         return 'parked';
     }

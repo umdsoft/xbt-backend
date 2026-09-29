@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Tests\Feature\Advisor\Outreach\Pipeline;
 
 use App\Domains\Advisor\Outreach\Models\Company;
+use App\Domains\Advisor\Outreach\Services\Pipeline\HostResolver;
 use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineHealth;
 use App\Domains\Advisor\Outreach\Support\Stage;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Tests\Feature\Advisor\Outreach\OutreachTestCase;
 
@@ -38,7 +40,7 @@ class RunPipelineCommandTest extends OutreachTestCase
             'https://'.$lead->domain.'/' => Http::response('<html><body><p>'.str_repeat('Acme builds apps for banks. ', 10).'</p></body></html>', 200, ['Content-Type' => 'text/html']),
             'node.test/*' => Http::failedConnection('refused'),
         ]);
-        $this->app->instance(\App\Domains\Advisor\Outreach\Services\Pipeline\HostResolver::class, new class extends \App\Domains\Advisor\Outreach\Services\Pipeline\HostResolver
+        $this->app->instance(HostResolver::class, new class extends HostResolver
         {
             public function resolve(string $host): array
             {
@@ -51,5 +53,33 @@ class RunPipelineCommandTest extends OutreachTestCase
         $this->assertSame(Stage::VERIFIED, $lead->fresh()->stage);
         $this->assertFalse(app(PipelineHealth::class)->get()['ok']);
         $this->assertNull($lead->fresh()->facts);
+        // The run lock is released even though the run stopped early.
+        $this->assertTrue(Cache::lock('outreach:pipeline', 1)->get());
+    }
+
+    public function test_it_does_nothing_while_another_run_holds_the_lock(): void
+    {
+        config(['outreach.pipeline.enabled' => true]);
+        $lead = $this->company($this->viloyat(), ['stage' => Stage::FOUND]);
+        $this->contact($lead);
+        Http::fake();
+        $this->assertTrue(Cache::lock('outreach:pipeline', 60)->get());
+
+        $this->artisan('outreach:pipeline')->expectsOutputToContain('Another pipeline run is in progress.')->assertSuccessful();
+
+        $this->assertSame(Stage::FOUND, $lead->fresh()->stage);
+        Http::assertNothingSent();
+    }
+
+    public function test_batch_sizes_below_one_still_process_one_lead(): void
+    {
+        config(['outreach.pipeline.enabled' => true, 'outreach.pipeline.batch' => ['verify' => 0, 'facts' => 0, 'draft' => 0]]);
+        $lead = $this->company($this->viloyat(), ['stage' => Stage::FOUND]);
+        $this->contact($lead);
+        Http::fake();
+
+        $this->artisan('outreach:pipeline')->expectsOutputToContain('verified: 1')->assertSuccessful();
+
+        $this->assertSame(Stage::VERIFIED, $lead->fresh()->stage);
     }
 }

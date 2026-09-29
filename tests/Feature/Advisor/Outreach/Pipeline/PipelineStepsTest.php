@@ -6,6 +6,7 @@ namespace Tests\Feature\Advisor\Outreach\Pipeline;
 
 use App\Domains\Advisor\Outreach\Models\AuditEntry;
 use App\Domains\Advisor\Outreach\Models\Company;
+use App\Domains\Advisor\Outreach\Models\Contact;
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Models\Suppression;
 use App\Domains\Advisor\Outreach\Services\Letters\LetterTemplates;
@@ -13,16 +14,26 @@ use App\Domains\Advisor\Outreach\Services\Pipeline\AiNodeUnavailable;
 use App\Domains\Advisor\Outreach\Services\Pipeline\DraftStep;
 use App\Domains\Advisor\Outreach\Services\Pipeline\FactsStep;
 use App\Domains\Advisor\Outreach\Services\Pipeline\HostResolver;
+use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineHealth;
 use App\Domains\Advisor\Outreach\Services\Pipeline\VerifyStep;
+use App\Domains\Advisor\Outreach\Services\SeriesService;
+use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\Stage;
+use GuzzleHttp\Promise\PromiseInterface;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use Mockery;
 use Tests\Feature\Advisor\Outreach\OutreachTestCase;
 
 /** Spec 2026-09-29 §4: verify → facts → draft, as the system, drafts only. */
 class PipelineStepsTest extends OutreachTestCase
 {
     private const HOOK = 'Acme Soft builds payment apps for banks in the Baltic states from its offices in Riga and Vilnius.';
+
+    private const REFUSED = ['detail' => 'validation'];
 
     protected function setUp(): void
     {
@@ -44,12 +55,18 @@ class PipelineStepsTest extends OutreachTestCase
         });
     }
 
-    private function lead(array $attrs = []): Company
+    /** A pipeline-ready lead without contacts. */
+    private function bareLead(array $attrs = []): Company
     {
-        $company = $this->company($this->viloyat(), $attrs + [
+        return $this->company($this->viloyat(), $attrs + [
             'name' => 'Acme Soft', 'domain' => 'acme-'.uniqid().'.test', 'tier' => 'A', 'industry' => 'software',
             'stage' => Stage::VERIFIED, 'sanctions_status' => 'clear', 'country_code' => $this->isolatedCountry()->code,
         ]);
+    }
+
+    private function lead(array $attrs = []): Company
+    {
+        $company = $this->bareLead($attrs);
         $this->contact($company, ['full_name' => 'Jane Doe', 'role_type' => 'cto']);
 
         return $company;
@@ -63,6 +80,36 @@ class PipelineStepsTest extends OutreachTestCase
         ]])->save();
 
         return $company->fresh();
+    }
+
+    /** @return Collection<int, Company> */
+    private function leads(int $count, string $facts = 'ok'): Collection
+    {
+        return collect(range(1, $count))->map(fn (): Company => $this->withFacts($this->lead(), $facts));
+    }
+
+    private function sitePage(): PromiseInterface
+    {
+        return Http::response('<html><body><p>'.str_repeat('Acme Soft builds payment apps for banks. ', 8).'</p></body></html>', 200, ['Content-Type' => 'text/html']);
+    }
+
+    private function goodHook(): PromiseInterface
+    {
+        return Http::response(['ok' => true, 'sentence' => self::HOOK, 'problems' => []]);
+    }
+
+    /** @return Collection<int, AuditEntry> the system's audit rows of this action for this lead */
+    private function audits(Company $company, string $action): Collection
+    {
+        return AuditEntry::query()->where('entity', 'company')->where('entity_id', $company->id)
+            ->where('action', $action)->where('actor', 'system')->get();
+    }
+
+    /** @return Collection<int, string> distinct series of the lead */
+    private function seriesOf(Company $company): Collection
+    {
+        return Message::query()->whereIn('contact_id', Contact::query()->where('company_id', $company->id)->select('id'))
+            ->pluck('series_id')->unique()->values();
     }
 
     public function test_verify_moves_only_leads_with_a_verified_active_contact(): void
@@ -83,7 +130,7 @@ class PipelineStepsTest extends OutreachTestCase
         $withSite = $this->lead();
         $noSite = $this->lead();
         Http::fake([
-            'https://'.$withSite->domain.'/' => Http::response('<html><body><p>'.str_repeat('Acme Soft builds payment apps for banks. ', 8).'</p></body></html>', 200, ['Content-Type' => 'text/html']),
+            'https://'.$withSite->domain.'/' => $this->sitePage(),
             'https://'.$noSite->domain.'/*' => Http::response('', 404),
             'https://www.'.$noSite->domain.'/*' => Http::response('', 404),
             'node.test/outreach/facts' => Http::response(['what_they_do' => 'Acme Soft builds payment apps for banks.', 'facts' => ['Offices in Riga.'], 'enough' => true, 'model' => 'qwen3.6']),
@@ -96,13 +143,19 @@ class PipelineStepsTest extends OutreachTestCase
         $this->assertSame(['Offices in Riga.'], $withSite->fresh()->facts['facts']);
         $this->assertSame('no_site', $noSite->fresh()->facts['status']);
         Http::assertSentCount(4); // site, facts call, 2 misses for the no-site lead (home + www)
+        foreach ([[$withSite, 'ok'], [$noSite, 'no_site']] as [$lead, $status]) {
+            $audit = $this->audits($lead, 'company.facts_extracted');
+            $this->assertCount(1, $audit);
+            $this->assertSame($status, $audit[0]->payload_json['status']);
+            $this->assertFalse($audit[0]->payload_json['rejected']);
+        }
     }
 
     public function test_a_down_node_leaves_facts_untouched(): void
     {
         $lead = $this->lead();
         Http::fake([
-            'https://'.$lead->domain.'/' => Http::response('<html><body><p>'.str_repeat('Acme Soft builds payment apps. ', 10).'</p></body></html>', 200, ['Content-Type' => 'text/html']),
+            'https://'.$lead->domain.'/' => $this->sitePage(),
             'node.test/*' => Http::failedConnection('refused'),
         ]);
 
@@ -111,13 +164,60 @@ class PipelineStepsTest extends OutreachTestCase
             app(FactsStep::class)->run(20, Carbon::now());
         } finally {
             $this->assertNull($lead->fresh()->facts);
+            $this->assertCount(0, $this->audits($lead, 'company.facts_extracted'));
         }
+    }
+
+    public function test_a_facts_refusal_leaves_a_trace(): void
+    {
+        $lead = $this->lead();
+        Log::spy();
+        Http::fake([
+            'node.test/*' => Http::response(self::REFUSED, 422),
+            'https://'.$lead->domain.'/' => $this->sitePage(),
+        ]);
+
+        $counts = app(FactsStep::class)->run(20, Carbon::now());
+
+        $this->assertSame(['ok' => 0, 'thin' => 1, 'no_site' => 0], $counts);
+        $fresh = $lead->fresh();
+        $this->assertSame('thin', $fresh->facts['status']);
+        $this->assertStringStartsWith('facts: node_rejected: HTTP 422', (string) $fresh->pipeline_error);
+        $this->assertLessThanOrEqual(mb_strlen('facts: node_rejected: ') + 120, mb_strlen((string) $fresh->pipeline_error));
+        $audit = $this->audits($lead, 'company.facts_extracted');
+        $this->assertCount(1, $audit);
+        $this->assertTrue($audit[0]->payload_json['rejected']);
+        $this->assertSame('thin', $audit[0]->payload_json['status']);
+        Log::shouldHaveReceived('warning')->with('outreach.pipeline.facts_rejected', Mockery::on(
+            static fn (array $context): bool => ($context['company'] ?? null) === $lead->id,
+        ))->once();
+    }
+
+    public function test_five_facts_refusals_in_a_row_stop_the_run(): void
+    {
+        $leads = collect(range(1, 6))->map(fn (): Company => $this->lead());
+        Http::fake([
+            'node.test/*' => Http::response(self::REFUSED, 422),
+            '*' => $this->sitePage(),
+        ]);
+
+        try {
+            app(FactsStep::class)->run(20, Carbon::now());
+            $this->fail('Five refusals in a row must stop the run.');
+        } catch (AiNodeUnavailable $e) {
+            $this->assertSame('the AI-node rejected 5 requests in a row — check the node/contract', $e->getMessage());
+        }
+
+        $this->assertCount(5, Http::recorded(static fn (Request $r): bool => str_contains($r->url(), 'node.test')));
+        // Four refusals were recorded per lead; the fifth lead and the sixth are untouched.
+        $this->assertSame(4, $leads->filter(fn (Company $l): bool => $l->fresh()->facts !== null)->count());
+        $this->assertFalse(app(PipelineHealth::class)->get()['ok']);
     }
 
     public function test_draft_uses_the_ai_sentence_and_creates_three_local_ai_drafts(): void
     {
         $lead = $this->withFacts($this->lead());
-        Http::fake(['node.test/outreach/hook' => Http::response(['ok' => true, 'sentence' => self::HOOK, 'problems' => []])]);
+        Http::fake(['node.test/outreach/hook' => $this->goodHook()]);
 
         $counts = app(DraftStep::class)->run(20, Carbon::now());
 
@@ -130,6 +230,9 @@ class PipelineStepsTest extends OutreachTestCase
         $this->assertStringStartsWith('Dear Jane Doe,', $messages[0]->body);
         $this->assertSame('A software development centre for Acme Soft in Khorezm, Uzbekistan', $messages[0]->subject);
         $this->assertSame(Stage::AWAITING_APPROVAL, $lead->fresh()->stage);
+        $audit = $this->audits($lead, 'pipeline.drafted');
+        $this->assertCount(1, $audit);
+        $this->assertSame('ai', $audit[0]->payload_json['hook']);
     }
 
     public function test_a_rejected_sentence_is_retried_then_replaced_by_the_fallback(): void
@@ -148,18 +251,67 @@ class PipelineStepsTest extends OutreachTestCase
         $body = Message::query()->whereIn('contact_id', $lead->contacts()->pluck('id'))->where('sequence_step', 1)->value('body');
         $this->assertStringContainsString('Acme Soft came to our attention as a company working in software development.', $body);
         $this->assertSame(0, $lead->fresh()->pipeline_attempts);
+
+        $rejected = $this->audits($lead, 'pipeline.hook_rejected');
+        $this->assertCount(3, $rejected);
+        $this->assertSame([1, 2, 3], $rejected->map(fn (AuditEntry $a): int => $a->payload_json['attempts'])->sort()->values()->all());
+        $this->assertContains('banned:place', $rejected[0]->payload_json['problems']);
+        $this->assertSame('fallback', $this->audits($lead, 'pipeline.drafted')[0]->payload_json['hook']);
     }
 
     public function test_a_node_refusal_for_one_lead_does_not_stop_the_run(): void
     {
-        $lead = $this->withFacts($this->lead());
-        Http::fake(['node.test/outreach/hook' => Http::response(['detail' => 'validation'], 422)]);
+        $first = $this->withFacts($this->lead(['icp_score' => 90]));
+        $second = $this->withFacts($this->lead(['icp_score' => 10]));
+        $calls = 0;
+        Http::fake(function () use (&$calls) {
+            return ++$calls === 1 ? Http::response(self::REFUSED, 422) : $this->goodHook();
+        });
 
         $counts = app(DraftStep::class)->run(20, Carbon::now());
 
         $this->assertSame(1, $counts['retry']);
-        $this->assertSame(1, $lead->fresh()->pipeline_attempts);
-        $this->assertStringContainsString('node_rejected', $lead->fresh()->pipeline_error);
+        $this->assertSame(1, $counts['drafted']);
+        $this->assertSame(1, $first->fresh()->pipeline_attempts);
+        $this->assertStringContainsString('node_rejected', $first->fresh()->pipeline_error);
+        $rejected = $this->audits($first, 'pipeline.hook_rejected');
+        $this->assertCount(1, $rejected);
+        $this->assertSame(1, $rejected[0]->payload_json['attempts']);
+        $this->assertStringStartsWith('node_rejected: HTTP 422', $rejected[0]->payload_json['problems'][0]);
+        $this->assertCount(1, $this->audits($second, 'pipeline.drafted'));
+        $this->assertCount(1, $this->seriesOf($second));
+    }
+
+    public function test_five_refusals_in_a_row_stop_the_run(): void
+    {
+        $leads = $this->leads(6);
+        Http::fake(['node.test/*' => Http::response(self::REFUSED, 422)]);
+
+        try {
+            app(DraftStep::class)->run(20, Carbon::now());
+            $this->fail('Five refusals in a row must stop the run.');
+        } catch (AiNodeUnavailable $e) {
+            $this->assertSame('the AI-node rejected 5 requests in a row — check the node/contract', $e->getMessage());
+        }
+
+        Http::assertSentCount(5);
+        // Four leads got their retry; the fifth refusal stops the run before its lead is touched.
+        $this->assertSame([0, 0, 1, 1, 1, 1], $leads->map(fn (Company $l): int => $l->fresh()->pipeline_attempts)->sort()->values()->all());
+        $this->assertFalse(app(PipelineHealth::class)->get()['ok']);
+    }
+
+    public function test_a_node_answer_resets_the_refusal_count(): void
+    {
+        $this->leads(9);
+        Http::fakeSequence('node.test/*')
+            ->push(self::REFUSED, 422)->push(self::REFUSED, 422)->push(self::REFUSED, 422)->push(self::REFUSED, 422)
+            ->push(['ok' => true, 'sentence' => self::HOOK, 'problems' => []])
+            ->push(self::REFUSED, 422)->push(self::REFUSED, 422)->push(self::REFUSED, 422)->push(self::REFUSED, 422);
+
+        $counts = app(DraftStep::class)->run(20, Carbon::now());
+
+        $this->assertSame(8, $counts['retry']);
+        $this->assertSame(1, $counts['drafted']);
     }
 
     public function test_no_site_goes_straight_to_the_fallback_without_calling_the_node(): void
@@ -186,6 +338,120 @@ class PipelineStepsTest extends OutreachTestCase
         Http::assertNothingSent();
     }
 
+    public function test_a_country_language_without_a_template_falls_back_to_english(): void
+    {
+        $fr = $this->isolatedCountry();
+        $fr->forceFill(['default_language' => 'fr'])->save();
+        $lead = $this->withFacts($this->lead(['country_code' => $fr->code]), 'no_site');
+        Http::fake();
+
+        $this->assertSame(1, app(DraftStep::class)->run(20, Carbon::now())['fallback']);
+
+        $languages = Message::query()->whereIn('contact_id', $lead->contacts()->pluck('id'))->pluck('language')->unique()->values()->all();
+        $this->assertSame(['en'], $languages);
+    }
+
+    public function test_ineligible_leads_are_not_selected(): void
+    {
+        $excluded = $this->isolatedCountry();
+        $excluded->forceFill(['excluded' => true, 'excluded_reason' => 'Test exclusion'])->save();
+        $parked = $this->withFacts($this->lead());
+        $parked->forceFill(['pipeline_parked_at' => now()])->save();
+        $leads = collect([
+            $this->withFacts($this->lead(['tier' => 'C'])),
+            $this->withFacts($this->lead(['country_code' => $excluded->code])),
+            $parked,
+        ]);
+        $written = $this->withFacts($this->lead());
+        $this->draft($this->contact($written, ['full_name' => 'John Roe', 'role_type' => 'bd']));
+        Http::fake();
+
+        $counts = app(DraftStep::class)->run(20, Carbon::now());
+
+        $this->assertSame(0, array_sum($counts));
+        Http::assertNothingSent();
+        $leads->each(fn (Company $l) => $this->assertCount(0, $this->seriesOf($l)));
+        $this->assertCount(1, $this->seriesOf($written));
+    }
+
+    public function test_the_best_role_receives_the_letter(): void
+    {
+        $lead = $this->withFacts($this->bareLead(), 'no_site');
+        $bd = $this->contact($lead, ['full_name' => 'Bob Dealer', 'role_type' => 'bd']);
+        $this->travel(1)->seconds();
+        $ceo = $this->contact($lead, ['full_name' => 'Carol Chief', 'role_type' => 'ceo']);
+        Http::fake();
+
+        $this->assertSame(1, app(DraftStep::class)->run(20, Carbon::now())['fallback']);
+
+        $this->assertSame(3, Message::query()->where('contact_id', $ceo->id)->count());
+        $this->assertSame(0, Message::query()->where('contact_id', $bd->id)->count());
+    }
+
+    public function test_a_series_written_by_someone_else_during_the_hook_call_is_not_doubled(): void
+    {
+        $lead = $this->withFacts($this->lead());
+        $other = $this->contact($lead, ['full_name' => 'John Roe', 'role_type' => 'bd']);
+        Http::fake(function (Request $request) use ($other) {
+            if (str_ends_with($request->url(), '/outreach/hook')) {
+                // Claude drafts for the lead's other contact while the node is thinking.
+                app(SeriesService::class)->create(Actor::system(), ['contact_id' => $other->id, 'language' => 'en', 'steps' => [
+                    ['subject' => 'Hello from Khorezm', 'body' => 'Dear John, a short letter written by Claude for the test.'],
+                ]], 'claude');
+
+                return $this->goodHook();
+            }
+
+            return Http::response('', 404);
+        });
+
+        $counts = app(DraftStep::class)->run(20, Carbon::now());
+
+        $this->assertCount(1, $this->seriesOf($lead));
+        $this->assertSame(0, $counts['drafted'] + $counts['fallback'] + $counts['parked']);
+        $this->assertSame(1, $counts['skipped']);
+        $this->assertSame(['claude'], Message::query()->where('contact_id', $other->id)->pluck('drafted_by')->unique()->values()->all());
+        $this->assertNull($lead->fresh()->pipeline_parked_at);
+        $this->assertSame(0, $lead->fresh()->pipeline_attempts);
+    }
+
+    public function test_a_lead_whose_contact_disappeared_is_skipped(): void
+    {
+        $first = $this->withFacts($this->lead(['icp_score' => 90]));
+        $second = $this->withFacts($this->lead(['icp_score' => 10]), 'no_site');
+        Http::fake(function () use ($second) {
+            // While the first lead's sentence is written, the second lead's only contact opts out.
+            Contact::query()->where('company_id', $second->id)->update(['do_not_contact' => true]);
+
+            return $this->goodHook();
+        });
+
+        $counts = app(DraftStep::class)->run(20, Carbon::now());
+
+        $this->assertSame(0, $counts['retry']);
+        $this->assertSame(1, $counts['drafted']);
+        $this->assertSame(1, $counts['skipped']);
+        $this->assertCount(1, $this->seriesOf($first));
+        $this->assertSame(0, $second->fresh()->pipeline_attempts);
+        $this->assertNull($second->fresh()->pipeline_parked_at);
+    }
+
+    public function test_an_empty_company_name_parks_at_once(): void
+    {
+        $lead = $this->withFacts($this->lead(['name' => '{}']));
+        Http::fake();
+
+        $counts = app(DraftStep::class)->run(20, Carbon::now());
+
+        $this->assertSame(1, $counts['parked']);
+        Http::assertNothingSent();
+        $this->assertNotNull($lead->fresh()->pipeline_parked_at);
+        $this->assertSame('company_empty', $lead->fresh()->pipeline_error);
+        $parked = $this->audits($lead, 'pipeline.parked');
+        $this->assertCount(1, $parked);
+        $this->assertSame('company_empty', $parked[0]->payload_json['reason']);
+    }
+
     public function test_series_refusals_park_the_lead_for_a_person(): void
     {
         $lead = $this->withFacts($this->lead(), 'no_site');
@@ -194,18 +460,22 @@ class PipelineStepsTest extends OutreachTestCase
         $this->assertSame(1, app(DraftStep::class)->run(20, Carbon::now())['parked']);
         $this->assertNotNull($lead->fresh()->pipeline_parked_at);
         $this->assertStringStartsWith('series:', $lead->fresh()->pipeline_error);
+        $parked = $this->audits($lead, 'pipeline.parked');
+        $this->assertCount(1, $parked);
+        $this->assertStringStartsWith('series:', $parked[0]->payload_json['reason']);
     }
 
     public function test_the_shadow_limit_stops_drafting(): void
     {
-        config(['outreach.pipeline.draft_limit' => 1]);
-        $this->withFacts($this->lead(), 'no_site');
-        $this->withFacts($this->lead(['name' => 'Beta Soft']), 'no_site');
+        // The dev database may already hold local-AI series: the limit allows exactly one more.
+        $existing = Message::query()->where('drafted_by', 'local_ai')->where('sequence_step', 1)->count();
+        config(['outreach.pipeline.draft_limit' => $existing + 1]);
+        $this->leads(3, 'no_site');
         Http::fake();
 
         $counts = app(DraftStep::class)->run(20, Carbon::now());
 
         $this->assertSame(1, $counts['fallback']);
-        $this->assertSame(1, $counts['limit']);
+        $this->assertSame(2, $counts['limit']);
     }
 }
