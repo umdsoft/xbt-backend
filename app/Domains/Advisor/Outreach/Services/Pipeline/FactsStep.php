@@ -111,7 +111,7 @@ final class FactsStep
         DB::connection('advisor')->transaction(function () use ($company, $facts, $error): void {
             // The step is done with this lead: a failure trace from earlier runs goes (a refusal keeps its own).
             $company->forceFill([
-                'facts' => $facts, 'pipeline_attempts' => 0, 'pipeline_error' => $error, 'pipeline_tried_at' => null,
+                'facts' => $facts, 'pipeline_errors' => 0, 'pipeline_error' => $error, 'pipeline_tried_at' => null,
             ])->save();
             // brand_name is the one automatic decision that renames the letter: keep it answerable from the log.
             $this->audit->log(Actor::system(), 'company.facts_extracted', 'company', $company->id, [

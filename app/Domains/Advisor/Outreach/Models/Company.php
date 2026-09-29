@@ -47,6 +47,7 @@ class Company extends Model
         'sanctions_checked_at' => 'datetime',
         'facts' => 'array',
         'pipeline_attempts' => 'integer',
+        'pipeline_errors' => 'integer',
         'pipeline_parked_at' => 'datetime',
         'pipeline_tried_at' => 'datetime',
     ];

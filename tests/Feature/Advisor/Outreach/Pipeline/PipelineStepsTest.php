@@ -492,7 +492,8 @@ class PipelineStepsTest extends OutreachTestCase
         $fresh = $lead->fresh();
         $this->assertNull($fresh->facts);
         $this->assertStringStartsWith('facts: site_unreachable:', (string) $fresh->pipeline_error);
-        $this->assertSame(1, $fresh->pipeline_attempts);
+        $this->assertSame(1, $fresh->pipeline_errors);
+        $this->assertSame(0, $fresh->pipeline_attempts);
         $this->assertNotNull($fresh->pipeline_tried_at);
         $this->assertTrue(app(PipelineQueries::class)->toFacts()->whereKey($lead->id)->exists());
         $this->assertCount(1, $this->audits($lead, 'pipeline.failed'));
@@ -574,17 +575,18 @@ class PipelineStepsTest extends OutreachTestCase
         $fresh = $first->fresh();
         $this->assertNull($fresh->facts);
         $this->assertSame('facts: error: RuntimeException: boom', $fresh->pipeline_error);
-        $this->assertSame(1, $fresh->pipeline_attempts);
+        $this->assertSame(1, $fresh->pipeline_errors);
+        $this->assertSame(0, $fresh->pipeline_attempts); // a hook attempt is not used up by an error
         $this->assertNotNull($fresh->pipeline_tried_at);
         $this->assertNull($fresh->pipeline_parked_at);
         $failed = $this->audits($first, 'pipeline.failed');
         $this->assertCount(1, $failed);
-        $this->assertEquals(['step' => 'facts', 'error' => 'facts: error: RuntimeException: boom', 'attempts' => 1, 'parked' => false], $failed[0]->payload_json);
+        $this->assertEquals(['step' => 'facts', 'error' => 'facts: error: RuntimeException: boom', 'errors' => 1, 'counted' => true, 'parked' => false], $failed[0]->payload_json);
         $this->assertSame('ok', $second->fresh()->facts['status']);
         Exceptions::assertReported(RuntimeException::class);
     }
 
-    public function test_a_lead_whose_draft_throws_is_recorded_and_parked_at_the_attempts_limit(): void
+    public function test_a_lead_whose_draft_throws_is_recorded_and_parked_at_the_error_limit(): void
     {
         $first = $this->withFacts($this->lead(['icp_score' => 90]));
         $second = $this->withFacts($this->lead(['icp_score' => 10]));
@@ -603,13 +605,14 @@ class PipelineStepsTest extends OutreachTestCase
         $this->assertSame(1, $counts['failed']);
         $this->assertSame(1, $counts['drafted']);
         $this->assertSame('draft: error: RuntimeException: boom', $first->fresh()->pipeline_error);
-        $this->assertSame(1, $first->fresh()->pipeline_attempts);
+        $this->assertSame(1, $first->fresh()->pipeline_errors);
+        $this->assertSame(0, $first->fresh()->pipeline_attempts);
         $this->assertNotNull($first->fresh()->pipeline_tried_at);
         $this->assertCount(1, $this->seriesOf($second));
         $this->assertNull($second->fresh()->pipeline_tried_at);
 
         // The third error in a row parks the lead for a person, audited like every other park.
-        $first->forceFill(['pipeline_attempts' => 2])->save();
+        $first->forceFill(['pipeline_errors' => 2])->save();
         $calls = 0;
         $this->assertSame(1, app(DraftStep::class)->run(20, Carbon::now())['parked']);
         $this->assertNotNull($first->fresh()->pipeline_parked_at);
@@ -687,6 +690,7 @@ class PipelineStepsTest extends OutreachTestCase
         $this->assertSame(1, $step->run(20, Carbon::now())['retry']);
         $this->assertSame(1, $step->run(20, Carbon::now())['retry']);
         $this->assertSame(2, $lead->fresh()->pipeline_attempts);
+        $this->assertSame(0, $lead->fresh()->pipeline_errors); // rejected sentences are hook attempts, not errors
         $this->assertStringContainsString('banned:place', $lead->fresh()->pipeline_error);
 
         $this->assertSame(1, $step->run(20, Carbon::now())['fallback']);

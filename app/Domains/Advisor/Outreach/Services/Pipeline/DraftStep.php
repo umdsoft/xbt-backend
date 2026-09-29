@@ -217,7 +217,9 @@ final class DraftStep
                 }
 
                 $this->series->create(Actor::system(), ['contact_id' => $contact->id, 'language' => $language, 'steps' => $letters], 'local_ai');
-                $locked->forceFill(['pipeline_attempts' => 0, 'pipeline_error' => null, 'pipeline_tried_at' => null])->save();
+                $locked->forceFill([
+                    'pipeline_attempts' => 0, 'pipeline_errors' => 0, 'pipeline_error' => null, 'pipeline_tried_at' => null,
+                ])->save();
                 $this->audit->log(Actor::system(), 'pipeline.drafted', 'company', $locked->id, [
                     'language' => $language, 'hook' => $source, 'contact_id' => $contact->id,
                 ]);

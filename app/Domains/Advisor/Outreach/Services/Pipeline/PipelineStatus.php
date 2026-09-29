@@ -81,7 +81,8 @@ final class PipelineStatus
         $status = is_array($company->facts) ? ($company->facts['status'] ?? null) : null;
         $reread = in_array($status, ['no_site', 'thin'], true);
         $company->forceFill([
-            'pipeline_parked_at' => null, 'pipeline_attempts' => 0, 'pipeline_error' => null, 'pipeline_tried_at' => null,
+            'pipeline_parked_at' => null, 'pipeline_attempts' => 0, 'pipeline_errors' => 0, 'pipeline_error' => null,
+            'pipeline_tried_at' => null,
         ] + ($reread ? ['facts' => null] : []))->save();
         $this->audit->log($actor, 'pipeline.retry', 'company', $company->id, $reread ? ['facts_cleared' => $status] : []);
 
