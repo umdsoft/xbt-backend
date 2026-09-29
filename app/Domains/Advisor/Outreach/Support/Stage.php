@@ -59,10 +59,12 @@ final class Stage
      */
     private const PIPELINE = [
         self::FOUND => [
-            self::VERIFIED => [self::VIA_UI, self::VIA_MCP],
+            // The local-AI pipeline verifies leads automatically (spec 2026-09-29 §2.3).
+            self::VERIFIED => [self::VIA_UI, self::VIA_MCP, self::VIA_SYSTEM],
         ],
         self::VERIFIED => [
-            self::AWAITING_APPROVAL => [self::VIA_UI, self::VIA_MCP],
+            // ...and its drafted series moves the lead into the approval queue.
+            self::AWAITING_APPROVAL => [self::VIA_UI, self::VIA_MCP, self::VIA_SYSTEM],
         ],
         self::AWAITING_APPROVAL => [
             self::VERIFIED => [self::VIA_UI, self::VIA_MCP],   // drafts rejected, back to research

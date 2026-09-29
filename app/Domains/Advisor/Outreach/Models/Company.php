@@ -45,6 +45,9 @@ class Company extends Model
         'icp_score' => 'integer',
         'stage_changed_at' => 'datetime',
         'sanctions_checked_at' => 'datetime',
+        'facts' => 'array',
+        'pipeline_attempts' => 'integer',
+        'pipeline_parked_at' => 'datetime',
     ];
 
     public function country(): BelongsTo

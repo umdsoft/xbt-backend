@@ -94,6 +94,9 @@ final class OutreachPresenter
             'sanctions_source' => $c->sanctions_source,
             'icp_breakdown' => $breakdown,
             'next_stages' => $nextStages,
+            'facts' => $c->facts,
+            'pipeline_error' => $c->pipeline_error,
+            'pipeline_parked_at' => $c->pipeline_parked_at?->toIso8601String(),
         ];
     }
 
@@ -143,6 +146,7 @@ final class OutreachPresenter
             'body' => $m->body,
             'body_hash' => $m->body_hash,
             'status' => $m->status,
+            'drafted_by' => $m->drafted_by,
             'approved_by_name' => $this->name($m->approved_by_user_id),
             'approved_at' => $m->approved_at?->toIso8601String(),
             'rejected_by_name' => $this->name($m->rejected_by_user_id),

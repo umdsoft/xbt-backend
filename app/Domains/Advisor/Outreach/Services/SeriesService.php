@@ -31,6 +31,9 @@ final class SeriesService
 {
     public const MAX_STEPS = 3;
 
+    /** Who wrote a series (spec 2026-09-29 §3). */
+    public const DRAFTED_BY = ['local_ai', 'claude', 'person'];
+
     /** Day offsets of steps 1..3 relative to the first letter (SPEC §4.3). */
     public const STEP_OFFSET_DAYS = [1 => 0, 2 => 4, 3 => 10];
 
@@ -79,13 +82,23 @@ final class SeriesService
 
     /**
      * @param  array<string, mixed>  $data  already shape-validated
+     * @param  ?string  $draftedBy  local_ai | claude | person; null = derived from the channel
      * @return array{series_id: string, messages: Collection<int, Message>, stage_moved: bool, company: Company}
      */
-    public function create(Actor $actor, array $data): array
+    public function create(Actor $actor, array $data, ?string $draftedBy = null): array
     {
         $this->gate->require($actor, OutreachGate::MANAGE);
 
-        return DB::connection('advisor')->transaction(function () use ($actor, $data): array {
+        $draftedBy ??= match ($actor->via) {
+            Stage::VIA_MCP => 'claude',
+            Stage::VIA_UI => 'person',
+            default => 'local_ai',
+        };
+        if (! in_array($draftedBy, self::DRAFTED_BY, true)) {
+            throw new \InvalidArgumentException("Unknown drafted_by: {$draftedBy}");
+        }
+
+        return DB::connection('advisor')->transaction(function () use ($actor, $data, $draftedBy): array {
             $contact = $this->accessibleContact($actor, (string) $data['contact_id'], $company);
             $language = (string) $data['language'];
 
@@ -104,7 +117,7 @@ final class SeriesService
                     'body' => (string) $step['body'],
                     'status' => Message::DRAFT,
                 ]);
-                $message->forceFill(['created_by' => $actor->userId()])->save();
+                $message->forceFill(['created_by' => $actor->userId(), 'drafted_by' => $draftedBy])->save();
                 $messages->push($message);
             }
 
@@ -113,6 +126,7 @@ final class SeriesService
                 'contact_id' => $contact->id,
                 'language' => $language,
                 'message_ids' => $messages->pluck('id')->all(),
+                'drafted_by' => $draftedBy,
             ]);
 
             $moved = $company->stage === Stage::VERIFIED;
