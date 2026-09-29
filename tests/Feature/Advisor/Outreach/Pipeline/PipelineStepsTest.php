@@ -183,15 +183,19 @@ class PipelineStepsTest extends OutreachTestCase
         $this->assertSame('ФордэКонсалтинг', $lead->fresh()->name); // the CRM keeps the registry name
     }
 
-    public function test_a_brand_name_the_site_does_not_show_or_of_bad_length_is_dropped(): void
+    public function test_a_brand_name_not_on_the_site_of_bad_length_or_with_contact_details_is_dropped(): void
     {
-        $leads = collect(range(1, 3))->map(fn (): Company => $this->lead());
+        $leads = collect(range(1, 5))->map(fn (): Company => $this->lead());
         $brands = array_combine($leads->pluck('domain')->all(), [
             'Globex Corporation', // not on the site
             'A', // on the site, too short
             trim(str_repeat('Acme Soft builds payment apps for banks. ', 3)), // on the site, longer than 80 characters
+            'Acme Soft +371 2000 1234', // on the site, a phone number
+            'Acme Soft sales@acme.lv', // on the site, an email address
         ]);
-        Http::fake(function (Request $r) use ($brands) {
+        $site = Http::response('<html><body><p>'.str_repeat('Acme Soft builds payment apps for banks. ', 8)
+            .'Call Acme Soft +371 2000 1234 or write to Acme Soft sales@acme.lv.</p></body></html>', 200, ['Content-Type' => 'text/html']);
+        Http::fake(function (Request $r) use ($brands, $site) {
             if (str_ends_with($r->url(), '/outreach/facts')) {
                 return Http::response([
                     'what_they_do' => 'Acme Soft builds payment apps for banks.', 'facts' => ['Offices in Riga and Vilnius.'],
@@ -199,17 +203,17 @@ class PipelineStepsTest extends OutreachTestCase
                 ]);
             }
 
-            return str_ends_with($r->url(), '/outreach/hook') ? $this->goodHook() : $this->sitePage();
+            return str_ends_with($r->url(), '/outreach/hook') ? $this->goodHook() : $site;
         });
 
-        $this->assertSame(3, app(FactsStep::class)->run(20, Carbon::now())['ok']);
-        $leads->each(fn (Company $l) => $this->assertSame('', $l->fresh()->facts['brand_name']));
+        $this->assertSame(5, app(FactsStep::class)->run(20, Carbon::now())['ok']);
+        $leads->each(fn (Company $l) => $this->assertSame('', $l->fresh()->facts['brand_name'], $brands[$l->domain]));
 
-        $this->assertSame(3, app(DraftStep::class)->run(20, Carbon::now())['drafted']);
+        $this->assertSame(5, app(DraftStep::class)->run(20, Carbon::now())['drafted']);
         $subjects = Message::query()->whereIn('contact_id', Contact::query()->whereIn('company_id', $leads->pluck('id'))->select('id'))
             ->where('sequence_step', 1)->pluck('subject')->unique()->values()->all();
         $this->assertSame(['A software development centre for Acme Soft in Khorezm, Uzbekistan'], $subjects);
-        $this->assertCount(3, Http::recorded(fn (Request $r): bool => str_ends_with($r->url(), '/outreach/hook') && $r['company'] === 'Acme Soft'));
+        $this->assertCount(5, Http::recorded(fn (Request $r): bool => str_ends_with($r->url(), '/outreach/hook') && $r['company'] === 'Acme Soft'));
     }
 
     public function test_a_down_node_leaves_facts_untouched(): void

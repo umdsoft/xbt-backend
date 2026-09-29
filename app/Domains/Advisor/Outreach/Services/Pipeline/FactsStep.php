@@ -6,6 +6,7 @@ namespace App\Domains\Advisor\Outreach\Services\Pipeline;
 
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Services\AuditLogger;
+use App\Domains\Advisor\Outreach\Services\Letters\HookRules;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -102,7 +103,7 @@ final class FactsStep
     {
         $brand = trim(preg_replace('/\s+/u', ' ', $brand) ?? '');
         $length = mb_strlen($brand);
-        if ($length < self::BRAND_MIN || $length > self::BRAND_MAX || preg_match('~https?://|www\.|@~iu', $brand) === 1) {
+        if ($length < self::BRAND_MIN || $length > self::BRAND_MAX || HookRules::hasContactDetails($brand)) {
             return '';
         }
         $site = preg_replace('/\s+/u', ' ', $siteText) ?? '';

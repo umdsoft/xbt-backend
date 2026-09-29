@@ -79,6 +79,14 @@ final class HookRules
         return $problems;
     }
 
+    /** A URL, an email address or a phone number (same as checks.has_contact_details on the node). */
+    public static function hasContactDetails(string $text): bool
+    {
+        return preg_match(self::BANNED['url'], $text) === 1
+            || preg_match(self::BANNED['email'], $text) === 1
+            || preg_match(self::PHONE, self::joinThousands($text)) === 1;
+    }
+
     /**
      * The text with every case-insensitive occurrence of the company name removed (any run of spaces inside the
      * name matches), so a Latin brand in a Russian sentence, or a Cyrillic legal name in an English sentence,
