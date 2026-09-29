@@ -24,6 +24,7 @@ use App\Domains\Advisor\Outreach\Services\SeriesService;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\Stage;
 use GuzzleHttp\Promise\PromiseInterface;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -533,6 +534,34 @@ class PipelineStepsTest extends OutreachTestCase
         // The readable site shows the network works: the two before it are counted then, the two after at the end.
         $errors = Company::query()->whereIn('domain', $domains)->orderByDesc('icp_score')->pluck('pipeline_errors')->all();
         $this->assertSame([1, 1, 0, 1, 1], $errors);
+    }
+
+    public function test_a_db_error_while_counting_a_held_lead_is_not_taken_for_the_next_leads_error(): void
+    {
+        // The held lead's counter cannot take one more (smallint): counting it fails with a DB error.
+        $held = $this->lead(['icp_score' => 90]);
+        $held->forceFill(['pipeline_errors' => 32767])->save();
+        $next = $this->lead(['icp_score' => 10]);
+        Exceptions::fake();
+        Http::fake(function (Request $r) use ($held) {
+            if (str_contains($r->url(), $held->domain)) {
+                return Http::failedConnection('refused');
+            }
+
+            return str_ends_with($r->url(), '/outreach/facts')
+                ? Http::response(['what_they_do' => 'Acme Soft builds payment apps for banks.', 'facts' => [], 'enough' => true, 'model' => 'qwen3.6'])
+                : $this->sitePage();
+        });
+
+        $counts = app(FactsStep::class)->run(20, Carbon::now());
+
+        $this->assertSame($this->factsCounts(['ok' => 1, 'unreachable' => 1]), $counts);
+        $fresh = $next->fresh();
+        $this->assertSame('ok', $fresh->facts['status']);
+        $this->assertNull($fresh->pipeline_error);
+        $this->assertSame(0, $fresh->pipeline_errors);
+        $this->assertCount(0, $this->audits($next, 'pipeline.failed'));
+        Exceptions::assertReported(QueryException::class);
     }
 
     public function test_three_errors_in_a_row_stop_the_step_without_counting_them(): void

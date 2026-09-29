@@ -57,58 +57,50 @@ final class FactsStep
                 if ($sites->tripped() || $errors->tripped()) {
                     break; // a common cause (no network, a bug): the rest waits for a later run
                 }
+                $settlesErrors = true;
                 try {
-                    $outcome = $this->extract($company, $now, $rejections, $sites);
-                    if ($outcome !== 'unreachable') {
-                        $counts['parked'] += $sites->settle(); // a site answered: the network works
-                    }
-                    $counts['parked'] += $errors->settle(); // this lead did not throw
-                    $counts[$outcome]++;
+                    $outcome = $this->extract($company, $now, $rejections);
+                } catch (SiteUnreachable $e) {
+                    // The network or the site may be down for a while: no facts are stored, the lead is read again later.
+                    $sites->failed($company, 'site_unreachable: '.$e->getMessage());
+                    $outcome = 'unreachable';
                 } catch (AiNodeUnavailable $e) {
                     if (! $outages->isLeadFailure($e)) {
                         throw $e; // the node is down: no lead is touched
                     }
-                    $counts[$this->failures->failed($company, 'facts', 'node: '.$e->getMessage()) ? 'parked' : 'failed']++;
+                    $outcome = $this->failures->failed($company, 'facts', 'node: '.$e->getMessage()) ? 'parked' : 'failed';
+                    $settlesErrors = false;
                 } catch (Throwable $e) {
                     // One bad lead (a DB error, an unforeseen client error) must not stop the run for every lead.
                     report($e);
                     $errors->failed($company, 'error: '.LeadFailures::describe($e));
-                    $counts['failed']++;
+                    [$outcome, $settlesErrors] = ['failed', false];
+                }
+                $counts[$outcome]++;
+                // Outside the lead's try: a DB error while counting other leads is never taken for this lead's error.
+                if (in_array($outcome, ['ok', 'thin', 'no_site'], true)) {
+                    $counts['parked'] += $sites->settle(); // a site answered: the network works
+                }
+                if ($settlesErrors) {
+                    $counts['parked'] += $errors->settle(); // this lead did not throw
                 }
             }
         } finally {
-            $counts['parked'] += self::settle($sites, $errors); // no trip: the held failures were the leads' own
+            // No trip: the held failures were the leads' own (settle() never throws).
+            $counts['parked'] += $sites->settle() + $errors->settle();
         }
 
         return $counts;
     }
 
-    /** Counting is a side record when the run is already stopping: a failure to count is reported, not thrown. */
-    private static function settle(FailureStreak ...$streaks): int
+    /**
+     * @return string the facts status written: ok | thin | no_site
+     *
+     * @throws SiteUnreachable nothing is written
+     */
+    private function extract(Company $company, Carbon $now, RejectionStreak $streak): string
     {
-        $parked = 0;
-        foreach ($streaks as $streak) {
-            try {
-                $parked += $streak->settle();
-            } catch (Throwable $e) {
-                report($e);
-            }
-        }
-
-        return $parked;
-    }
-
-    /** @return string the facts status written (ok | thin | no_site), or unreachable when nothing was */
-    private function extract(Company $company, Carbon $now, RejectionStreak $streak, FailureStreak $sites): string
-    {
-        try {
-            $page = $this->reader->read((string) $company->domain);
-        } catch (SiteUnreachable $e) {
-            // The network or the site may be down for a while: no facts are stored, the lead is read again later.
-            $sites->failed($company, 'site_unreachable: '.$e->getMessage());
-
-            return 'unreachable';
-        }
+        $page = $this->reader->read((string) $company->domain);
         $facts = [
             'what_they_do' => '', 'facts' => [], 'brand_name' => '', 'source_url' => $page['url'] ?? null,
             'domain' => (string) $company->domain, 'fetched_at' => $now->toIso8601String(), 'model' => null, 'status' => 'no_site',

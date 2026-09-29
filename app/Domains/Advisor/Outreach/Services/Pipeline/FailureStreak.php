@@ -16,7 +16,8 @@ use Throwable;
  * held, not counted at once. LIMIT in a row means a common cause: the step stops, the cause is logged and noted
  * on the Sending page, and the held leads only go behind the others (pipeline_tried_at), no error counted. A
  * success in between, or the end of the step without a trip, shows they were the leads' own: they are counted
- * then. One instance per kind and step run.
+ * then. Counting and rotating never throw: each lead has its own try, and a lead whose write failed (a DB error)
+ * is held again for the next settle. One instance per kind and step run.
  */
 final class FailureStreak
 {
@@ -24,6 +25,9 @@ final class FailureStreak
 
     /** @var array<int, array{0: Company, 1: string}> */
     private array $held = [];
+
+    /** Failures since the last success; the held list may also keep leads whose counting failed. */
+    private int $inRow = 0;
 
     private bool $tripped = false;
 
@@ -61,15 +65,13 @@ final class FailureStreak
     public function failed(Company $company, string $error): void
     {
         $this->held[] = [$company, $error];
-        if (count($this->held) < self::LIMIT) {
+        if (++$this->inRow < self::LIMIT) {
             return;
         }
 
         $this->tripped = true;
         ($this->onTrip)($error);
-        foreach ($this->release() as [$held, $reason]) {
-            $this->failures->failed($held, $this->step, $reason, counts: false);
-        }
+        $this->each($this->release(), fn (Company $held, string $reason) => $this->failures->failed($held, $this->step, $reason, counts: false));
     }
 
     public function tripped(): bool
@@ -84,9 +86,28 @@ final class FailureStreak
      */
     public function settle(): int
     {
+        $this->inRow = 0;
+
+        return $this->each($this->release(), fn (Company $held, string $reason): bool => $this->failures->failed($held, $this->step, $reason));
+    }
+
+    /**
+     * Writes each lead in its own try; a lead whose write failed is held again and the rest still get theirs.
+     *
+     * @param  array<int, array{0: Company, 1: string}>  $leads
+     * @param  Closure(Company, string): mixed  $write  true when it parked the lead
+     * @return int the leads parked
+     */
+    private function each(array $leads, Closure $write): int
+    {
         $parked = 0;
-        foreach ($this->release() as [$held, $reason]) {
-            $parked += (int) $this->failures->failed($held, $this->step, $reason);
+        foreach ($leads as $lead) {
+            try {
+                $parked += $write($lead[0], $lead[1]) === true ? 1 : 0;
+            } catch (Throwable $e) {
+                report($e);
+                $this->held[] = $lead;
+            }
         }
 
         return $parked;

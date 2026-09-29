@@ -72,39 +72,32 @@ final class DraftStep
                     $counts['limit'] = $leads->count() - $i;
                     break;
                 }
+                $settlesErrors = true;
                 try {
                     $outcome = $this->draft($company, $streak);
-                    $counts['parked'] += $errors->settle(); // this lead did not throw
-                    $counts[$outcome]++;
                 } catch (AiNodeUnavailable $e) {
                     if (! $outages->isLeadFailure($e)) {
                         throw $e; // the node is down: no lead is touched
                     }
-                    $counts[$this->failures->failed($company, 'draft', 'node: '.$e->getMessage()) ? 'parked' : 'failed']++;
+                    $outcome = $this->failures->failed($company, 'draft', 'node: '.$e->getMessage()) ? 'parked' : 'failed';
+                    $settlesErrors = false;
                 } catch (Throwable $e) {
                     // One bad lead (a DB error, an unforeseen client error) must not stop the run for every lead.
                     report($e);
                     $errors->failed($company, 'error: '.LeadFailures::describe($e));
-                    $counts['failed']++;
+                    [$outcome, $settlesErrors] = ['failed', false];
+                }
+                $counts[$outcome]++;
+                if ($settlesErrors) {
+                    // Outside the lead's try: a DB error while counting other leads is never taken for this lead's.
+                    $counts['parked'] += $errors->settle();
                 }
             }
         } finally {
-            $counts['parked'] += self::settle($errors); // no trip: the held failures were the leads' own
+            $counts['parked'] += $errors->settle(); // no trip: the held failures were the leads' own (never throws)
         }
 
         return $counts;
-    }
-
-    /** Counting is a side record when the run is already stopping: a failure to count is reported, not thrown. */
-    private static function settle(FailureStreak $errors): int
-    {
-        try {
-            return $errors->settle();
-        } catch (Throwable $e) {
-            report($e);
-
-            return 0;
-        }
     }
 
     private function draft(Company $company, RejectionStreak $streak): string
