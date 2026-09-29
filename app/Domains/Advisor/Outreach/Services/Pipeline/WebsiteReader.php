@@ -78,14 +78,15 @@ final class WebsiteReader
     }
 
     /**
+     * @param  int  $minText  less text than this is not a usable website (the canary check accepts any text)
      * @return array{url: string, text: string}|null null = no usable website (a content outcome)
      *
      * @throws SiteUnreachable a network failure on both starts: nothing is known about the site yet
      */
-    public function read(string $domain): ?array
+    public function read(string $domain, int $minText = self::MIN_TEXT): ?array
     {
         $domain = strtolower(trim($domain));
-        if (preg_match('/^(?=.{3,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/', $domain) !== 1) {
+        if (! self::isDomain($domain)) {
             return null;
         }
         $deadline = Carbon::now()->getTimestampMs() + self::DEADLINE * 1000;
@@ -112,7 +113,7 @@ final class WebsiteReader
             }
             $text = mb_substr($text, 0, self::TEXT_CHARS);
 
-            return mb_strlen($text) >= self::MIN_TEXT ? ['url' => $home['url'], 'text' => $text] : null;
+            return $text !== '' && mb_strlen($text) >= $minText ? ['url' => $home['url'], 'text' => $text] : null;
         }
 
         if ($unreachable !== null && ! $answered) {
@@ -120,6 +121,12 @@ final class WebsiteReader
         }
 
         return null;
+    }
+
+    /** A bare lowercase hostname: no scheme, path, port or userinfo. */
+    public static function isDomain(string $domain): bool
+    {
+        return preg_match('/^(?=.{3,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/', $domain) === 1;
     }
 
     public static function isPublic(string $ip): bool

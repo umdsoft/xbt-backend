@@ -23,6 +23,7 @@ use App\Domains\Advisor\Outreach\Services\Pipeline\VerifyStep;
 use App\Domains\Advisor\Outreach\Services\SeriesService;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\Stage;
+use Closure;
 use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Client\Request;
@@ -530,8 +531,10 @@ class PipelineStepsTest extends OutreachTestCase
     }
 
     /** Leads whose domain does not resolve (NXDOMAIN); every other host resolves to a public address. */
-    private function deadDomains(int $count): Collection
+    /** @param  (Closure(): PromiseInterface)|null  $canary  the canary's answer; a page with text by default */
+    private function deadDomains(int $count, ?Closure $canary = null): Collection
     {
+        $canary ??= fn (): PromiseInterface => $this->sitePage();
         $this->app->instance(HostResolver::class, new class extends HostResolver
         {
             public function resolve(string $host): array
@@ -540,7 +543,7 @@ class PipelineStepsTest extends OutreachTestCase
             }
         });
         config(['outreach.pipeline.canary_domain' => 'canary.test']);
-        Http::fake(fn (Request $r) => str_contains($r->url(), 'canary.test') ? $this->sitePage() : Http::response('', 404));
+        Http::fake(fn (Request $r) => str_contains($r->url(), 'canary.test') ? $canary() : Http::response('', 404));
 
         return collect(range(1, $count))->map(fn (): Company => $this->lead(['domain' => 'dead-'.uniqid().'.test']));
     }
@@ -566,6 +569,55 @@ class PipelineStepsTest extends OutreachTestCase
         $leads->each(fn (Company $l) => $this->assertNotNull($l->fresh()->pipeline_parked_at));
         $this->assertStringStartsWith('facts: site_unreachable: dns:', (string) $leads[0]->fresh()->pipeline_error);
         $this->assertNull(app(PipelineHealth::class)->run()['sites_unreachable'] ?? null); // no false alarm
+    }
+
+    public function test_a_canary_that_gives_no_page_text_is_not_answering(): void
+    {
+        // Only a read that returns page text proves the server reaches websites: a 404 or a non-HTML answer does not.
+        $answers = [
+            'HTTP 404' => fn (): PromiseInterface => Http::response('not found', 404),
+            'not html' => fn (): PromiseInterface => Http::response('%PDF', 200, ['Content-Type' => 'application/pdf']),
+            'no text' => fn (): PromiseInterface => Http::response('<html><body><script>x()</script></body></html>', 200, ['Content-Type' => 'text/html']),
+        ];
+        foreach ($answers as $case => $answer) {
+            Company::query()->whereNull('pipeline_parked_at')->update(['pipeline_parked_at' => now()]);
+            $leads = $this->deadDomains(3, $answer);
+
+            $this->assertSame(3, app(FactsStep::class)->run(20, Carbon::now())['unreachable'], $case);
+
+            $this->assertUntouched($leads->all());
+            $this->assertNotNull(app(PipelineHealth::class)->run()['sites_unreachable'] ?? null, $case);
+        }
+    }
+
+    public function test_a_short_canary_page_is_answering(): void
+    {
+        // example.com's page is shorter than a company page must be (MIN_TEXT): any page text counts for the canary.
+        $leads = $this->deadDomains(3, fn (): PromiseInterface => Http::response(
+            '<html><body><h1>Example Domain</h1><p>This domain is for use in documentation examples.</p></body></html>',
+            200, ['Content-Type' => 'text/html'],
+        ));
+
+        app(FactsStep::class)->run(20, Carbon::now());
+
+        $this->assertSame([1, 1, 1], $leads->map(fn (Company $l): int => $l->fresh()->pipeline_errors)->all());
+    }
+
+    public function test_a_malformed_canary_setting_is_not_answering_and_makes_no_request(): void
+    {
+        $settings = ['https://canary.test/', 'canary.test:8080', '', 'not a host'];
+        Log::spy();
+        foreach ($settings as $setting) {
+            Company::query()->whereNull('pipeline_parked_at')->update(['pipeline_parked_at' => now()]);
+            $leads = $this->deadDomains(3);
+            config(['outreach.pipeline.canary_domain' => $setting]);
+
+            app(FactsStep::class)->run(20, Carbon::now());
+
+            $this->assertUntouched($leads->all());
+            $this->assertSame(0, $this->canaryReads(), var_export($setting, true));
+        }
+        Log::shouldHaveReceived('warning')->with('outreach.pipeline.canary_invalid', Mockery::any())->times(count($settings));
     }
 
     public function test_the_canary_is_read_at_most_once_per_run(): void

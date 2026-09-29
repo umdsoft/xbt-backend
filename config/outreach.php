@@ -164,7 +164,8 @@ return [
         'draft_limit' => is_numeric(env('OUTREACH_PIPELINE_DRAFT_LIMIT')) ? (int) env('OUTREACH_PIPELINE_DRAFT_LIMIT') : 30,
         // A stable public site read when 3 company sites in a row are unreachable: if it answers, the server reaches
         // the internet and those sites are the leads' own problem (dead domains, counted and parked after 3); if it
-        // does not, the server's internet access or DNS is down and no lead is touched.
+        // does not, the server's internet access or DNS is down and no lead is touched. Only a read that returns
+        // page text counts; a bare hostname (no scheme, path or port) is required, anything else never answers.
         'canary_domain' => env('OUTREACH_PIPELINE_CANARY_DOMAIN', 'example.com'),
         // sha256 of each language's letter texts as the owner approved them
         // (php artisan outreach:letters-preview --fingerprints). A language that

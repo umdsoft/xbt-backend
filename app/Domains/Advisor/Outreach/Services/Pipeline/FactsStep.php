@@ -95,15 +95,21 @@ final class FactsStep
     }
 
     /**
-     * Whether the canary site (config outreach.pipeline.canary_domain) answers at all, through the same reader and
-     * rules: any content outcome means the server reaches websites, so unreachable leads are their own problem.
+     * Whether the canary site (config outreach.pipeline.canary_domain) answers, through the same reader and rules.
+     * Only a read that returns page text counts (any length: example.com's page is shorter than a company page must
+     * be). A network failure, a content refusal (4xx, not HTML, no text, an SSRF rule) or a malformed setting that
+     * makes no request is not answering: the step then stops and touches no lead. Asked at most once per run.
      */
     private function canaryAnswers(): bool
     {
-        try {
-            $this->reader->read(trim((string) config('outreach.pipeline.canary_domain')) ?: 'example.com');
+        $domain = strtolower(trim((string) config('outreach.pipeline.canary_domain')));
+        if (! WebsiteReader::isDomain($domain)) {
+            Log::warning('outreach.pipeline.canary_invalid', ['canary_domain' => $domain]);
 
-            return true;
+            return false;
+        }
+        try {
+            return $this->reader->read($domain, minText: 1) !== null;
         } catch (SiteUnreachable) {
             return false;
         } catch (Throwable $e) {
