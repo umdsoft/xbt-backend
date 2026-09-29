@@ -10,6 +10,7 @@ use App\Domains\Advisor\Outreach\Support\Actor;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * ② Company facts: the server reads the website, the AI-node extracts facts.
@@ -28,23 +29,31 @@ final class FactsStep
         private readonly AiNodeClient $node,
         private readonly AuditLogger $audit,
         private readonly PipelineHealth $health,
+        private readonly LeadFailures $failures,
     ) {}
 
     /**
-     * @return array{ok: int, thin: int, no_site: int}
+     * @return array{ok: int, thin: int, no_site: int, failed: int, parked: int}
      *
-     * @throws AiNodeUnavailable nothing is saved for the lead being processed
+     * @throws AiNodeUnavailable nothing is saved for the lead being processed (it only goes behind the others)
      */
     public function run(int $batch, Carbon $now): array
     {
-        $counts = ['ok' => 0, 'thin' => 0, 'no_site' => 0];
+        $counts = ['ok' => 0, 'thin' => 0, 'no_site' => 0, 'failed' => 0, 'parked' => 0];
         $streak = new RejectionStreak($this->health);
-        $leads = $this->queries->toFacts()
-            ->orderByRaw('icp_score desc nulls last')->orderBy('created_at')->orderBy('id')
-            ->limit($batch)->get();
+        $leads = $this->queries->inTurn($this->queries->toFacts())->limit($batch)->get();
 
         foreach ($leads as $company) {
-            $counts[$this->extract($company, $now, $streak)]++;
+            try {
+                $counts[$this->extract($company, $now, $streak)]++;
+            } catch (AiNodeUnavailable $e) {
+                $this->recordOutage($company, $e);
+                throw $e;
+            } catch (Throwable $e) {
+                // One bad lead (a DB error, an unforeseen client error) must not stop the run for every lead.
+                report($e);
+                $counts[$this->failures->failed($company, 'facts', 'error: '.LeadFailures::describe($e)) ? 'parked' : 'failed']++;
+            }
         }
 
         return $counts;
@@ -84,7 +93,10 @@ final class FactsStep
         }
 
         DB::connection('advisor')->transaction(function () use ($company, $facts, $error): void {
-            $company->forceFill(['facts' => $facts] + ($error !== null ? ['pipeline_error' => $error] : []))->save();
+            // The step is done with this lead: a failure trace from earlier runs goes (a refusal keeps its own).
+            $company->forceFill([
+                'facts' => $facts, 'pipeline_attempts' => 0, 'pipeline_error' => $error, 'pipeline_tried_at' => null,
+            ])->save();
             // brand_name is the one automatic decision that renames the letter: keep it answerable from the log.
             $this->audit->log(Actor::system(), 'company.facts_extracted', 'company', $company->id, [
                 'status' => $facts['status'], 'source_url' => $facts['source_url'], 'rejected' => $error !== null,
@@ -93,5 +105,15 @@ final class FactsStep
         });
 
         return $facts['status'];
+    }
+
+    /** The outage is what stops the run: failing to note it on the lead must not hide it. */
+    private function recordOutage(Company $company, AiNodeUnavailable $e): void
+    {
+        try {
+            $this->failures->outage($company, 'facts', $e->getMessage());
+        } catch (Throwable $noted) {
+            report($noted);
+        }
     }
 }

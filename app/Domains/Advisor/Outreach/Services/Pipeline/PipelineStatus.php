@@ -69,7 +69,9 @@ final class PipelineStatus
             throw new RuleViolation(RuleViolation::NOT_FOUND, 'Лид топилмади.');
         }
 
-        $company->forceFill(['pipeline_parked_at' => null, 'pipeline_attempts' => 0, 'pipeline_error' => null])->save();
+        $company->forceFill([
+            'pipeline_parked_at' => null, 'pipeline_attempts' => 0, 'pipeline_error' => null, 'pipeline_tried_at' => null,
+        ])->save();
         $this->audit->log($actor, 'pipeline.retry', 'company', $company->id);
 
         return ['company_id' => $company->id, 'name' => (string) $company->name];

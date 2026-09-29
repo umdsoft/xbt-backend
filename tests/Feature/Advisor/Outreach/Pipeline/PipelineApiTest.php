@@ -31,7 +31,7 @@ class PipelineApiTest extends OutreachTestCase
     {
         config(['outreach.pipeline.approved_templates' => ['en' => LetterTemplates::fingerprint('en')]]);
         $parked = $this->company($this->viloyat());
-        $parked->forceFill(['pipeline_parked_at' => now(), 'pipeline_error' => 'series: suppressed', 'pipeline_attempts' => 3])->save();
+        $parked->forceFill(['pipeline_parked_at' => now(), 'pipeline_error' => 'series: suppressed', 'pipeline_attempts' => 3, 'pipeline_tried_at' => now()])->save();
         $api = $this->actingAs($this->viloyat(), 'sanctum');
 
         $api->getJson(self::BASE)->assertOk()
@@ -45,6 +45,7 @@ class PipelineApiTest extends OutreachTestCase
         $this->assertNull($fresh->pipeline_parked_at);
         $this->assertSame(0, $fresh->pipeline_attempts);
         $this->assertNull($fresh->pipeline_error);
+        $this->assertNull($fresh->pipeline_tried_at); // back in ICP order
         $this->assertTrue(AuditEntry::query()->where('action', 'pipeline.retry')->where('entity_id', $parked->id)->exists());
 
         $api->postJson(self::BASE.'/not-a-uuid/retry')->assertNotFound();

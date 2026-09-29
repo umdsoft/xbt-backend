@@ -18,6 +18,7 @@ use App\Domains\Advisor\Outreach\Support\RuleViolation;
 use App\Domains\Advisor\Outreach\Support\Stage;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Throwable;
 
 /**
  * ④ Drafts the 3-step series from the approved templates plus one checked AI
@@ -31,7 +32,8 @@ use Illuminate\Support\Facades\DB;
  * retry (bad sentence, try again next run), parked (a person must look),
  * unapproved (the language lost its approval during the run; such leads are not selected),
  * skipped (the lead changed under us; the next run decides again),
- * limit (left undrafted because the shadow limit was reached).
+ * limit (left undrafted because the shadow limit was reached),
+ * failed (an error on this lead; recorded, the run goes on; parked at the attempts limit).
  */
 final class DraftStep
 {
@@ -44,27 +46,35 @@ final class DraftStep
         private readonly SeriesService $series,
         private readonly AuditLogger $audit,
         private readonly PipelineHealth $health,
+        private readonly LeadFailures $failures,
     ) {}
 
     /**
-     * @return array{drafted: int, fallback: int, retry: int, parked: int, unapproved: int, skipped: int, limit: int}
+     * @return array{drafted: int, fallback: int, retry: int, parked: int, unapproved: int, skipped: int, limit: int, failed: int}
      *
-     * @throws AiNodeUnavailable
+     * @throws AiNodeUnavailable the lead being drafted only goes behind the others
      */
     public function run(int $batch, Carbon $now): array
     {
-        $counts = ['drafted' => 0, 'fallback' => 0, 'retry' => 0, 'parked' => 0, 'unapproved' => 0, 'skipped' => 0, 'limit' => 0];
+        $counts = ['drafted' => 0, 'fallback' => 0, 'retry' => 0, 'parked' => 0, 'unapproved' => 0, 'skipped' => 0, 'limit' => 0, 'failed' => 0];
         $streak = new RejectionStreak($this->health);
-        $leads = $this->queries->toDraft()->with('country')
-            ->orderByRaw('icp_score desc nulls last')->orderBy('created_at')->orderBy('id')
-            ->limit($batch)->get()->values();
+        $leads = $this->queries->inTurn($this->queries->toDraft())->with('country')->limit($batch)->get()->values();
 
         foreach ($leads as $i => $company) {
             if ($this->limitReached()) {
                 $counts['limit'] = $leads->count() - $i;
                 break;
             }
-            $counts[$this->draft($company, $streak)]++;
+            try {
+                $counts[$this->draft($company, $streak)]++;
+            } catch (AiNodeUnavailable $e) {
+                $this->recordOutage($company, $e);
+                throw $e;
+            } catch (Throwable $e) {
+                // One bad lead (a DB error, an unforeseen client error) must not stop the run for every lead.
+                report($e);
+                $counts[$this->failures->failed($company, 'draft', 'error: '.LeadFailures::describe($e)) ? 'parked' : 'failed']++;
+            }
         }
 
         return $counts;
@@ -175,6 +185,7 @@ final class DraftStep
             $company->forceFill([
                 'pipeline_attempts' => $attempts,
                 'pipeline_error' => mb_substr('hook: '.implode(', ', $problems), 0, 300),
+                'pipeline_tried_at' => now(), // behind the other leads on the next run
             ])->save();
             $this->audit->log(Actor::system(), 'pipeline.hook_rejected', 'company', $company->id, [
                 'problems' => $problems, 'attempts' => $attempts,
@@ -206,7 +217,7 @@ final class DraftStep
                 }
 
                 $this->series->create(Actor::system(), ['contact_id' => $contact->id, 'language' => $language, 'steps' => $letters], 'local_ai');
-                $locked->forceFill(['pipeline_attempts' => 0, 'pipeline_error' => null])->save();
+                $locked->forceFill(['pipeline_attempts' => 0, 'pipeline_error' => null, 'pipeline_tried_at' => null])->save();
                 $this->audit->log(Actor::system(), 'pipeline.drafted', 'company', $locked->id, [
                     'language' => $language, 'hook' => $source, 'contact_id' => $contact->id,
                 ]);
@@ -262,6 +273,16 @@ final class DraftStep
         $limit = (int) config('outreach.pipeline.draft_limit', 30);
 
         return $limit > 0 && Message::query()->where('drafted_by', 'local_ai')->where('sequence_step', 1)->count() >= $limit;
+    }
+
+    /** The outage is what stops the run: failing to note it on the lead must not hide it. */
+    private function recordOutage(Company $company, AiNodeUnavailable $e): void
+    {
+        try {
+            $this->failures->outage($company, 'draft', $e->getMessage());
+        } catch (Throwable $noted) {
+            report($noted);
+        }
     }
 
     private function park(Company $company, string $reason): string

@@ -146,6 +146,9 @@ return [
         // The AI-node on the owner's PC (the same node the mahalla module uses).
         'ai_node_url' => env('OUTREACH_AI_NODE_URL', env('MAHALLA_AI_NODE_URL', 'http://192.168.0.61:8077')),
         'ai_node_token' => env('OUTREACH_AI_NODE_TOKEN', env('MAHALLA_AI_NODE_TOKEN', '')),
+        // Seconds Laravel waits for one node request. Stays at 120 s, above the overall 90 s deadline the node
+        // puts on each request (it answers ok=false instead of running on), so a slow but healthy node is not
+        // recorded as down. Keep this above the node's deadline if either changes.
         'timeout' => (int) env('OUTREACH_AI_NODE_TIMEOUT', 120),
         'batch' => [
             'verify' => (int) env('OUTREACH_PIPELINE_BATCH_VERIFY', 200),

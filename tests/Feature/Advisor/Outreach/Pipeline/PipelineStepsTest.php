@@ -26,9 +26,11 @@ use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Mockery;
+use RuntimeException;
 use Tests\Feature\Advisor\Outreach\OutreachTestCase;
 
 /** Spec 2026-09-29 §4: verify → facts → draft, as the system, drafts only. */
@@ -101,6 +103,15 @@ class PipelineStepsTest extends OutreachTestCase
         return Http::response(['ok' => true, 'sentence' => self::HOOK, 'problems' => []]);
     }
 
+    /**
+     * @param  array<string, int>  $nonZero
+     * @return array<string, int> every outcome FactsStep::run() counts, zero unless given
+     */
+    private function factsCounts(array $nonZero): array
+    {
+        return array_replace(['ok' => 0, 'thin' => 0, 'no_site' => 0, 'failed' => 0, 'parked' => 0], $nonZero);
+    }
+
     /** @return Collection<int, AuditEntry> the system's audit rows of this action for this lead */
     private function audits(Company $company, string $action): Collection
     {
@@ -141,7 +152,7 @@ class PipelineStepsTest extends OutreachTestCase
 
         $counts = app(FactsStep::class)->run(20, Carbon::now());
 
-        $this->assertSame(['ok' => 1, 'thin' => 0, 'no_site' => 1], $counts);
+        $this->assertSame($this->factsCounts(['ok' => 1, 'no_site' => 1]), $counts);
         $this->assertSame('ok', $withSite->fresh()->facts['status']);
         $this->assertSame(['Offices in Riga.'], $withSite->fresh()->facts['facts']);
         $this->assertSame('no_site', $noSite->fresh()->facts['status']);
@@ -171,7 +182,7 @@ class PipelineStepsTest extends OutreachTestCase
             'node.test/outreach/hook' => Http::response(['ok' => true, 'sentence' => $hook, 'problems' => []]),
         ]);
 
-        $this->assertSame(['ok' => 1, 'thin' => 0, 'no_site' => 0], app(FactsStep::class)->run(20, Carbon::now()));
+        $this->assertSame($this->factsCounts(['ok' => 1]), app(FactsStep::class)->run(20, Carbon::now()));
         $this->assertSame('Forte Group', $lead->fresh()->facts['brand_name']);
         // "Why was this letter addressed to Forte Group?" is answerable from the audit log.
         $this->assertSame('Forte Group', $this->audits($lead, 'company.facts_extracted')[0]->payload_json['brand_name']);
@@ -396,7 +407,7 @@ class PipelineStepsTest extends OutreachTestCase
 
         $counts = app(FactsStep::class)->run(20, Carbon::now());
 
-        $this->assertSame(['ok' => 0, 'thin' => 1, 'no_site' => 0], $counts);
+        $this->assertSame($this->factsCounts(['thin' => 1]), $counts);
         $fresh = $lead->fresh();
         $this->assertSame('thin', $fresh->facts['status']);
         $this->assertStringStartsWith('facts: node_rejected: HTTP 422', (string) $fresh->pipeline_error);
@@ -429,6 +440,112 @@ class PipelineStepsTest extends OutreachTestCase
         // Four refusals were recorded per lead; the fifth lead and the sixth are untouched.
         $this->assertSame(4, $leads->filter(fn (Company $l): bool => $l->fresh()->facts !== null)->count());
         $this->assertFalse(app(PipelineHealth::class)->get()['ok']);
+    }
+
+    public function test_a_lead_whose_facts_throw_is_recorded_and_the_next_lead_is_still_read(): void
+    {
+        $first = $this->lead(['icp_score' => 90]);
+        $second = $this->lead(['icp_score' => 10]);
+        Exceptions::fake();
+        Http::fake(function (Request $r) use ($first) {
+            if (str_ends_with($r->url(), '/outreach/facts')) {
+                if ($r['domain'] === $first->domain) {
+                    throw new RuntimeException('boom');
+                }
+
+                return Http::response(['what_they_do' => 'Acme Soft builds payment apps for banks.', 'facts' => [], 'enough' => true, 'model' => 'qwen3.6']);
+            }
+
+            return $this->sitePage();
+        });
+
+        $counts = app(FactsStep::class)->run(20, Carbon::now());
+
+        $this->assertSame(1, $counts['failed']);
+        $this->assertSame(1, $counts['ok']);
+        $fresh = $first->fresh();
+        $this->assertNull($fresh->facts);
+        $this->assertSame('facts: error: RuntimeException: boom', $fresh->pipeline_error);
+        $this->assertSame(1, $fresh->pipeline_attempts);
+        $this->assertNotNull($fresh->pipeline_tried_at);
+        $this->assertNull($fresh->pipeline_parked_at);
+        $failed = $this->audits($first, 'pipeline.failed');
+        $this->assertCount(1, $failed);
+        $this->assertEquals(['step' => 'facts', 'error' => 'facts: error: RuntimeException: boom', 'attempts' => 1, 'parked' => false], $failed[0]->payload_json);
+        $this->assertSame('ok', $second->fresh()->facts['status']);
+        Exceptions::assertReported(RuntimeException::class);
+    }
+
+    public function test_a_lead_whose_draft_throws_is_recorded_and_parked_at_the_attempts_limit(): void
+    {
+        $first = $this->withFacts($this->lead(['icp_score' => 90]));
+        $second = $this->withFacts($this->lead(['icp_score' => 10]));
+        Exceptions::fake();
+        $calls = 0;
+        Http::fake(function () use (&$calls) {
+            if (++$calls === 1) {
+                throw new RuntimeException('boom');
+            }
+
+            return $this->goodHook();
+        });
+
+        $counts = app(DraftStep::class)->run(20, Carbon::now());
+
+        $this->assertSame(1, $counts['failed']);
+        $this->assertSame(1, $counts['drafted']);
+        $this->assertSame('draft: error: RuntimeException: boom', $first->fresh()->pipeline_error);
+        $this->assertSame(1, $first->fresh()->pipeline_attempts);
+        $this->assertNotNull($first->fresh()->pipeline_tried_at);
+        $this->assertCount(1, $this->seriesOf($second));
+        $this->assertNull($second->fresh()->pipeline_tried_at);
+
+        // The third error in a row parks the lead for a person, audited like every other park.
+        $first->forceFill(['pipeline_attempts' => 2])->save();
+        $calls = 0;
+        $this->assertSame(1, app(DraftStep::class)->run(20, Carbon::now())['parked']);
+        $this->assertNotNull($first->fresh()->pipeline_parked_at);
+        $this->assertSame('draft: error: RuntimeException: boom', $this->audits($first, 'pipeline.parked')[0]->payload_json['reason']);
+        $this->assertTrue($this->audits($first, 'pipeline.failed')->contains(fn (AuditEntry $a): bool => $a->payload_json['parked'] === true));
+    }
+
+    public function test_after_an_outage_on_one_lead_the_next_run_starts_with_another(): void
+    {
+        $a = $this->lead(['icp_score' => 90]);
+        $b = $this->lead(['icp_score' => 10]);
+        $nodeUp = false;
+        Http::fake(function (Request $r) use (&$nodeUp) {
+            if (! str_contains($r->url(), 'node.test')) {
+                return $this->sitePage();
+            }
+
+            return $nodeUp
+                ? Http::response(['what_they_do' => 'Acme Soft builds payment apps for banks.', 'facts' => [], 'enough' => true, 'model' => 'qwen3.6'])
+                : Http::failedConnection('refused');
+        });
+
+        try {
+            app(FactsStep::class)->run(1, Carbon::now());
+            $this->fail('The outage must stop the run.');
+        } catch (AiNodeUnavailable) {
+            // expected
+        }
+        $this->assertNotNull($a->fresh()->pipeline_tried_at);
+        $this->assertSame(0, $a->fresh()->pipeline_attempts); // an outage is not the lead's fault
+        $this->assertStringStartsWith('facts: ai_node_unavailable:', (string) $a->fresh()->pipeline_error);
+        $this->assertCount(1, $this->audits($a, 'pipeline.failed'));
+
+        $nodeUp = true;
+        $this->assertSame(1, app(FactsStep::class)->run(1, Carbon::now())['ok']);
+
+        $this->assertNull($a->fresh()->facts);
+        $this->assertSame('ok', $b->fresh()->facts['status']);
+
+        // Once a step completes the lead, its trace goes: the next step takes it in ICP order again.
+        $this->assertSame(1, app(FactsStep::class)->run(1, Carbon::now())['ok']);
+        $this->assertSame('ok', $a->fresh()->facts['status']);
+        $this->assertNull($a->fresh()->pipeline_tried_at);
+        $this->assertNull($a->fresh()->pipeline_error);
     }
 
     public function test_draft_uses_the_ai_sentence_and_creates_three_local_ai_drafts(): void

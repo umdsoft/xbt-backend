@@ -66,6 +66,20 @@ final class PipelineQueries
             ->pluck('leads', 'language')->map(fn ($n): int => (int) $n)->all();
     }
 
+    /**
+     * The order the facts and draft steps take leads in: first the leads no step failed on, by ICP score; then
+     * the leads a step failed on, the longest-waiting first, so a lead that fails (an error, an AI-node outage,
+     * an unreachable site, a rejected sentence) is never the first pick of the next run (final review I2).
+     *
+     * @param  Builder<Company>  $query
+     * @return Builder<Company>
+     */
+    public function inTurn(Builder $query): Builder
+    {
+        return $query->orderByRaw('pipeline_tried_at asc nulls first')
+            ->orderByRaw('icp_score desc nulls last')->orderBy('created_at')->orderBy('id');
+    }
+
     /** @return Builder<Company> ready and with facts, but the sanctions check is not `clear` yet */
     public function waitingSanctions(): Builder
     {
