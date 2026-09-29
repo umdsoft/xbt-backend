@@ -110,7 +110,9 @@ class LetterTemplatesTest extends TestCase
 
     public function test_committed_approvals_still_match_the_texts(): void
     {
-        foreach ((array) config('outreach.pipeline.approved_templates') as $lang => $fingerprint) {
+        $approved = (array) config('outreach.pipeline.approved_templates');
+        $this->assertIsArray(config('outreach.pipeline.approved_templates'), 'outreach.pipeline.approved_templates must be a list of lang => sha256.');
+        foreach ($approved as $lang => $fingerprint) {
             $this->assertSame($fingerprint, LetterTemplates::fingerprint($lang),
                 "Letter texts for {$lang} changed after the owner approved them: get a new approval and update config/outreach.php.");
         }
