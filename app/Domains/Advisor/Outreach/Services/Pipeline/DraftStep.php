@@ -154,8 +154,9 @@ final class DraftStep
             return [null, $out['problems'] !== [] ? $out['problems'] : ['node_rejected']];
         }
 
+        // The letter name opens the sentence, so its digits ("Code51", "37signals") are known numbers too.
         $factsText = implode(' ', array_filter([
-            (string) ($facts['what_they_do'] ?? ''), ...array_map('strval', (array) ($facts['facts'] ?? [])),
+            $name, (string) ($facts['what_they_do'] ?? ''), ...array_map('strval', (array) ($facts['facts'] ?? [])),
         ]));
         $problems = HookRules::problems($out['sentence'], $language, $name, $factsText);
 

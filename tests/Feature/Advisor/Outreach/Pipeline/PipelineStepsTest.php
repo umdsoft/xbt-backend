@@ -352,6 +352,18 @@ class PipelineStepsTest extends OutreachTestCase
             && array_key_exists('city', $r->data()) && $r['city'] === null);
     }
 
+    public function test_digits_of_the_letter_name_are_not_invented_numbers(): void
+    {
+        // "Code51" has to open the sentence, so its 51 is a known number, not number_not_in_facts.
+        $lead = $this->withFacts($this->lead(['name' => 'Code51']));
+        Http::fake(['node.test/outreach/hook' => Http::response([
+            'ok' => true, 'sentence' => str_replace('Acme Soft', 'Code51', self::HOOK), 'problems' => [],
+        ])]);
+
+        $this->assertSame(1, app(DraftStep::class)->run(20, Carbon::now())['drafted']);
+        $this->assertNull($lead->fresh()->pipeline_error);
+    }
+
     public function test_a_down_node_leaves_facts_untouched(): void
     {
         $lead = $this->lead();
