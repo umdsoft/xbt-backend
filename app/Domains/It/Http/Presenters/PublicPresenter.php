@@ -291,6 +291,8 @@ final class PublicPresenter
     {
         return [
             'id' => $f->id,
+            // Stable content key (faq.yaml) — the site builds #anchors from it.
+            'key' => $f->key,
             'question' => $f->localized('question', $this->locale),
             'answer' => $f->localized('answer', $this->locale),
             'category' => $f->category,

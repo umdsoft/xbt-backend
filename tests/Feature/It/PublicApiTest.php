@@ -270,7 +270,8 @@ final class PublicApiTest extends ItTestCase
         $data = $this->getJson('/api/it/public/faq?category=cat-'.$tag)->assertOk()->json('data');
 
         $this->assertSame(['Q1'], array_column($data, 'question'));
-        $this->assertSame(['id', 'question', 'answer', 'category', 'sort', 'locale_complete'], array_keys($data[0]));
+        $this->assertSame(['id', 'key', 'question', 'answer', 'category', 'sort', 'locale_complete'], array_keys($data[0]));
+        $this->assertSame('t-a-'.$tag, $data[0]['key']);
     }
 
     public function test_credits_list_published_media_with_licence_data(): void
