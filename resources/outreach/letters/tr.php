@@ -18,7 +18,7 @@ return [
     'fallback_hook' => '{company}, {phrase} alanında faaliyet gösteren bir şirket olarak dikkatimizi çekti.',
     'offer_heading' => 'Sunabileceklerimiz:',
     'offer' => [
-        '- IT Park Uzbekistan rezident statüsü: %0 kurumlar vergisi ve sosyal vergi, %7,5 gelir vergisi;',
+        '- IT Park Uzbekistan\'da yerleşik şirket (rezident) statüsü: %0 kurumlar vergisi ve sosyal vergi, %7,5 gelir vergisi;',
         '- koşulları sağlayan şirketler için IT Park “Zero Risk” programı: bölgelerde 12 ay ücretsiz ofis, ekipman, işe alım ve eğitim desteği ile personel maliyetlerinin bir kısmının karşılanması;',
         '- ofis, işe alım ve yerel üniversitelerle iş birliği konularında Harezm Bölge Yönetiminden doğrudan destek.',
     ],
@@ -55,7 +55,7 @@ return [
         ],
         'agro_it' => [
             'invitation' => 'bir tarım teknolojileri geliştirme ekibi kurmayı',
-            'subject' => '{company} için Harezm\'de (Özbekistan) bir tarım teknolojileri ekibi',
+            'subject' => '{company} için Harezm\'de (Özbekistan) bir tarım teknolojileri geliştirme ekibi',
             'phrase' => 'tarım teknolojileri',
         ],
         'gamedev' => [

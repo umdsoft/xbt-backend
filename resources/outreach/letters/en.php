@@ -24,11 +24,11 @@ return [
     'cta' => 'Would you be open to a 20-minute online call in the coming weeks? I can send you a short presentation and an official invitation letter from the Khorezm Regional Government.',
     'followup' => 'I am following up on my earlier letter about a possible {company} team in Khorezm.',
     'angles' => [
-        'engineering' => 'Khorezm works in the UTC+5 time zone, and every year Urgench State University and the Urgench branch of the Tashkent University of Information Technologies train new IT specialists. Many companies start with a small pilot team, and the regional government helps with premises and hiring from the first day.',
-        'operations' => 'Khorezm works in the UTC+5 time zone, which overlaps with business hours in Europe and Asia, and the regional government personally helps with premises, recruiting and staff training.',
+        'engineering' => 'Khorezm is in the UTC+5 time zone, and every year Urgench State University and the Urgench branch of the Tashkent University of Information Technologies train new IT specialists. Many companies start with a small pilot team, and the regional government helps with premises and hiring from the first day.',
+        'operations' => 'Khorezm is in the UTC+5 time zone, so the working day overlaps with business hours in Europe and Asia. The regional government also provides direct support with premises, recruiting and staff training.',
     ],
     'followup_cta' => 'Would a 20-minute online call in the coming weeks suit you? I would be glad to send a short presentation beforehand.',
-    'last_note' => 'I understand that the timing may not be right. If it becomes relevant later, I would be glad to send a short presentation about Khorezm and the IT Park benefits, or to arrange a call at a time that suits you.',
+    'last_note' => 'I understand that the timing may not be right. If the opportunity becomes relevant later, I would be glad to send a short presentation about Khorezm and the IT Park benefits, or to arrange a call at a time that suits you.',
     'thanks' => 'Thank you for your attention.',
     'closing' => 'Best regards,',
     'industries' => [
@@ -38,12 +38,12 @@ return [
             'phrase' => 'software development',
         ],
         'outsourcing' => [
-            'invitation' => 'opening a software delivery centre or building a local team for your existing projects',
+            'invitation' => 'building a local team for your existing projects or opening a software delivery centre',
             'subject' => 'A software delivery centre for {company} in Khorezm, Uzbekistan',
             'phrase' => 'IT outsourcing',
         ],
         'bpo_kpo' => [
-            'invitation' => 'opening a contact centre / BPO operation',
+            'invitation' => 'opening a contact centre or BPO operation',
             'subject' => 'A contact centre / BPO operation for {company} in Khorezm, Uzbekistan',
             'phrase' => 'business process outsourcing',
         ],

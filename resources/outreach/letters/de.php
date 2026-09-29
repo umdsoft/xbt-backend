@@ -23,7 +23,7 @@ return [
         '- direkte Unterstützung durch die Regionalverwaltung Choresm bei Büroräumen, Recruiting und der Zusammenarbeit mit lokalen Hochschulen.',
     ],
     'cta' => 'Hätten Sie in den kommenden Wochen Zeit für ein 20-minütiges Online-Gespräch? Gerne sende ich Ihnen eine kurze Präsentation und ein offizielles Einladungsschreiben der Regionalverwaltung Choresm.',
-    'followup' => 'ich komme auf mein Schreiben zu einem möglichen Team von {company} in Choresm zurück.',
+    'followup' => 'ich komme auf mein letztes Schreiben zum möglichen Aufbau eines Teams von {company} in Choresm zurück.',
     'angles' => [
         'engineering' => 'Choresm liegt in der Zeitzone UTC+5, und die Staatliche Universität Urgentsch sowie die Urgentscher Zweigstelle der Taschkenter Universität für Informationstechnologien bilden jedes Jahr neue IT-Fachkräfte aus. Viele Unternehmen beginnen mit einem kleinen Pilotteam, und die Regionalverwaltung unterstützt vom ersten Tag an bei Räumlichkeiten und Recruiting.',
         'operations' => 'Dank der Zeitzone UTC+5 überschneiden sich die Arbeitszeiten in Choresm mit den Geschäftszeiten in Europa und Asien, und die Regionalverwaltung unterstützt persönlich bei Räumlichkeiten, Recruiting und der Schulung der Mitarbeitenden.',
@@ -50,7 +50,7 @@ return [
         ],
         'logistics_dispatch' => [
             'invitation' => 'die Eröffnung eines Zentrums für Disposition und Logistik-Support',
-            'subject' => 'Dispositions- und Logistikzentrum für {company} in Choresm, Usbekistan',
+            'subject' => 'Dispositions- und Logistik-Supportzentrum für {company} in Choresm, Usbekistan',
             'phrase' => 'Logistik und Disposition',
         ],
         'agro_it' => [
