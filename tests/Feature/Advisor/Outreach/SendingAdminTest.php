@@ -93,6 +93,15 @@ class SendingAdminTest extends OutreachTestCase
         $this->assertSame(30, Sender::query()->find($id)->daily_cap_max);
     }
 
+    public function test_overview_carries_the_warmup_ramp_and_its_step_length(): void
+    {
+        config(['outreach.send.warmup' => [100, 300, 400], 'outreach.send.warmup_step_days' => 1]);
+
+        $this->actingAs($this->viloyat(), 'sanctum')->getJson(self::BASE)->assertOk()
+            ->assertJsonPath('warmup', [100, 300, 400])
+            ->assertJsonPath('warmup_step_days', 1);
+    }
+
     public function test_unqueue_returns_an_approved_letter_to_draft(): void
     {
         $m = $this->approvedLetter();
