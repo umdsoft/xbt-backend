@@ -39,7 +39,7 @@ class PipelineApiTest extends OutreachTestCase
 
         $api->getJson(self::BASE)->assertOk()
             ->assertJsonStructure(['enabled', 'node', 'queue' => ['to_verify', 'to_facts', 'waiting_sanctions', 'waiting_template', 'to_draft'],
-                'facts_today' => ['ok', 'thin', 'no_site'], 'drafted_today', 'drafted_total', 'draft_limit', 'templates' => ['available', 'approved', 'waiting'], 'parked', 'parked_total'])
+                'facts_today' => ['ok', 'thin', 'no_site'], 'drafted_today', 'drafted_total', 'draft_limit', 'templates' => ['available', 'approved', 'waiting'], 'parked', 'parked_total', 'canary_invalid'])
             ->assertJsonPath('templates.approved', ['en'])
             // The list stops at 50; the total says how many there are (the panel shows "N дан 50 таси").
             ->assertJsonPath('parked_total', Company::query()->whereNotNull('pipeline_parked_at')->count())
@@ -152,6 +152,18 @@ class PipelineApiTest extends OutreachTestCase
 
         config(['outreach.pipeline.enabled' => false]);
         $api->getJson(self::BASE)->assertOk()->assertJsonPath('run.stuck', false);
+    }
+
+    public function test_the_status_flags_an_invalid_canary_setting(): void
+    {
+        // Without a valid canary, dead domains cannot be told from an outage: the panel must say so.
+        $api = $this->actingAs($this->viloyat(), 'sanctum');
+        $settings = ['example.com' => false, ' Example.COM ' => false, 'https://example.com/' => true, 'example.com:8080' => true, '' => true, 'not a host' => true];
+
+        foreach ($settings as $setting => $invalid) {
+            config(['outreach.pipeline.canary_domain' => $setting]);
+            $api->getJson(self::BASE)->assertOk()->assertJsonPath('canary_invalid', $invalid);
+        }
     }
 
     public function test_only_approvers_can_retry(): void

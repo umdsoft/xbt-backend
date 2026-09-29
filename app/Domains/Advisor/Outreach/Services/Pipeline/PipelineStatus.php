@@ -35,6 +35,8 @@ final class PipelineStatus
             'enabled' => (bool) config('outreach.pipeline.enabled'),
             'node' => $this->health->get(),
             'run' => $this->run($now, (bool) config('outreach.pipeline.enabled')),
+            // Without a valid canary (a bare hostname) dead domains cannot be told from an outage (FactsStep).
+            'canary_invalid' => ! WebsiteReader::isDomain(strtolower(trim((string) config('outreach.pipeline.canary_domain')))),
             'queue' => [
                 'to_verify' => $this->queries->toVerify()->count(),
                 'to_facts' => $this->queries->toFacts()->count(),
