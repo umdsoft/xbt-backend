@@ -136,6 +136,34 @@ return [
     ],
 
     /*
+     * Local-AI pipeline: found → verified → company facts → drafted series
+     * (docs/superpowers/specs/2026-09-29-outreach-local-ai-pipeline-design.md).
+     * Drafts only; a person approves every letter.
+     */
+    'pipeline' => [
+        // Off until the owner approves the letter texts and turns it on.
+        'enabled' => (bool) env('OUTREACH_PIPELINE_ENABLED', false),
+        // The AI-node on the owner's PC (the same node the mahalla module uses).
+        'ai_node_url' => env('OUTREACH_AI_NODE_URL', env('MAHALLA_AI_NODE_URL', 'http://192.168.0.61:8077')),
+        'ai_node_token' => env('OUTREACH_AI_NODE_TOKEN', env('MAHALLA_AI_NODE_TOKEN', '')),
+        'timeout' => (int) env('OUTREACH_AI_NODE_TIMEOUT', 120),
+        'batch' => [
+            'verify' => (int) env('OUTREACH_PIPELINE_BATCH_VERIFY', 200),
+            'facts' => (int) env('OUTREACH_PIPELINE_BATCH_FACTS', 20),
+            'draft' => (int) env('OUTREACH_PIPELINE_BATCH_DRAFT', 20),
+        ],
+        // Failed hook attempts before the deterministic no-facts sentence is used.
+        'max_hook_attempts' => 3,
+        // Shadow start: stop after this many local-AI series in total (0 = no limit).
+        'draft_limit' => (int) env('OUTREACH_PIPELINE_DRAFT_LIMIT', 0),
+        // sha256 of each language's letter texts as the owner approved them
+        // (php artisan outreach:letters-preview --fingerprints). A language that
+        // is missing here, or whose texts changed since, is never drafted.
+        'approved_templates' => [
+        ],
+    ],
+
+    /*
      * Central outreach inbox on Mailcow: pool mailboxes forward replies and
      * bounces here; `outreach:poll-inbox` reads it every 5 minutes.
      * Empty host = poller disabled.

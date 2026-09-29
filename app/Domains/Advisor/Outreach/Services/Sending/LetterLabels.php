@@ -42,6 +42,11 @@ final class LetterLabels
             'why' => 'Bu mektubu, şirketiniz Harezm Bölge Yönetimi’nin bölgeye davet ettiği BT hizmetleri sektöründe faaliyet gösterdiği için alıyorsunuz.',
             'reply_opt_out' => 'Bu sizin için uygun değilse, “hayır, teşekkürler” diye yanıtlamanız yeterli; size tekrar yazmayacağız.',
         ],
+        'az' => [
+            'country' => 'Özbəkistan Respublikası',
+            'why' => 'Bu məktubu şirkətiniz Xarəzm vilayəti hakimliyinin regiona dəvət etdiyi İT xidmətləri sahəsində fəaliyyət göstərdiyi üçün alırsınız.',
+            'reply_opt_out' => 'Əgər bu sizin üçün aktual deyilsə, sadəcə “yox, təşəkkürlər” deyə cavab verin və biz sizə bir daha yazmayacağıq.',
+        ],
         'ru' => [
             'country' => 'Республика Узбекистан',
             'why' => 'Вы получили это письмо, потому что ваша компания работает в сфере ИТ-услуг — отрасли, которую хокимият Хорезмской области приглашает в регион.',
