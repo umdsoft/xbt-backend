@@ -2,6 +2,7 @@
 
 use App\Console\Commands\PruneInteriorPhotos;
 use App\Domains\Advisor\Outreach\Console\PollInboxCommand;
+use App\Domains\Advisor\Outreach\Console\RunPipelineCommand;
 use App\Domains\Advisor\Outreach\Console\SendDueLettersCommand;
 use App\Domains\Advisor\Outreach\Console\SendPreflightCommand;
 use App\Console\Commands\ReanalyzeStuckObservations;
@@ -67,6 +68,7 @@ ConsoleApplication::starting(function ($artisan) {
     $artisan->resolve(SendDueLettersCommand::class);
     $artisan->resolve(PollInboxCommand::class);
     $artisan->resolve(SendPreflightCommand::class);
+    $artisan->resolve(RunPipelineCommand::class);
 });
 
 /*
@@ -112,3 +114,8 @@ Schedule::command('outreach:send-due')
 Schedule::command('outreach:poll-inbox')
     ->everyFiveMinutes()
     ->withoutOverlapping();
+
+// Outreach: local-AI pipeline — found → verified → facts → drafted series. Inert until OUTREACH_PIPELINE_ENABLED=true.
+Schedule::command('outreach:pipeline')
+    ->everyFiveMinutes()
+    ->withoutOverlapping(30);
