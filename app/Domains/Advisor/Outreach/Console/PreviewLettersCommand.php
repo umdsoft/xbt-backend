@@ -20,14 +20,17 @@ final class PreviewLettersCommand extends Command
 
     protected $description = 'Preview the outreach letter templates in every language, or print their approval fingerprints.';
 
-    /** Sample company sentences in each language (preview only; real ones come from the AI-node). */
+    /**
+     * Sample company sentences in each language (preview only; real ones come from the AI-node). Like the AI's own
+     * sentences they name no offices or cities.
+     */
     private const SAMPLE_HOOKS = [
-        'en' => 'Acme Soft builds payment apps for banks in the Baltic states from its offices in Riga and Vilnius.',
-        'ru' => 'Компания Acme Soft разрабатывает платёжные приложения для банков стран Балтии из своих офисов в Риге и Вильнюсе.',
-        'tr' => 'Acme Soft, Riga ve Vilnius\'taki ofislerinden Baltık ülkelerindeki bankalar için ödeme uygulamaları geliştiriyor.',
-        'az' => 'Acme Soft Riqa və Vilnüsdəki ofislərindən Baltikyanı ölkələrin bankları üçün ödəniş tətbiqləri hazırlayır.',
-        'de' => 'Acme Soft entwickelt von seinen Büros in Riga und Vilnius aus Zahlungs-Apps für Banken im Baltikum.',
-        'zh' => 'Acme Soft 在里加和维尔纽斯设有办公室，为波罗的海国家的银行开发支付应用。',
+        'en' => 'Acme Soft develops payment systems and mobile banking apps for banks and fintech companies.',
+        'ru' => 'Компания Acme Soft разрабатывает платёжные системы и приложения мобильного банкинга для банков и финтех-компаний.',
+        'tr' => 'Acme Soft, bankalar ve finansal teknoloji şirketleri için ödeme sistemleri ve mobil bankacılık uygulamaları geliştirmektedir.',
+        'az' => 'Acme Soft banklar və maliyyə texnologiyaları şirkətləri üçün ödəniş sistemləri və mobil bankçılıq tətbiqləri hazırlayır.',
+        'de' => 'Acme Soft entwickelt Zahlungssysteme und Mobile-Banking-Apps für Banken und Fintech-Unternehmen.',
+        'zh' => 'Acme Soft为银行和金融科技公司开发支付系统和手机银行应用。',
     ];
 
     public function handle(): int
@@ -56,7 +59,7 @@ final class PreviewLettersCommand extends Command
         $sections = '';
         foreach (LetterTemplates::LANGUAGES as $lang) {
             $samples = [
-                'С AI-жумла (Jane Doe, software)' => LetterTemplates::series($lang, new LetterVars('Acme Soft', 'Jane Doe', 'software', self::SAMPLE_HOOKS[$lang])),
+                'AI-жумла билан (Jane Doe, software)' => LetterTemplates::series($lang, new LetterVars('Acme Soft', 'Jane Doe', 'software', self::SAMPLE_HOOKS[$lang])),
                 'Фактсиз (жамоага, BPO)' => LetterTemplates::series($lang, new LetterVars('Nova Systems', null, 'bpo_kpo', LetterTemplates::fallbackHook($lang, 'Nova Systems', 'bpo_kpo'))),
             ];
             $sections .= '<section id="lang-'.e($lang).'"><h2>'.e(strtoupper($lang)).' · '.e(LetterTemplates::fingerprint($lang)).'</h2>';

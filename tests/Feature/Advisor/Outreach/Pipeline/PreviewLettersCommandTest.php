@@ -24,6 +24,14 @@ class PreviewLettersCommandTest extends TestCase
         }
         $this->assertStringContainsString('Acme Soft', $html);
         $this->assertStringNotContainsString('{company}', $html);
+        // The heading is Uzbek, and the samples follow the AI's own rules: no offices or cities.
+        $this->assertStringContainsString('AI-жумла билан (Jane Doe, software)', $html);
+        $this->assertStringNotContainsString('С AI-жумла', $html);
+        foreach (['Riga', 'Vilnius', 'Риге', 'Riqa', '里加', 'Baltic', 'Балтии', 'Baltık', 'Baltikum', '波罗的海'] as $place) {
+            $this->assertStringNotContainsString($place, $html, $place);
+        }
+        $this->assertStringContainsString('Acme Soft develops payment systems and mobile banking apps for banks and fintech companies.', $html);
+        $this->assertStringContainsString('Acme Soft为银行和金融科技公司开发支付系统和手机银行应用。', $html);
         @unlink($out);
     }
 
