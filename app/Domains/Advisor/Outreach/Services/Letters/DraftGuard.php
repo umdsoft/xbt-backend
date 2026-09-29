@@ -28,6 +28,10 @@ final class DraftGuard
         if (count($series) !== 3) {
             $problems[] = 'not_three_steps';
         }
+        $companyEmpty = trim($company) === '';
+        if ($companyEmpty) {
+            $problems[] = 'company_empty';
+        }
 
         $closing = LetterTemplates::has($language) ? LetterTemplates::closing($language) : '';
         foreach (array_values($series) as $i => $letter) {
@@ -38,7 +42,7 @@ final class DraftGuard
             if (mb_strlen($subject) < 3 || mb_strlen($subject) > SeriesService::SUBJECT_MAX) {
                 $problems[] = "{$step}:subject_length";
             }
-            if (mb_stripos($subject, $company) === false) {
+            if (! $companyEmpty && mb_stripos($subject, $company) === false) {
                 $problems[] = "{$step}:subject_without_company";
             }
             if (mb_strlen($body) < 20 || mb_strlen($body) > SeriesService::BODY_MAX) {

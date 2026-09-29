@@ -46,4 +46,40 @@ class HookRulesTest extends TestCase
         $this->assertContains('wrong_language', HookRules::problems($ok, 'ru', 'Dream Games', self::FACTS));
         $this->assertContains('wrong_language', HookRules::problems($ok, 'az', 'Dream Games', self::FACTS));
     }
+
+    public function test_word_boundaries_and_grouped_numbers_do_not_false_positive(): void
+    {
+        $facts = 'RideCo connects taxi drivers with riders; 1 000 000 downloads; visit park attractions.';
+        $hooks = [
+            'RideCo connects taxi drivers with riders across the city and helps them plan routes, payments and ratings in one mobile app.',
+            'RideCo lets families visit park attractions and book guided tours in several cities through one simple mobile application.',
+            'RideCo has passed 1 000 000 downloads of its mobile app for booking taxi rides and paying drivers without cash.',
+        ];
+
+        foreach ($hooks as $hook) {
+            $problems = HookRules::problems($hook, 'en', 'RideCo', $facts);
+            $this->assertNotContains('banned:tax', $problems);
+            $this->assertNotContains('banned:offer', $problems);
+            $this->assertNotContains('banned:phone', $problems);
+        }
+    }
+
+    public function test_real_tax_offer_and_phone_mentions_are_still_banned(): void
+    {
+        $ok = 'Dream Games develops mobile games for iOS and Android, including Royal Match and Royal Kingdom, from its offices in Istanbul and London.';
+
+        $this->assertContains('banned:tax', HookRules::problems(str_replace('develops', 'pays no taxes and develops', $ok), 'en', 'Dream Games', self::FACTS));
+        $this->assertContains('banned:offer', HookRules::problems(str_replace('London', 'IT-Park', $ok), 'en', 'Dream Games', self::FACTS));
+        $this->assertContains('banned:phone', HookRules::problems($ok.' Call +90 212 555 12 34.', 'en', 'Dream Games', self::FACTS));
+    }
+
+    public function test_empty_company_is_a_problem(): void
+    {
+        $ok = 'Dream Games develops mobile games for iOS and Android, including Royal Match and Royal Kingdom, from its offices in Istanbul and London.';
+
+        $problems = HookRules::problems($ok, 'en', '   ', self::FACTS);
+
+        $this->assertContains('company_empty', $problems);
+        $this->assertNotContains('company_name_missing', $problems);
+    }
 }

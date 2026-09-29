@@ -23,16 +23,18 @@ final class HookRules
 
     private const HAN = '/[\x{4E00}-\x{9FFF}]/u';
 
-    /** @var array<string, string> rule => pattern */
+    /** @var array<string, string> rule => pattern, checked against the raw hook text */
     private const BANNED = [
         'url' => '~https?://|www\.~iu',
         'email' => '~[^\s@]+@[^\s@]+\.[^\s@]+~u',
-        'phone' => '~\+?\d[\d\s().-]{7,}\d~u',
         'place' => '~uzbek|usbek|özbek|özbək|узбек|乌兹别克|khorezm|xorazm|xarəzm|harezm|хорезм|хоразм|choresm|花拉子模~iu',
-        'offer' => '~it\s*park|zero\s*risk~iu',
-        'tax' => '~\btax|налог|vergi|steuer|税~iu',
+        'offer' => '~\bit[\s-]*park\b|\bzero[\s-]*risk\b~iu',
+        'tax' => '~\btax(?:es|ation)?\b|налог|vergi|steuer|税~iu',
         'praise' => '~award[- ]winning|world[- ]class|\bleading\b|innovative|лидер|ведущ|инновацион|öncü|\blider|ödüllü|yenilikçi|führend|preisgekrönt|innovativ|领先|屡获殊荣|创新~iu',
     ];
+
+    /** Checked against the hook text after thousands-grouping normalisation, so a plain grouped count (e.g. "1 000 000 downloads") does not read as a phone number. */
+    private const PHONE = '~\+?\d[\d\s().-]{7,}\d~u';
 
     /** @return array<int, string> problem codes; empty = acceptable */
     public static function problems(string $hook, string $language, string $company, string $factsText): array
@@ -54,7 +56,9 @@ final class HookRules
         if (! self::scriptMatches($h, $language)) {
             $problems[] = 'wrong_language';
         }
-        if (mb_stripos(self::squash($h), self::squash($company)) === false) {
+        if (trim($company) === '') {
+            $problems[] = 'company_empty';
+        } elseif (mb_stripos(self::squash($h), self::squash($company)) === false) {
             $problems[] = 'company_name_missing';
         }
         $known = self::numbers($factsText);
@@ -67,6 +71,9 @@ final class HookRules
             if (preg_match($pattern, $h) === 1) {
                 $problems[] = "banned:{$rule}";
             }
+        }
+        if (preg_match(self::PHONE, self::joinThousands($h)) === 1) {
+            $problems[] = 'banned:phone';
         }
 
         return $problems;
@@ -94,9 +101,14 @@ final class HookRules
     /** @return array<int, string> digit groups; "2 000", "2,000" and "2.000" count as 2000 */
     private static function numbers(string $s): array
     {
-        $joined = preg_replace('/(?<=\d)[\s,.\x{00A0}\x{202F}](?=\d{3}(?!\d))/u', '', $s) ?? $s;
-        preg_match_all('/\d+/', $joined, $m);
+        preg_match_all('/\d+/', self::joinThousands($s), $m);
 
         return array_values(array_unique($m[0]));
+    }
+
+    /** Removes a space/comma/dot/NBSP/narrow-NBSP sitting between a digit and exactly three following digits, so "2 000", "2,000" and "2.000" all collapse to "2000". */
+    private static function joinThousands(string $s): string
+    {
+        return preg_replace('/(?<=\d)[\s,.\x{00A0}\x{202F}](?=\d{3}(?!\d))/u', '', $s) ?? $s;
     }
 }

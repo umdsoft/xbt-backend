@@ -43,4 +43,17 @@ class DraftGuardTest extends TestCase
 
         $this->assertContains('step1:subject_without_company', DraftGuard::problems('en', $series, 'Other Co'));
     }
+
+    public function test_empty_company_is_a_problem(): void
+    {
+        config(['outreach.pipeline.approved_templates' => ['en' => LetterTemplates::fingerprint('en')]]);
+
+        $problems = DraftGuard::problems('en', $this->series(), '');
+
+        $this->assertContains('company_empty', $problems);
+        $this->assertSame(1, count(array_filter($problems, static fn (string $p): bool => $p === 'company_empty')));
+        $this->assertNotContains('step1:subject_without_company', $problems);
+        $this->assertNotContains('step2:subject_without_company', $problems);
+        $this->assertNotContains('step3:subject_without_company', $problems);
+    }
 }
