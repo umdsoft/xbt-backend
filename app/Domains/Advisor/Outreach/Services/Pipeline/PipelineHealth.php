@@ -15,10 +15,16 @@ use Illuminate\Support\Facades\DB;
 final class PipelineHealth
 {
     /**
-     * The longest a pipeline run can take (the run lock): 20 site reads of 30 s with a 120 s node call each plus
-     * 20 drafts of 120 s. A run that started longer ago and never finished died (killed, OOM, reboot).
+     * The run lock: longer than the longest run can take (20 site reads of 30 s with a 120 s node call each, 20
+     * drafts of 120 s, DNS lookups outside the read budget), so a slow run never outlives it.
      */
-    public const RUN_LIMIT_SECONDS = 90 * 60;
+    public const RUN_LOCK_SECONDS = 120 * 60;
+
+    /**
+     * Normal runs take minutes. A run that started longer ago than this without finishing, or no finished run for
+     * this long, means the pipeline may stand still (a killed run, a stuck scheduler or lock).
+     */
+    public const STUCK_AFTER_SECONDS = 45 * 60;
 
     private const KEY = 'pipeline_ai_node';
 
@@ -50,8 +56,14 @@ final class PipelineHealth
     {
         $this->write(self::RUN_KEY, [
             'started_at' => $now->toIso8601String(), 'finished_at' => null, 'outcome' => null,
-            'sites_unreachable' => null, 'systemic_error' => null,
+            'sites_unreachable' => null, 'systemic_error' => null, 'skipped_at' => null,
         ], $now);
+    }
+
+    /** A run could not start because another one held the lock. */
+    public function runSkipped(Carbon $now): void
+    {
+        $this->write(self::RUN_KEY, ['skipped_at' => $now->toIso8601String()] + ($this->run() ?? []), $now);
     }
 
     /** @param  string  $outcome  ok | node_down | error */
@@ -75,7 +87,7 @@ final class PipelineHealth
         $this->write(self::RUN_KEY, ['systemic_error' => mb_substr($note, 0, 300)] + ($this->run() ?? []), $now);
     }
 
-    /** @return array<string, mixed>|null the last run: started_at, finished_at, outcome, sites_unreachable, systemic_error */
+    /** @return array<string, mixed>|null the last run: started_at, finished_at, outcome, sites_unreachable, systemic_error, skipped_at */
     public function run(): ?array
     {
         return $this->read(self::RUN_KEY);

@@ -34,7 +34,7 @@ final class PipelineStatus
         return [
             'enabled' => (bool) config('outreach.pipeline.enabled'),
             'node' => $this->health->get(),
-            'run' => $this->run($now),
+            'run' => $this->run($now, (bool) config('outreach.pipeline.enabled')),
             'queue' => [
                 'to_verify' => $this->queries->toVerify()->count(),
                 'to_facts' => $this->queries->toFacts()->count(),
@@ -90,28 +90,29 @@ final class PipelineStatus
     }
 
     /**
-     * The last run. stuck: it started longer ago than a run can take and never finished, so it died and the
-     * pipeline may stand still (final review M8).
+     * The last run. stuck, while the pipeline is on: a run started over STUCK_AFTER_SECONDS ago without finishing
+     * (it died), or the last finished run is older than that (nothing runs any more): the pipeline may stand still.
      *
-     * @return array{started_at: ?string, finished_at: ?string, outcome: ?string, sites_unreachable: ?string, systemic_error: ?string, stuck: bool}|null
+     * @return array{started_at: ?string, finished_at: ?string, outcome: ?string, sites_unreachable: ?string, systemic_error: ?string, skipped_at: ?string, stuck: bool}|null
      */
-    private function run(Carbon $now): ?array
+    private function run(Carbon $now, bool $enabled): ?array
     {
         $run = $this->health->run();
         if ($run === null) {
             return null;
         }
-        $started = is_string($run['started_at'] ?? null) ? Carbon::parse($run['started_at']) : null;
-        $finished = $run['finished_at'] ?? null;
+        $at = static fn (string $key): ?Carbon => is_string($run[$key] ?? null) ? Carbon::parse($run[$key]) : null;
+        $since = $now->copy()->subSeconds(PipelineHealth::STUCK_AFTER_SECONDS);
+        $last = $at('finished_at') ?? $at('started_at');
 
         return [
             'started_at' => $run['started_at'] ?? null,
-            'finished_at' => $finished,
+            'finished_at' => $run['finished_at'] ?? null,
             'outcome' => $run['outcome'] ?? null,
             'sites_unreachable' => $run['sites_unreachable'] ?? null,
             'systemic_error' => $run['systemic_error'] ?? null,
-            'stuck' => $started !== null && $finished === null
-                && $started->lt($now->copy()->subSeconds(PipelineHealth::RUN_LIMIT_SECONDS)),
+            'skipped_at' => $run['skipped_at'] ?? null,
+            'stuck' => $enabled && $last !== null && $last->lt($since),
         ];
     }
 

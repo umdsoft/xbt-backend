@@ -22,16 +22,16 @@ use Throwable;
  * until OUTREACH_PIPELINE_ENABLED=true. Never approves or sends.
  *
  * Only one run at a time, also when started by hand next to the scheduler:
- * the cache lock covers the longest realistic run and no more, so a killed
- * run blocks the next ones for at most that long. Each run records its start,
- * finish and outcome in PipelineHealth; the Sending page flags a run that
- * started longer ago than the lock and never finished.
+ * the cache lock outlives the longest realistic run, so a killed run blocks
+ * the next ones for at most that long. Each run records its start, finish and
+ * outcome in PipelineHealth, a run that could not take the lock its time; the
+ * Sending page flags a pipeline that stopped running (PipelineStatus).
  */
 final class RunPipelineCommand extends Command
 {
     private const LOCK = 'outreach:pipeline';
 
-    public const LOCK_SECONDS = PipelineHealth::RUN_LIMIT_SECONDS;
+    public const LOCK_SECONDS = PipelineHealth::RUN_LOCK_SECONDS;
 
     protected $signature = 'outreach:pipeline';
 
@@ -47,6 +47,7 @@ final class RunPipelineCommand extends Command
 
         $lock = Cache::lock(self::LOCK, self::LOCK_SECONDS);
         if (! $lock->get()) {
+            $this->record(fn () => $health->runSkipped(Carbon::now()));
             $this->line('Another pipeline run is in progress.');
 
             return self::SUCCESS;

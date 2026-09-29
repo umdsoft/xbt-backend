@@ -1,4 +1,5 @@
 <?php
+
 // tests/Feature/Advisor/Outreach/Pipeline/PipelineApiTest.php
 
 declare(strict_types=1);
@@ -124,22 +125,33 @@ class PipelineApiTest extends OutreachTestCase
         $this->assertSame(['ok' => $baseline['ok'] + 1, 'thin' => $baseline['thin'] + 1, 'no_site' => $baseline['no_site'] + 2], $today);
     }
 
-    public function test_a_run_that_started_over_90_minutes_ago_and_never_finished_is_flagged(): void
+    public function test_a_pipeline_that_stopped_running_is_flagged_while_enabled(): void
     {
+        config(['outreach.pipeline.enabled' => true]);
         $health = app(PipelineHealth::class);
         $api = $this->actingAs($this->viloyat(), 'sanctum');
         $now = Carbon::create(2026, 10, 1, 6, 0, 0, 'UTC');
         $this->travelTo($now);
 
-        $health->runStarted($now->copy()->subMinutes(89));
+        $health->runStarted($now->copy()->subMinutes(44));
         $api->getJson(self::BASE)->assertOk()->assertJsonPath('run.stuck', false)->assertJsonPath('run.finished_at', null);
 
-        $health->runStarted($now->copy()->subMinutes(91)); // killed (OOM, reboot): no finish was recorded
+        // A run that started over 45 minutes ago and never finished died (killed, OOM, reboot).
+        $health->runStarted($now->copy()->subMinutes(46));
+        $health->runSkipped($now->copy()->subMinutes(2)); // the scheduler found the lock still held
         $api->getJson(self::BASE)->assertOk()->assertJsonPath('run.stuck', true)
-            ->assertJsonPath('run.started_at', '2026-10-01T04:29:00+00:00');
+            ->assertJsonPath('run.started_at', '2026-10-01T05:14:00+00:00')
+            ->assertJsonPath('run.skipped_at', '2026-10-01T05:58:00+00:00');
 
-        $health->runFinished('ok', $now->copy()->subMinutes(80));
+        $health->runFinished('ok', $now->copy()->subMinutes(44));
         $api->getJson(self::BASE)->assertOk()->assertJsonPath('run.stuck', false)->assertJsonPath('run.outcome', 'ok');
+
+        // Nothing has run for over 45 minutes (the scheduler or the lock is stuck).
+        $health->runFinished('ok', $now->copy()->subMinutes(46));
+        $api->getJson(self::BASE)->assertOk()->assertJsonPath('run.stuck', true);
+
+        config(['outreach.pipeline.enabled' => false]);
+        $api->getJson(self::BASE)->assertOk()->assertJsonPath('run.stuck', false);
     }
 
     public function test_only_approvers_can_retry(): void

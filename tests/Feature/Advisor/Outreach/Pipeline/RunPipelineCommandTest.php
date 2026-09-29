@@ -72,9 +72,12 @@ class RunPipelineCommandTest extends OutreachTestCase
         $lead = $this->company($this->viloyat(), ['stage' => Stage::FOUND]);
         $this->contact($lead);
         Http::fake();
+        $this->travelTo(Carbon::create(2026, 10, 1, 4, 30, 0, 'UTC'));
         $this->assertTrue(Cache::lock('outreach:pipeline', 60)->get());
 
         $this->artisan('outreach:pipeline')->expectsOutputToContain('Another pipeline run is in progress.')->assertSuccessful();
+
+        $this->assertSame('2026-10-01T04:30:00+00:00', app(PipelineHealth::class)->run()['skipped_at']);
 
         $this->assertSame(Stage::FOUND, $lead->fresh()->stage);
         Http::assertNothingSent();
@@ -97,8 +100,8 @@ class RunPipelineCommandTest extends OutreachTestCase
 
     public function test_the_run_lock_covers_the_longest_realistic_run_only(): void
     {
-        // 20 site reads (30 s) with node calls (120 s) plus 20 drafts (120 s): about 90 minutes, not 3 hours.
-        $this->assertSame(90 * 60, RunPipelineCommand::LOCK_SECONDS);
+        // 20 site reads (30 s) with node calls (120 s) plus 20 drafts (120 s) and DNS time: 120 minutes, not 3 hours.
+        $this->assertSame(120 * 60, RunPipelineCommand::LOCK_SECONDS);
     }
 
     public function test_batch_sizes_below_one_still_process_one_lead(): void
