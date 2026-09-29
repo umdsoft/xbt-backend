@@ -5,10 +5,15 @@ declare(strict_types=1);
 namespace Tests\Feature\Advisor\Outreach\Pipeline;
 
 use App\Domains\Advisor\Outreach\Services\Pipeline\AiNodeClient;
+use App\Domains\Advisor\Outreach\Services\Pipeline\AiNodeRejected;
 use App\Domains\Advisor\Outreach\Services\Pipeline\AiNodeUnavailable;
 use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineHealth;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Support\Facades\Http;
+use RuntimeException;
 use Tests\Feature\Advisor\Outreach\OutreachTestCase;
 
 class AiNodeClientTest extends OutreachTestCase
@@ -57,7 +62,115 @@ class AiNodeClientTest extends OutreachTestCase
     {
         Http::fake(['node.test/*' => Http::response(['detail' => 'ollama: down'], 503)]);
 
-        $this->expectException(AiNodeUnavailable::class);
-        app(AiNodeClient::class)->hook('Acme', 'en', [], null);
+        try {
+            app(AiNodeClient::class)->hook('Acme', 'en', [], null);
+            $this->fail('expected AiNodeUnavailable');
+        } catch (AiNodeUnavailable $e) {
+            $this->assertStringContainsString('HTTP 503', $e->getMessage());
+        }
+        $health = app(PipelineHealth::class)->get();
+        $this->assertFalse($health['ok']);
+        $this->assertStringContainsString('HTTP 503', $health['error']);
+    }
+
+    public function test_a_refused_request_skips_the_company_and_the_node_stays_ok(): void
+    {
+        Http::fake(['node.test/*' => Http::response(['detail' => [['type' => 'string_too_long', 'loc' => ['body', 'company']]]], 422)]);
+
+        try {
+            app(AiNodeClient::class)->facts('Acme', 'acme.test', 'x');
+            $this->fail('expected AiNodeRejected');
+        } catch (AiNodeRejected $e) {
+            $this->assertStringContainsString('HTTP 422', $e->getMessage());
+        }
+        $this->assertTrue(app(PipelineHealth::class)->get()['ok']);
+    }
+
+    public function test_an_empty_company_is_rejected_without_a_request(): void
+    {
+        Http::fake();
+
+        foreach ([fn (AiNodeClient $n) => $n->facts('   ', 'acme.test', 'x'), fn (AiNodeClient $n) => $n->hook('', 'en', [], null)] as $call) {
+            try {
+                $call(app(AiNodeClient::class));
+                $this->fail('expected AiNodeRejected');
+            } catch (AiNodeRejected) {
+                // expected
+            }
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_an_answer_without_the_contract_keys_is_unavailable(): void
+    {
+        Http::fake([
+            'node.test/outreach/facts' => Http::response('{}', 200, ['Content-Type' => 'application/json']),
+            'node.test/outreach/hook' => Http::response(['sentence' => 'x'], 200),
+        ]);
+
+        foreach ([fn (AiNodeClient $n) => $n->facts('Acme', 'acme.test', 'x'), fn (AiNodeClient $n) => $n->hook('Acme', 'en', [], null)] as $call) {
+            try {
+                $call(app(AiNodeClient::class));
+                $this->fail('expected AiNodeUnavailable');
+            } catch (AiNodeUnavailable $e) {
+                $this->assertStringContainsString('unexpected response from', $e->getMessage());
+            }
+        }
+        $this->assertFalse(app(PipelineHealth::class)->get()['ok']);
+    }
+
+    public function test_requests_are_bounded_to_the_node_limits(): void
+    {
+        Http::fake([
+            'node.test/outreach/facts' => Http::response(['what_they_do' => 'x', 'facts' => [], 'enough' => false, 'model' => 'm']),
+            'node.test/outreach/hook' => Http::response(['ok' => true, 'sentence' => 'x', 'problems' => []]),
+        ]);
+        $node = app(AiNodeClient::class);
+
+        $node->facts(str_repeat('A', 250), str_repeat('d', 300), str_repeat('t', 25_000));
+        $node->hook(' Acme ', 'en', ['what_they_do' => str_repeat('w', 500), 'facts' => array_fill(0, 5, str_repeat('f', 300))], str_repeat('c', 150));
+
+        Http::assertSent(fn (Request $r) => $r->url() === 'http://node.test/outreach/facts'
+            && $r['company'] === str_repeat('A', 200) && $r['domain'] === str_repeat('d', 255) && $r['text'] === str_repeat('t', 20_000));
+        Http::assertSent(fn (Request $r) => $r->url() === 'http://node.test/outreach/hook'
+            && $r['company'] === 'Acme' && $r['what_they_do'] === str_repeat('w', 400)
+            && $r['facts'] === array_fill(0, 3, str_repeat('f', 160)) && $r['city'] === str_repeat('c', 120));
+    }
+
+    public function test_a_failing_health_write_does_not_mask_the_answer(): void
+    {
+        Exceptions::fake();
+        DB::connection('advisor')->beforeExecuting(function (string $query): void {
+            if (str_contains($query, 'outreach_send_state') && preg_match('/^\s*(insert|update)/i', $query) === 1) {
+                throw new RuntimeException('health store down');
+            }
+        });
+        Http::fake([
+            'node.test/outreach/facts' => Http::response(['what_they_do' => 'Acme builds apps.', 'facts' => [], 'enough' => false, 'model' => 'm']),
+            'node.test/outreach/hook' => Http::response(['detail' => 'ollama: down'], 503),
+        ]);
+        $node = app(AiNodeClient::class);
+
+        $this->assertSame('Acme builds apps.', $node->facts('Acme', 'acme.test', 'x')['what_they_do']);
+        try {
+            $node->hook('Acme', 'en', [], null);
+            $this->fail('expected AiNodeUnavailable');
+        } catch (AiNodeUnavailable $e) {
+            $this->assertStringContainsString('HTTP 503', $e->getMessage());
+        }
+        Exceptions::assertReported(fn (RuntimeException $e) => $e->getMessage() === 'health store down');
+    }
+
+    public function test_health_is_stamped_with_the_given_time(): void
+    {
+        $health = app(PipelineHealth::class);
+        $stamp = fn (): string => (string) DB::connection('advisor')->table('outreach_send_state')
+            ->where('key', 'pipeline_ai_node')->value('updated_at');
+
+        $health->recordOk(Carbon::parse('2026-01-02T03:04:05+00:00'));
+        $this->assertTrue(Carbon::parse($stamp())->equalTo(Carbon::parse('2026-01-02T03:04:05+00:00')));
+
+        $health->recordDown('down', Carbon::parse('2026-02-03T04:05:06+00:00'));
+        $this->assertTrue(Carbon::parse($stamp())->equalTo(Carbon::parse('2026-02-03T04:05:06+00:00')));
     }
 }

@@ -4,16 +4,32 @@ declare(strict_types=1);
 
 namespace App\Domains\Advisor\Outreach\Services\Pipeline;
 
+use Closure;
+use GuzzleHttp\Exception\RequestException as TransferFailed;
+use GuzzleHttp\Handler\CurlHandler;
+use GuzzleHttp\Promise\Create;
+use GuzzleHttp\Promise\PromiseInterface;
+use GuzzleHttp\Psr7\Exception\MalformedUriException;
+use GuzzleHttp\TransferStats;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
+use Psr\Http\Message\MessageInterface;
+use Psr\Http\Message\RequestInterface;
+use Psr\Http\Message\StreamInterface;
 use RuntimeException;
 
 /**
  * Reads a company's own website as plain text for fact extraction
- * (spec 2026-09-29 §5): https only on the company's domain and subdomains,
- * public IPs only (pinned, so DNS cannot change between check and request),
- * at most 3 redirects on the same site, small bodies, HTML only.
+ * (spec 2026-09-29 §5). A read starts on https and never leaves the site:
+ * only the company's domain and its subdomains, only on the scheme's default
+ * port, and http only where a same-site redirect or about link leads. Every
+ * resolved IP must be public; the checked IP is pinned (DNS cannot change
+ * between check and request) and the connected IP is verified afterwards.
+ * At most 3 redirects, MAX_BYTES per response, 12 s per request, 30 s per
+ * read, HTML only.
  */
 final class WebsiteReader
 {
@@ -26,14 +42,32 @@ final class WebsiteReader
 
     private const TIMEOUT = 12;
 
+    private const CONNECT_TIMEOUT = 6;
+
+    /** Seconds for all requests of one read() together. */
+    private const DEADLINE = 30;
+
     private const MAX_REDIRECTS = 3;
+
+    private const DEFAULT_PORTS = ['https' => 443, 'http' => 80];
+
+    private const CHUNK = 65536;
 
     private const ABOUT = '~/(about|about-us|company|uber-uns|ueber-uns|o-nas|o-kompanii|hakkimizda|haqqimizda)(/|\.|$)~iu';
 
-    /** Ranges filter_var does not refuse on its own. */
-    private const EXTRA_BLOCKED_V4 = ['100.64.0.0/10', '198.18.0.0/15', '192.0.0.0/24'];
+    /** IPv4 ranges refused on top of filter_var's flags (multicast included). */
+    private const EXTRA_BLOCKED_V4 = ['100.64.0.0/10', '198.18.0.0/15', '192.0.0.0/24', '224.0.0.0/4'];
 
-    public function __construct(private readonly HostResolver $resolver) {}
+    /** IPv6 prefixes that lead to IPv4 (NAT64, IPv4-compatible) or are multicast. */
+    private const BLOCKED_V6 = ['64:ff9b::/96', '64:ff9b:1::/48', '::/96', 'ff00::/8'];
+
+    private readonly Closure $transport;
+
+    /** @param  callable|null  $curl  the cURL handler under the transport; tests pass a stand-in */
+    public function __construct(private readonly HostResolver $resolver, ?callable $curl = null)
+    {
+        $this->transport = self::transport($curl ?? new CurlHandler);
+    }
 
     /** @return array{url: string, text: string}|null null = no usable website */
     public function read(string $domain): ?array
@@ -42,15 +76,16 @@ final class WebsiteReader
         if (preg_match('/^(?=.{3,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/', $domain) !== 1) {
             return null;
         }
+        $deadline = Carbon::now()->getTimestampMs() + self::DEADLINE * 1000;
 
         foreach (["https://{$domain}/", "https://www.{$domain}/"] as $start) {
-            $home = $this->fetch($start, $domain);
+            $home = $this->fetch($start, $domain, $deadline);
             if ($home === null) {
                 continue;
             }
             $text = $this->text($home['html']);
             $about = $this->aboutUrl($home['html'], $home['url'], $domain);
-            if ($about !== null && ($page = $this->fetch($about, $domain)) !== null) {
+            if ($about !== null && ($page = $this->fetch($about, $domain, $deadline)) !== null) {
                 $text = trim($text.' '.$this->text($page['html']));
             }
             $text = mb_substr($text, 0, self::TEXT_CHARS);
@@ -63,78 +98,197 @@ final class WebsiteReader
 
     public static function isPublic(string $ip): bool
     {
-        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false) {
+        $flags = FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE | FILTER_FLAG_GLOBAL_RANGE;
+        if (filter_var($ip, FILTER_VALIDATE_IP, $flags) === false) {
             return false;
         }
-        if (filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false) {
-            foreach (self::EXTRA_BLOCKED_V4 as $cidr) {
-                [$net, $bits] = explode('/', $cidr);
-                $mask = -1 << (32 - (int) $bits);
-                if ((ip2long($ip) & $mask) === (ip2long($net) & $mask)) {
-                    return false;
-                }
+        $blocked = filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) !== false ? self::EXTRA_BLOCKED_V4 : self::BLOCKED_V6;
+        foreach ($blocked as $prefix) {
+            if (self::inPrefix($ip, $prefix)) {
+                return false;
             }
         }
 
         return true;
     }
 
+    /**
+     * The transport of site reads: cURL, never Guzzle's stream handler (it
+     * ignores CURLOPT_RESOLVE, so the pin), downloading into a CappedSink.
+     * When a page is longer than MAX_BYTES the sink refuses the rest, cURL
+     * stops, and the response with its first MAX_BYTES is kept.
+     */
+    public static function transport(callable $curl): Closure
+    {
+        return static function (RequestInterface $request, array $options) use ($curl): PromiseInterface {
+            $sink = new CappedSink(self::MAX_BYTES);
+
+            return $curl($request, array_replace($options, ['sink' => $sink]))->then(
+                null,
+                static function (mixed $reason) use ($sink): mixed {
+                    $stoppedByCap = $sink->truncated() && $reason instanceof TransferFailed && $reason->hasResponse()
+                        && ($reason->getHandlerContext()['errno'] ?? null) === CURLE_WRITE_ERROR;
+                    if (! $stoppedByCap) {
+                        return Create::rejectionFor($reason);
+                    }
+                    $sink->rewind();
+
+                    return $reason->getResponse();
+                },
+            );
+        };
+    }
+
     /** @return array{url: string, html: string}|null */
-    private function fetch(string $url, string $domain): ?array
+    private function fetch(string $url, string $domain, int $deadline): ?array
     {
         for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
-            $parts = parse_url($url);
-            $scheme = strtolower((string) ($parts['scheme'] ?? ''));
-            $host = strtolower((string) ($parts['host'] ?? ''));
-            if (! in_array($scheme, ['https', 'http'], true) || ! $this->sameSite($host, $domain)
-                || (isset($parts['port']) && ! in_array((int) $parts['port'], [80, 443], true))) {
+            $target = $this->target($url, $domain);
+            $response = $target === null ? null : $this->request($target, $deadline);
+            if ($response === null) {
                 return null;
             }
-            $ip = $this->publicIp($host);
-            if ($ip === null) {
+            if (! $response->redirect()) {
+                return $this->page($response, $target['url']);
+            }
+            $location = trim((string) $response->header('Location'));
+            if ($location === '') {
                 return null;
             }
-            $port = $scheme === 'https' ? 443 : 80;
-
-            try {
-                $response = Http::withOptions([
-                    'allow_redirects' => false,
-                    'curl' => [CURLOPT_RESOLVE => ["{$host}:{$port}:".(str_contains($ip, ':') ? "[{$ip}]" : $ip)]],
-                    'on_headers' => static function ($r): void {
-                        if ((int) $r->getHeaderLine('Content-Length') > self::MAX_BYTES * 4) {
-                            throw new RuntimeException('response too large');
-                        }
-                    },
-                ])
-                    ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; KhorezmInvestBot/1.0)', 'Accept' => 'text/html'])
-                    ->connectTimeout(6)
-                    ->timeout(self::TIMEOUT)
-                    ->get($url);
-            } catch (ConnectionException|RequestException|RuntimeException) {
-                return null;
-            }
-
-            if ($response->redirect()) {
-                $location = trim((string) $response->header('Location'));
-                if ($location === '') {
-                    return null;
-                }
-                $url = $this->absolute($location, $url);
-
-                continue;
-            }
-            if (! $response->successful()) {
-                return null;
-            }
-            $type = strtolower((string) $response->header('Content-Type'));
-            if ($type !== '' && ! str_contains($type, 'html')) {
-                return null;
-            }
-
-            return ['url' => $url, 'html' => substr($response->body(), 0, self::MAX_BYTES)];
+            $url = $this->absolute($location, $target['url']);
         }
 
         return null;
+    }
+
+    /**
+     * What to request: the URL rebuilt from its checked parts (so the request
+     * goes exactly where the checks looked) and the public IP to pin.
+     *
+     * @return array{url: string, host: string, port: int, ip: string}|null
+     */
+    private function target(string $url, string $domain): ?array
+    {
+        $parts = parse_url($url) ?: [];
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        $port = self::DEFAULT_PORTS[$scheme] ?? null;
+        if ($port === null || ! $this->sameSite($host, $domain) || (int) ($parts['port'] ?? $port) !== $port) {
+            return null;
+        }
+        $ip = $this->publicIp($host);
+        if ($ip === null) {
+            return null;
+        }
+        $query = isset($parts['query']) ? '?'.$parts['query'] : '';
+
+        return ['url' => "{$scheme}://{$host}".($parts['path'] ?? '/').$query, 'host' => $host, 'port' => $port, 'ip' => $ip];
+    }
+
+    /** @param  array{url: string, host: string, port: int, ip: string}  $target */
+    private function request(array $target, int $deadline): ?Response
+    {
+        $left = ($deadline - Carbon::now()->getTimestampMs()) / 1000;
+        if ($left <= 0) {
+            return null;
+        }
+        $pin = str_contains($target['ip'], ':') ? "[{$target['ip']}]" : $target['ip'];
+        $connected = null;
+
+        try {
+            $response = Http::setHandler($this->transport)
+                ->withOptions([
+                    'allow_redirects' => false,
+                    'proxy' => '',
+                    'curl' => [CURLOPT_RESOLVE => ["{$target['host']}:{$target['port']}:{$pin}"]],
+                    'on_headers' => static function (MessageInterface $headers): void {
+                        if (self::declaredTooLarge($headers)) {
+                            throw new RuntimeException('response too large');
+                        }
+                    },
+                    'on_stats' => static function (TransferStats $stats) use (&$connected): void {
+                        $ip = $stats->getHandlerStat('primary_ip');
+                        $connected = is_string($ip) ? $ip : null;
+                    },
+                ])
+                ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; KhorezmInvestBot/1.0)', 'Accept' => 'text/html'])
+                ->connectTimeout(min(self::CONNECT_TIMEOUT, $left))
+                ->timeout(min(self::TIMEOUT, $left))
+                ->get($target['url']);
+        } catch (ConnectionException|RequestException|RuntimeException|MalformedUriException) {
+            return null;
+        }
+
+        return self::pinHeld($connected, $target['ip']) ? $response : null;
+    }
+
+    /** @return array{url: string, html: string}|null */
+    private function page(Response $response, string $url): ?array
+    {
+        $message = $response->toPsrResponse();
+        if (! $response->successful() || self::declaredTooLarge($message)) {
+            return null;
+        }
+        $type = strtolower($message->getHeaderLine('Content-Type'));
+        if ($type !== '' && ! str_contains($type, 'html')) {
+            return null;
+        }
+
+        return ['url' => $url, 'html' => self::readCapped($message->getBody())];
+    }
+
+    /** Checked on the headers (before any body) and again on the response. */
+    private static function declaredTooLarge(MessageInterface $message): bool
+    {
+        return (int) $message->getHeaderLine('Content-Length') > self::MAX_BYTES;
+    }
+
+    /** The body up to MAX_BYTES, read in chunks: never more is held in memory. */
+    private static function readCapped(StreamInterface $body): string
+    {
+        if ($body->isSeekable()) {
+            $body->rewind();
+        }
+        $html = '';
+        while (strlen($html) < self::MAX_BYTES && ! $body->eof()) {
+            $chunk = $body->read(min(self::CHUNK, self::MAX_BYTES - strlen($html)));
+            if ($chunk === '') {
+                break;
+            }
+            $html .= $chunk;
+        }
+
+        return $html;
+    }
+
+    /** Whether the connection went to the pinned IP; true when the transport reported none. */
+    private static function pinHeld(?string $connected, string $pinned): bool
+    {
+        if ($connected === null || $connected === '') {
+            return true;
+        }
+        $actual = inet_pton(trim($connected, '[]'));
+
+        return $actual !== false && $actual === inet_pton(trim($pinned, '[]'));
+    }
+
+    /** Whether $ip lies in $prefix ("address/bits", same family), compared on inet_pton bytes. */
+    private static function inPrefix(string $ip, string $prefix): bool
+    {
+        [$net, $bits] = explode('/', $prefix);
+        $address = inet_pton($ip);
+        $network = inet_pton($net);
+        if ($address === false || $network === false || strlen($address) !== strlen($network)) {
+            return false;
+        }
+        $whole = intdiv((int) $bits, 8);
+        if (strncmp($address, $network, $whole) !== 0) {
+            return false;
+        }
+        $rest = (int) $bits % 8;
+        $mask = (0xFF << (8 - $rest)) & 0xFF;
+
+        return $rest === 0 || (ord($address[$whole]) & $mask) === (ord($network[$whole]) & $mask);
     }
 
     private function sameSite(string $host, string $domain): bool
@@ -162,17 +316,18 @@ final class WebsiteReader
         if (! mb_check_encoding($html, 'UTF-8')) {
             $html = mb_convert_encoding($html, 'UTF-8', 'Windows-1251, Windows-1252, ISO-8859-9, ISO-8859-1');
         }
-        $html = preg_replace('~<(script|style|noscript|svg|nav|footer|form|iframe|header)\b[^>]*>.*?</\1\s*>~is', ' ', $html) ?? '';
-        $html = preg_replace('~<(br|/p|/div|/li|/h[1-6]|/section|/article|/td)\b[^>]*>~i', '$0 ', $html) ?? '';
-        $text = html_entity_decode(strip_tags($html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+        $clean = preg_replace('~<(script|style|noscript|svg|nav|footer|form|iframe|header)\b[^>]*>.*?</\1\s*>~is', ' ', $html);
+        $clean = $clean === null ? null : preg_replace('~<(br|/p|/div|/li|/h[1-6]|/section|/article|/td)\b[^>]*>~i', '$0 ', $clean);
+        // A PCRE limit (null) falls back to plain tag stripping, not to an empty page.
+        $text = html_entity_decode(strip_tags($clean ?? $html), ENT_QUOTES | ENT_HTML5, 'UTF-8');
 
-        return trim(preg_replace('/\s+/u', ' ', $text) ?? '');
+        return trim(preg_replace('/\s+/u', ' ', $text) ?? $text);
     }
 
     private function aboutUrl(string $html, string $base, string $domain): ?string
     {
         preg_match_all('~<a\b[^>]*\bhref\s*=\s*["\']([^"\'#]+)["\']~i', $html, $m);
-        foreach ($m[1] as $href) {
+        foreach ($m[1] ?? [] as $href) {
             $url = $this->absolute(html_entity_decode($href), $base);
             $host = strtolower((string) parse_url($url, PHP_URL_HOST));
             if ($this->sameSite($host, $domain) && preg_match(self::ABOUT, (string) parse_url($url, PHP_URL_PATH)) === 1) {
