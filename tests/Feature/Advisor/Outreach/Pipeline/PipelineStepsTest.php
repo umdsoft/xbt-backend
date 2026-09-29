@@ -627,6 +627,32 @@ class PipelineStepsTest extends OutreachTestCase
         $this->assertStringStartsWith('series:', $parked[0]->payload_json['reason']);
     }
 
+    public function test_the_shadow_limit_defaults_to_30_and_only_an_explicit_0_lifts_it(): void
+    {
+        $limit = static function (?string $env): int {
+            $had = array_key_exists('OUTREACH_PIPELINE_DRAFT_LIMIT', $_SERVER) ? $_SERVER['OUTREACH_PIPELINE_DRAFT_LIMIT'] : false;
+            if ($env === null) {
+                unset($_SERVER['OUTREACH_PIPELINE_DRAFT_LIMIT']);
+            } else {
+                $_SERVER['OUTREACH_PIPELINE_DRAFT_LIMIT'] = $env;
+            }
+            try {
+                return (require config_path('outreach.php'))['pipeline']['draft_limit'];
+            } finally {
+                if ($had === false) {
+                    unset($_SERVER['OUTREACH_PIPELINE_DRAFT_LIMIT']);
+                } else {
+                    $_SERVER['OUTREACH_PIPELINE_DRAFT_LIMIT'] = $had;
+                }
+            }
+        };
+
+        $this->assertSame(30, $limit(null));
+        $this->assertSame(30, $limit('')); // an empty value in .env is not an explicit 0
+        $this->assertSame(0, $limit('0'));
+        $this->assertSame(100, $limit('100'));
+    }
+
     public function test_the_shadow_limit_stops_drafting(): void
     {
         // The dev database may already hold local-AI series: the limit allows exactly one more.

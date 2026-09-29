@@ -42,7 +42,7 @@ final class PipelineStatus
             ],
             'drafted_today' => $local()->where('created_at', '>=', $todayUtc)->count(),
             'drafted_total' => $local()->count(),
-            'draft_limit' => (int) config('outreach.pipeline.draft_limit', 0),
+            'draft_limit' => (int) config('outreach.pipeline.draft_limit', 30),
             'templates' => ['available' => LetterTemplates::LANGUAGES, 'approved' => LetterTemplates::approvedLanguages()],
             'parked' => $this->queries->parked()->orderByDesc('pipeline_parked_at')->limit(self::PARKED_LIST)
                 ->get(['id', 'name', 'pipeline_error', 'pipeline_parked_at'])

@@ -256,7 +256,7 @@ final class DraftStep
 
     private function limitReached(): bool
     {
-        $limit = (int) config('outreach.pipeline.draft_limit', 0);
+        $limit = (int) config('outreach.pipeline.draft_limit', 30);
 
         return $limit > 0 && Message::query()->where('drafted_by', 'local_ai')->where('sequence_step', 1)->count() >= $limit;
     }
