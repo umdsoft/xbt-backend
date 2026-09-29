@@ -7,11 +7,13 @@ namespace App\Domains\Advisor\Outreach\Console;
 use App\Domains\Advisor\Outreach\Services\Pipeline\AiNodeUnavailable;
 use App\Domains\Advisor\Outreach\Services\Pipeline\DraftStep;
 use App\Domains\Advisor\Outreach\Services\Pipeline\FactsStep;
+use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineHealth;
 use App\Domains\Advisor\Outreach\Services\Pipeline\VerifyStep;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * One pass of the local-AI pipeline (spec 2026-09-29): verify leads, read
@@ -19,19 +21,22 @@ use Illuminate\Support\Facades\Log;
  * until OUTREACH_PIPELINE_ENABLED=true. Never approves or sends.
  *
  * Only one run at a time, also when started by hand next to the scheduler:
- * the cache lock outlives a slow node (a batch of node calls can take long).
+ * the cache lock covers the longest realistic run and no more, so a killed
+ * run blocks the next ones for at most that long. Each run records its start,
+ * finish and outcome in PipelineHealth; the Sending page flags a run that
+ * started longer ago than the lock and never finished.
  */
 final class RunPipelineCommand extends Command
 {
     private const LOCK = 'outreach:pipeline';
 
-    private const LOCK_SECONDS = 3 * 3600;
+    public const LOCK_SECONDS = PipelineHealth::RUN_LIMIT_SECONDS;
 
     protected $signature = 'outreach:pipeline';
 
     protected $description = 'Outreach local-AI pipeline: verify leads, read company facts, draft letter series (drafts only).';
 
-    public function handle(VerifyStep $verify, FactsStep $facts, DraftStep $draft): int
+    public function handle(VerifyStep $verify, FactsStep $facts, DraftStep $draft, PipelineHealth $health): int
     {
         if (! (bool) config('outreach.pipeline.enabled')) {
             $this->line('Pipeline is off (OUTREACH_PIPELINE_ENABLED).');
@@ -46,16 +51,20 @@ final class RunPipelineCommand extends Command
             return self::SUCCESS;
         }
 
+        $this->record(fn () => $health->runStarted(Carbon::now()));
+        $outcome = 'error'; // an exception escaped the steps
         try {
-            $this->runSteps($verify, $facts, $draft);
+            $outcome = $this->runSteps($verify, $facts, $draft);
         } finally {
+            $this->record(fn () => $health->runFinished($outcome, Carbon::now()));
             $lock->release();
         }
 
         return self::SUCCESS;
     }
 
-    private function runSteps(VerifyStep $verify, FactsStep $facts, DraftStep $draft): void
+    /** @return string the outcome: ok | node_down */
+    private function runSteps(VerifyStep $verify, FactsStep $facts, DraftStep $draft): string
     {
         $now = Carbon::now();
 
@@ -66,6 +75,20 @@ final class RunPipelineCommand extends Command
         } catch (AiNodeUnavailable $e) {
             Log::warning('outreach.pipeline.ai_node_down', ['error' => $e->getMessage()]);
             $this->warn('AI-node unavailable: '.$e->getMessage());
+
+            return 'node_down';
+        }
+
+        return 'ok';
+    }
+
+    /** The run record is a side record: failing to write it must not stop or mask the run. */
+    private function record(callable $write): void
+    {
+        try {
+            $write();
+        } catch (Throwable $e) {
+            report($e);
         }
     }
 

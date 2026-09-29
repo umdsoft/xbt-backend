@@ -34,6 +34,7 @@ final class PipelineStatus
         return [
             'enabled' => (bool) config('outreach.pipeline.enabled'),
             'node' => $this->health->get(),
+            'run' => $this->run($now),
             'queue' => [
                 'to_verify' => $this->queries->toVerify()->count(),
                 'to_facts' => $this->queries->toFacts()->count(),
@@ -83,6 +84,31 @@ final class PipelineStatus
         $this->audit->log($actor, 'pipeline.retry', 'company', $company->id, $reread ? ['facts_cleared' => $status] : []);
 
         return ['company_id' => $company->id, 'name' => (string) $company->name];
+    }
+
+    /**
+     * The last run. stuck: it started longer ago than a run can take and never finished, so it died and the
+     * pipeline may stand still (final review M8).
+     *
+     * @return array{started_at: ?string, finished_at: ?string, outcome: ?string, sites_unreachable: ?string, stuck: bool}|null
+     */
+    private function run(Carbon $now): ?array
+    {
+        $run = $this->health->run();
+        if ($run === null) {
+            return null;
+        }
+        $started = is_string($run['started_at'] ?? null) ? Carbon::parse($run['started_at']) : null;
+        $finished = $run['finished_at'] ?? null;
+
+        return [
+            'started_at' => $run['started_at'] ?? null,
+            'finished_at' => $finished,
+            'outcome' => $run['outcome'] ?? null,
+            'sites_unreachable' => $run['sites_unreachable'] ?? null,
+            'stuck' => $started !== null && $finished === null
+                && $started->lt($now->copy()->subSeconds(PipelineHealth::RUN_LIMIT_SECONDS)),
+        ];
     }
 
     /**

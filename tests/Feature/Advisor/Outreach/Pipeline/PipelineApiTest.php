@@ -8,6 +8,7 @@ namespace Tests\Feature\Advisor\Outreach\Pipeline;
 use App\Domains\Advisor\Outreach\Models\AuditEntry;
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Services\Letters\LetterTemplates;
+use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineHealth;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Tests\Feature\Advisor\Outreach\OutreachTestCase;
@@ -117,6 +118,24 @@ class PipelineApiTest extends OutreachTestCase
         $today = $api->getJson(self::BASE)->assertOk()->json('facts_today');
 
         $this->assertSame(['ok' => $baseline['ok'] + 1, 'thin' => $baseline['thin'] + 1, 'no_site' => $baseline['no_site'] + 2], $today);
+    }
+
+    public function test_a_run_that_started_over_90_minutes_ago_and_never_finished_is_flagged(): void
+    {
+        $health = app(PipelineHealth::class);
+        $api = $this->actingAs($this->viloyat(), 'sanctum');
+        $now = Carbon::create(2026, 10, 1, 6, 0, 0, 'UTC');
+        $this->travelTo($now);
+
+        $health->runStarted($now->copy()->subMinutes(89));
+        $api->getJson(self::BASE)->assertOk()->assertJsonPath('run.stuck', false)->assertJsonPath('run.finished_at', null);
+
+        $health->runStarted($now->copy()->subMinutes(91)); // killed (OOM, reboot): no finish was recorded
+        $api->getJson(self::BASE)->assertOk()->assertJsonPath('run.stuck', true)
+            ->assertJsonPath('run.started_at', '2026-10-01T04:29:00+00:00');
+
+        $health->runFinished('ok', $now->copy()->subMinutes(80));
+        $api->getJson(self::BASE)->assertOk()->assertJsonPath('run.stuck', false)->assertJsonPath('run.outcome', 'ok');
     }
 
     public function test_only_approvers_can_retry(): void

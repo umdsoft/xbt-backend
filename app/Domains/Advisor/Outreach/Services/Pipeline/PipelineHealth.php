@@ -14,6 +14,12 @@ use Illuminate\Support\Facades\DB;
  */
 final class PipelineHealth
 {
+    /**
+     * The longest a pipeline run can take (the run lock): 20 site reads of 30 s with a 120 s node call each plus
+     * 20 drafts of 120 s. A run that started longer ago and never finished died (killed, OOM, reboot).
+     */
+    public const RUN_LIMIT_SECONDS = 90 * 60;
+
     private const KEY = 'pipeline_ai_node';
 
     private const RUN_KEY = 'pipeline_run';
@@ -39,6 +45,20 @@ final class PipelineHealth
         return $this->read(self::KEY);
     }
 
+    /** A run starts: the previous run's record, notes included, is replaced. */
+    public function runStarted(Carbon $now): void
+    {
+        $this->write(self::RUN_KEY, [
+            'started_at' => $now->toIso8601String(), 'finished_at' => null, 'outcome' => null, 'sites_unreachable' => null,
+        ], $now);
+    }
+
+    /** @param  string  $outcome  ok | node_down | error */
+    public function runFinished(string $outcome, Carbon $now): void
+    {
+        $this->write(self::RUN_KEY, ['finished_at' => $now->toIso8601String(), 'outcome' => $outcome] + ($this->run() ?? []), $now);
+    }
+
     /**
      * The facts step stopped because site reads failed at the network level (UnreachableStreak): a note on the
      * current run, cleared when the next run starts.
@@ -48,7 +68,7 @@ final class PipelineHealth
         $this->write(self::RUN_KEY, ['sites_unreachable' => mb_substr($note, 0, 300)] + ($this->run() ?? []), $now);
     }
 
-    /** @return array<string, mixed>|null the last run: sites_unreachable (a note or null) */
+    /** @return array<string, mixed>|null the last run: started_at, finished_at, outcome, sites_unreachable (a note) */
     public function run(): ?array
     {
         return $this->read(self::RUN_KEY);

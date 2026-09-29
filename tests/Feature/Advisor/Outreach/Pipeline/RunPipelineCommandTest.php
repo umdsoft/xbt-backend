@@ -4,16 +4,24 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Advisor\Outreach\Pipeline;
 
+use App\Domains\Advisor\Outreach\Console\RunPipelineCommand;
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Services\Pipeline\HostResolver;
 use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineHealth;
 use App\Domains\Advisor\Outreach\Support\Stage;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Tests\Feature\Advisor\Outreach\OutreachTestCase;
 
 class RunPipelineCommandTest extends OutreachTestCase
 {
+    protected function tearDown(): void
+    {
+        $this->travelBack();
+        parent::tearDown();
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -53,6 +61,7 @@ class RunPipelineCommandTest extends OutreachTestCase
         $this->assertSame(Stage::VERIFIED, $lead->fresh()->stage);
         $this->assertFalse(app(PipelineHealth::class)->get()['ok']);
         $this->assertNull($lead->fresh()->facts);
+        $this->assertSame('node_down', app(PipelineHealth::class)->run()['outcome']);
         // The run lock is released even though the run stopped early.
         $this->assertTrue(Cache::lock('outreach:pipeline', 1)->get());
     }
@@ -69,6 +78,27 @@ class RunPipelineCommandTest extends OutreachTestCase
 
         $this->assertSame(Stage::FOUND, $lead->fresh()->stage);
         Http::assertNothingSent();
+    }
+
+    public function test_a_run_records_when_it_started_and_finished_and_how(): void
+    {
+        config(['outreach.pipeline.enabled' => true]);
+        $this->travelTo(Carbon::create(2026, 10, 1, 4, 30, 0, 'UTC'));
+        Http::fake();
+
+        $this->artisan('outreach:pipeline')->assertSuccessful();
+
+        $run = app(PipelineHealth::class)->run();
+        $this->assertSame('2026-10-01T04:30:00+00:00', $run['started_at']);
+        $this->assertSame('2026-10-01T04:30:00+00:00', $run['finished_at']);
+        $this->assertSame('ok', $run['outcome']);
+        $this->assertNull($run['sites_unreachable']);
+    }
+
+    public function test_the_run_lock_covers_the_longest_realistic_run_only(): void
+    {
+        // 20 site reads (30 s) with node calls (120 s) plus 20 drafts (120 s): about 90 minutes, not 3 hours.
+        $this->assertSame(90 * 60, RunPipelineCommand::LOCK_SECONDS);
     }
 
     public function test_batch_sizes_below_one_still_process_one_lead(): void
