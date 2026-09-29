@@ -98,7 +98,7 @@ final class BrandName
     private static function anchored(string $brand, string $crmName, string $domain): bool
     {
         $words = self::words($brand);
-        if ($words === [] || array_diff($words, self::GENERIC) === []) {
+        if ($words === [] || array_diff(self::foldDotless($words), self::foldDotless(self::GENERIC)) === []) {
             return false; // only generic words: whichever anchor holds, it names no company
         }
 
@@ -118,6 +118,17 @@ final class BrandName
 
         return $shorter > 0 && mb_strlen(implode('', $brand)) >= self::MIN_ANCHOR
             && array_slice($brand, 0, $shorter) === array_slice($crm, 0, $shorter);
+    }
+
+    /**
+     * ı folded to i, for the generic comparison only: an all-caps "YAZILIM" lowercases to "yazilim", not "yazılım".
+     *
+     * @param  array<int, string>  $words
+     * @return array<int, string>
+     */
+    private static function foldDotless(array $words): array
+    {
+        return str_replace('ı', 'i', $words);
     }
 
     /** One string starts with the other and the shorter has at least MIN_ANCHOR characters. */

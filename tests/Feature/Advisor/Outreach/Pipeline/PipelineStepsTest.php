@@ -357,6 +357,10 @@ class PipelineStepsTest extends OutreachTestCase
             ['Технологии Групп', 'Технологии Групп', 'tg.test', true], // "групп" is not "группа"
             ['Группа Компания', 'Группа Компания', 'gk.test', false],
             ['XB Software', 'ИксБи Софтваре', 'xbsoftware.com', true],
+            // generic words compare with ı folded to i: an all-caps YAZILIM lowercases to "yazilim"
+            ['YAZILIM', 'Acme Yazılım', 'yazilim.com.tr', false],
+            ['Yazılım Bilişim', 'Acme Yazılım', 'yazilimbilisim.com.tr', false],
+            ['Logo Yazılım', 'Logo Yazılım A.Ş.', 'logo.com.tr', true],
             // the 12 brand names eval r3 kept (the eval's domains are not in the repo: the brands' own are assumed)
             ['Forte Group', 'ФордэКонсалтинг', 'fortegroup.com', true],
             ['Exadel', 'Эксадел', 'exadel.com', true],
