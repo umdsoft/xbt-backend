@@ -8,13 +8,15 @@ use App\Domains\Advisor\Outreach\Services\Letters\HookRules;
 
 /**
  * The company's own name for the letter (facts.brand_name). The AI-node only proposes it. It is kept when it is
- * shaped like a name, has no banned words or contact details, is shown in the website text, and is anchored to
- * THIS lead. Both sides are compared lowercased with only letters (any script) and digits kept:
- * - domain: the brand and the domain's first label are prefixes of one another ("Forte Group" / fortegroup.com);
- * - CRM: the whole CRM name, legal forms dropped, contains the brand or the brand contains it;
- * and in both cases the shorter side has at least MIN_ANCHOR characters. So a partner ("Microsoft"), a slogan, a
- * generic heading ("Software Development Services" on softserve.com) or a short word ("IT" on itransition.com)
- * never names the letter. Mirrored by ai-node outreach/eval.py brand_name(); keep both in step.
+ * shaped like a name, has no banned words or contact details, is shown in the website text, is anchored to THIS
+ * lead and is not made of generic words only:
+ * - domain anchor: the brand and the domain's first label, lowercased with letters and digits only, are prefixes of
+ *   one another and the shorter has at least MIN_ANCHOR characters ("Forte Group" / fortegroup.com);
+ * - CRM anchor: the brand's words and the CRM name's words (legal forms dropped from both) start the same way,
+ *   word by word, and the brand has at least MIN_ANCHOR letters and digits ("Forte" / Forte Group, not "Group");
+ * - generic: a brand whose every word is in GENERIC ("Software", "Cloud Solutions") is dropped whichever anchor holds.
+ * So a partner ("Microsoft"), a slogan, a navigation item or a short word ("IT" on itransition.com) never names
+ * the letter. Mirrored by ai-node outreach/eval.py brand_name(); keep both in step.
  */
 final class BrandName
 {
@@ -28,15 +30,28 @@ final class BrandName
     /** Letters, combining marks, digits, spaces and . & ' + - only. */
     private const SHAPE = "/^[\\p{L}\\p{M}\\p{Nd} .&'+-]+$/u";
 
-    /** Characters the shorter side of an anchor needs (brand vs domain label, brand vs CRM name). */
+    /** Letters and digits an anchor needs: the shorter of brand and domain label, the brand for the CRM anchor. */
     private const MIN_ANCHOR = 4;
 
     /**
-     * Legal forms dropped from the (lowercased) CRM name before the comparison, as whole words with an optional
-     * final dot: LLC, Ltd, Limited, GmbH, Inc, Corp, LLP, Pvt, JSC, OOO/ООО, ОАО, ЗАО, ПАО, АО, ТОО, A.Ş./AŞ,
-     * Sp. z o.o.
+     * Legal forms dropped from the (lowercased) brand and CRM name before the CRM comparison, as whole words with an
+     * optional final dot: LLC, Ltd, Limited, GmbH, Inc, Corp, LLP, Pvt, JSC, OOO/ООО, ОАО, ЗАО, ПАО, АО, ТОО,
+     * A.Ş./AŞ, Sp. z o.o.
      */
     private const LEGAL_FORMS = '~(?<![\p{L}\p{N}])(?:l\.?l\.?c|ltd|limited|gmbh|inc|corp|llp|pvt|jsc|ooo|ооо|оао|зао|пао|ао|тоо|a\.?ş|sp\.?\s*z\s*o\.?\s*o)\.?(?![\p{L}\p{N}])~u';
+
+    /** Words that name no company on their own: a brand made only of them is a heading or a navigation item. */
+    private const GENERIC = [
+        'solutions', 'solution', 'systems', 'system', 'technologies', 'technology', 'tech', 'group', 'software', 'soft',
+        'services', 'service', 'digital', 'global', 'consulting', 'consultancy', 'international', 'company', 'holding',
+        'holdings', 'labs', 'lab', 'studio', 'studios', 'it', 'data', 'cloud', 'smart', 'development', 'engineering',
+        'partners', 'ventures', 'networks', 'media', 'games', 'logistics', 'team',
+        'решения', 'системы', 'технологии', 'группа', 'компания', 'софт', 'сервис', 'сервисы', 'холдинг', 'команда',
+        'teknoloji', 'teknolojileri', 'yazılım', 'grup', 'holding', 'bilişim', 'sistemleri', 'çözümleri', 'şirketi',
+        'texnologiyalar', 'həllər', 'qrup', 'sistemlər', 'şirkəti',
+        'gruppe', 'lösungen', 'systeme', 'technologien',
+        '科技', '集团', '软件', '公司',
+    ];
 
     /** The brand as the site spells it, or '' when it is not acceptable for this lead. */
     public static function fromSite(string $brand, string $siteText, string $crmName, string $domain): string
@@ -82,22 +97,47 @@ final class BrandName
 
     private static function anchored(string $brand, string $crmName, string $domain): bool
     {
-        $brand = self::normalised($brand);
-        $crm = self::normalised(preg_replace(self::LEGAL_FORMS, ' ', HookRules::simpleLower($crmName)) ?? '');
-
-        return self::overlaps($brand, $crm, anywhere: true)
-            || self::overlaps($brand, self::normalised(self::domainLabel($domain)), anywhere: false);
-    }
-
-    /** The shorter string has at least MIN_ANCHOR characters and starts (or, $anywhere, is contained in) the longer. */
-    private static function overlaps(string $a, string $b, bool $anywhere): bool
-    {
-        [$short, $long] = mb_strlen($a) <= mb_strlen($b) ? [$a, $b] : [$b, $a];
-        if (mb_strlen($short) < self::MIN_ANCHOR) {
-            return false;
+        $words = self::words($brand);
+        if ($words === [] || array_diff($words, self::GENERIC) === []) {
+            return false; // only generic words: whichever anchor holds, it names no company
         }
 
-        return $anywhere ? str_contains($long, $short) : str_starts_with($long, $short);
+        return self::sameStart($words, self::words($crmName))
+            || self::prefixes(self::normalised($brand), self::normalised(self::domainLabel($domain)));
+    }
+
+    /**
+     * The shorter word list is the start of the longer one, word by word, and the brand has MIN_ANCHOR letters/digits.
+     *
+     * @param  array<int, string>  $brand
+     * @param  array<int, string>  $crm
+     */
+    private static function sameStart(array $brand, array $crm): bool
+    {
+        $shorter = min(count($brand), count($crm));
+
+        return $shorter > 0 && mb_strlen(implode('', $brand)) >= self::MIN_ANCHOR
+            && array_slice($brand, 0, $shorter) === array_slice($crm, 0, $shorter);
+    }
+
+    /** One string starts with the other and the shorter has at least MIN_ANCHOR characters. */
+    private static function prefixes(string $a, string $b): bool
+    {
+        [$short, $long] = mb_strlen($a) <= mb_strlen($b) ? [$a, $b] : [$b, $a];
+
+        return mb_strlen($short) >= self::MIN_ANCHOR && str_starts_with($long, $short);
+    }
+
+    /**
+     * The name's words: lowercased one-to-one, legal forms dropped, split on anything that is not a letter or digit.
+     *
+     * @return array<int, string>
+     */
+    private static function words(string $name): array
+    {
+        $bare = preg_replace(self::LEGAL_FORMS, ' ', HookRules::simpleLower($name)) ?? '';
+
+        return preg_split('/[^\p{L}\p{Nd}]+/u', $bare, -1, PREG_SPLIT_NO_EMPTY) ?: [];
     }
 
     /** "exadel" from exadel.com (domains are stored lowercase, without scheme, www or path). */

@@ -289,6 +289,10 @@ class PipelineStepsTest extends OutreachTestCase
             ['Digital Craft LLC', 'digitalcraft.test', 'Digital Transformation Services. Digital Craft builds software for banks.', 'Digital Transformation Services', true],
             // dropped: a Chinese brand anchors to neither the Latin CRM name nor the domain
             ['Huolala', 'huolala.cn', '货拉拉 provides logistics, moving and errand services in many cities of China.', '货拉拉', true],
+            // dropped: a later word of the CRM name, or a brand of generic words only (a navigation item)
+            ['SaM Solutions', 'sam-sol.test', 'Solutions for banks. SaM Solutions builds software for banks.', 'Solutions', true],
+            ['Arvento Mobile Systems', 'arv-sys.test', 'Mobile Systems. Arvento provides fleet telematics solutions.', 'Mobile Systems', true],
+            ['Software Mind', 'softwaremind.com', 'Software for banks. Software Mind builds software for banks.', 'Software', true],
             // dropped: a partner, a slogan, a page heading and a parked page's registrar are not this lead
             ['Эксадел', 'exadel.by', 'Exadel builds software for banks. Exadel is a Microsoft Gold Partner.', 'Microsoft', true],
             ['Acme Soft', 'acmesoft.test', 'Engineering Tomorrow Together. Acme Soft builds payment apps for banks.', 'Engineering Tomorrow Together', true],
@@ -305,11 +309,12 @@ class PipelineStepsTest extends OutreachTestCase
         ]);
 
         $this->assertSame([
-            'acme-heading.test' => '', 'acme-parked.test' => '', 'acmesoft.test' => '', 'amsys.test' => 'Arvento',
+            'acme-heading.test' => '', 'acme-parked.test' => '', 'acmesoft.test' => '', 'amsys.test' => 'Arvento', 'arv-sys.test' => '',
             'bilgeadam.com' => '', 'cloudxyz.io' => '', 'digitalcraft.test' => '', 'exadel.by' => '', 'exadel.com' => 'Exadel',
             'exadel.de' => '', 'exadel.io' => 'Exadel', 'exd.test' => 'Exadel Software', 'fortegroup.com' => 'Forte Group',
             'fortegroup.net' => '', 'fortegroup.org' => '', 'funplus.com' => 'FunPlus', 'huolala.cn' => '', 'itransition.com' => '',
-            'kt-group.test' => 'Kron', 'softserve.com' => '', 'softteco.com' => 'SoftTeco', 'ssoc.test' => 'SmartSoC Solutions',
+            'kt-group.test' => 'Kron', 'sam-sol.test' => '', 'softserve.com' => '', 'softteco.com' => 'SoftTeco',
+            'softwaremind.com' => '', 'ssoc.test' => 'SmartSoC Solutions',
             'tr-soft.test' => 'Точные решения', 'trbel.by' => 'Точные решения', 'uzbeksoft.test' => '',
         ], $stored);
     }
@@ -329,7 +334,41 @@ class PipelineStepsTest extends OutreachTestCase
             ['Digital Transformation Services', 'Digital Craft LLC', 'digitalcraft.test', false],
             ['Forte', 'ФордэКонсалтинг', 'fortegrp.com', true], // the domain label starts with the whole brand
             ['Forte Group', 'ФордэКонсалтинг', 'fortegrp.com', false], // neither is a prefix of the other
-            ['SAP', 'SAP', 'sap.com', false], // the shorter side needs at least 4 characters
+            ['SAP', 'SAP', 'sap.com', false], // the brand needs at least 4 characters
+            // CRM anchor: whole words, from the first word of both (legal forms dropped on both sides)
+            ['Forte', 'Forte Group', 'fg.test', true],
+            ['SaM Solutions', 'SaM Solutions', 'sams.test', true],
+            ['Exadel Inc', 'Exadel', 'exd.test', true],
+            ['Точные решения', 'Точные решения', 'trbel.by', true],
+            ['Solutions', 'SaM Solutions', 'sams.test', false],
+            ['Solutions', 'SmartSoC Solutions Pvt Ltd', 'ssoc.test', false],
+            ['Group', 'Forte Group', 'fg.test', false],
+            ['Systems', 'Arvento Mobile Systems', 'amsys.test', false],
+            ['Mobile Systems', 'Arvento Mobile Systems', 'amsys.test', false],
+            ['Technologies', 'Kron Technologies', 'kt-group.test', false],
+            ['Craft', 'Digital Craft LLC', 'dc.test', false],
+            ['Teco', 'SoftTeco', 'softteco.com', false],
+            ['Forte Gr', 'Forte Group', 'fg.test', false], // "gr" is not the word "group"
+            // generic: every word on the generic list, whichever anchor holds
+            ['Software', 'Acme Software', 'softwaremind.com', false],
+            ['Cloud Solutions', 'Cloud Solutions Ltd', 'cloudsolutions.io', false],
+            ['Digital Services', 'Digital Services', 'digitalservices.test', false],
+            ['Технологии Групп', 'Технологии Групп', 'tg.test', true], // "групп" is not "группа"
+            ['Группа Компания', 'Группа Компания', 'gk.test', false],
+            ['XB Software', 'ИксБи Софтваре', 'xbsoftware.com', true],
+            // the 12 brand names eval r3 kept (the eval's domains are not in the repo: the brands' own are assumed)
+            ['Forte Group', 'ФордэКонсалтинг', 'fortegroup.com', true],
+            ['Exadel', 'Эксадел', 'exadel.com', true],
+            ['SaM Solutions', 'САМСОЛЮШНС', 'sam-solutions.com', true],
+            ['XB Software', 'ИксБи Софтваре', 'xbsoftware.com', true],
+            ['SoftTeco', 'СофтТеко', 'softteco.com', true],
+            ['TravelLine', 'ТРЭВЕЛ ЛАЙН СИСТЕМС', 'travelline.ru', true],
+            ['LeverX', 'Леверекс Интернешнл', 'leverx.com', true],
+            ['IntexSoft', 'ИнтэксСофт', 'intexsoft.com', true],
+            ['SmartSoC Solutions', 'SmartSoC Solutions Pvt Ltd', 'smartsocsolutions.test', true],
+            ['Oredata', 'OREDATA', 'oredata.com', true],
+            ['Arvento', 'Arvento Mobile Systems', 'arvento.com', true],
+            ['Kron', 'Kron Technologies', 'krontech.com', true],
         ];
 
         foreach ($cases as [$brand, $crm, $domain, $usable]) {
