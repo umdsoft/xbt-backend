@@ -9,9 +9,12 @@ use App\Domains\Advisor\Outreach\Services\Letters\HookRules;
 /**
  * The company's own name for the letter (facts.brand_name). The AI-node only proposes it. It is kept when it is
  * shaped like a name, has no banned words or contact details, is shown in the website text, and is anchored to
- * THIS lead: it equals the CRM name, starts with the CRM name's first word, or shares a prefix with the domain.
- * So a partner ("Microsoft"), a slogan, a page heading or a parked page's registrar never names the letter.
- * Mirrored by ai-node outreach/eval.py brand_name(); keep both in step.
+ * THIS lead. Both sides are compared lowercased with only letters (any script) and digits kept:
+ * - domain: the brand and the domain's first label are prefixes of one another ("Forte Group" / fortegroup.com);
+ * - CRM: the whole CRM name, legal forms dropped, contains the brand or the brand contains it;
+ * and in both cases the shorter side has at least MIN_ANCHOR characters. So a partner ("Microsoft"), a slogan, a
+ * generic heading ("Software Development Services" on softserve.com) or a short word ("IT" on itransition.com)
+ * never names the letter. Mirrored by ai-node outreach/eval.py brand_name(); keep both in step.
  */
 final class BrandName
 {
@@ -25,8 +28,15 @@ final class BrandName
     /** Letters, combining marks, digits, spaces and . & ' + - only. */
     private const SHAPE = "/^[\\p{L}\\p{M}\\p{Nd} .&'+-]+$/u";
 
-    /** The brand and the domain's first label must share this many leading characters (fewer when one is shorter). */
-    private const ANCHOR_PREFIX = 4;
+    /** Characters the shorter side of an anchor needs (brand vs domain label, brand vs CRM name). */
+    private const MIN_ANCHOR = 4;
+
+    /**
+     * Legal forms dropped from the (lowercased) CRM name before the comparison, as whole words with an optional
+     * final dot: LLC, Ltd, Limited, GmbH, Inc, Corp, LLP, Pvt, JSC, OOO/ООО, ОАО, ЗАО, ПАО, АО, ТОО, A.Ş./AŞ,
+     * Sp. z o.o.
+     */
+    private const LEGAL_FORMS = '~(?<![\p{L}\p{N}])(?:l\.?l\.?c|ltd|limited|gmbh|inc|corp|llp|pvt|jsc|ooo|ооо|оао|зао|пао|ао|тоо|a\.?ş|sp\.?\s*z\s*o\.?\s*o)\.?(?![\p{L}\p{N}])~u';
 
     /** The brand as the site spells it, or '' when it is not acceptable for this lead. */
     public static function fromSite(string $brand, string $siteText, string $crmName, string $domain): string
@@ -72,21 +82,22 @@ final class BrandName
 
     private static function anchored(string $brand, string $crmName, string $domain): bool
     {
-        $brand = HookRules::simpleLower($brand);
-        $crm = HookRules::simpleLower(self::squash($crmName));
-        if ($crm !== '' && (str_replace(' ', '', $brand) === str_replace(' ', '', $crm)
-            || explode(' ', $brand)[0] === explode(' ', $crm)[0])) {
-            return true;
-        }
+        $brand = self::normalised($brand);
+        $crm = self::normalised(preg_replace(self::LEGAL_FORMS, ' ', HookRules::simpleLower($crmName)) ?? '');
 
-        return self::sharesPrefix(self::lettersAndDigits($brand), self::lettersAndDigits(self::domainLabel($domain)));
+        return self::overlaps($brand, $crm, anywhere: true)
+            || self::overlaps($brand, self::normalised(self::domainLabel($domain)), anywhere: false);
     }
 
-    private static function sharesPrefix(string $a, string $b): bool
+    /** The shorter string has at least MIN_ANCHOR characters and starts (or, $anywhere, is contained in) the longer. */
+    private static function overlaps(string $a, string $b, bool $anywhere): bool
     {
-        $need = min(self::ANCHOR_PREFIX, mb_strlen($a), mb_strlen($b));
+        [$short, $long] = mb_strlen($a) <= mb_strlen($b) ? [$a, $b] : [$b, $a];
+        if (mb_strlen($short) < self::MIN_ANCHOR) {
+            return false;
+        }
 
-        return $need > 0 && mb_substr($a, 0, $need) === mb_substr($b, 0, $need);
+        return $anywhere ? str_contains($long, $short) : str_starts_with($long, $short);
     }
 
     /** "exadel" from exadel.com (domains are stored lowercase, without scheme, www or path). */
@@ -97,9 +108,10 @@ final class BrandName
         return explode('.', $host)[0];
     }
 
-    private static function lettersAndDigits(string $s): string
+    /** Lowercase (one-to-one, like the node), letters of any script and decimal digits only. */
+    private static function normalised(string $s): string
     {
-        return preg_replace('/[^\p{L}\p{Nd}]+/u', '', $s) ?? '';
+        return preg_replace('/[^\p{L}\p{Nd}]+/u', '', HookRules::simpleLower($s)) ?? '';
     }
 
     private static function squash(string $s): string

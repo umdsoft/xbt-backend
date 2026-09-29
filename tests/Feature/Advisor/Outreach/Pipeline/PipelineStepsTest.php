@@ -11,6 +11,7 @@ use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Models\Suppression;
 use App\Domains\Advisor\Outreach\Services\Letters\LetterTemplates;
 use App\Domains\Advisor\Outreach\Services\Pipeline\AiNodeUnavailable;
+use App\Domains\Advisor\Outreach\Services\Pipeline\BrandName;
 use App\Domains\Advisor\Outreach\Services\Pipeline\DraftStep;
 use App\Domains\Advisor\Outreach\Services\Pipeline\FactsStep;
 use App\Domains\Advisor\Outreach\Services\Pipeline\HostResolver;
@@ -256,9 +257,22 @@ class PipelineStepsTest extends OutreachTestCase
             ['Эксадел', 'exadel.com', 'Exadel provides digital engineering services to enterprises.', 'Exadel', true],
             // kept in the site's spelling, not the model's
             ['Эксадел', 'exadel.io', 'Exadel provides digital engineering services to enterprises.', 'exadel', true],
-            // kept: the CRM name itself, or its first word
+            ['СофтТеко', 'softteco.com', 'SoftTeco provides custom software development and IT consulting.', 'SoftTeco', true],
+            ['FunPlus', 'funplus.com', 'FunPlus develops and publishes mobile games for players worldwide.', 'FunPlus', true],
+            // kept: the whole CRM name (legal forms dropped) contains the brand, or the brand contains it
             ['Точные решения', 'trbel.by', 'Точные решения разрабатывает веб- и мобильные приложения на заказ.', 'Точные решения', true],
+            ['ООО «Точные решения»', 'tr-soft.test', 'Точные решения разрабатывает веб- и мобильные приложения на заказ.', 'Точные решения', true],
             ['Arvento Mobile Systems', 'amsys.test', 'Arvento provides fleet telematics and vehicle tracking solutions.', 'Arvento', true],
+            ['SmartSoC Solutions Pvt Ltd', 'ssoc.test', 'SmartSoC Solutions designs semiconductor chips and embedded software.', 'SmartSoC Solutions', true],
+            ['Kron Technologies', 'kt-group.test', 'Kron builds privileged access management software for enterprises.', 'Kron', true],
+            ['Exadel LLC', 'exd.test', 'Exadel Software provides digital engineering services to enterprises.', 'Exadel Software', true],
+            // dropped: a generic heading or a short word that only starts like the domain or the CRM name
+            ['SoftServe', 'softserve.com', 'Software Development Services. SoftServe builds software for banks.', 'Software Development Services', true],
+            ['Itransition', 'itransition.com', 'IT services and consulting. Itransition builds software for banks.', 'IT', true],
+            ['CloudXYZ Ltd', 'cloudxyz.io', 'Cloud Solutions for business. CloudXYZ builds software for banks.', 'Cloud Solutions', true],
+            ['Digital Craft LLC', 'digitalcraft.test', 'Digital Transformation Services. Digital Craft builds software for banks.', 'Digital Transformation Services', true],
+            // dropped: a Chinese brand anchors to neither the Latin CRM name nor the domain
+            ['Huolala', 'huolala.cn', '货拉拉 provides logistics, moving and errand services in many cities of China.', '货拉拉', true],
             // dropped: a partner, a slogan, a page heading and a parked page's registrar are not this lead
             ['Эксадел', 'exadel.by', 'Exadel builds software for banks. Exadel is a Microsoft Gold Partner.', 'Microsoft', true],
             ['Acme Soft', 'acmesoft.test', 'Engineering Tomorrow Together. Acme Soft builds payment apps for banks.', 'Engineering Tomorrow Together', true],
@@ -276,10 +290,35 @@ class PipelineStepsTest extends OutreachTestCase
 
         $this->assertSame([
             'acme-heading.test' => '', 'acme-parked.test' => '', 'acmesoft.test' => '', 'amsys.test' => 'Arvento',
-            'bilgeadam.com' => '', 'exadel.by' => '', 'exadel.com' => 'Exadel', 'exadel.de' => '', 'exadel.io' => 'Exadel',
-            'fortegroup.com' => 'Forte Group', 'fortegroup.net' => '', 'fortegroup.org' => '', 'trbel.by' => 'Точные решения',
-            'uzbeksoft.test' => '',
+            'bilgeadam.com' => '', 'cloudxyz.io' => '', 'digitalcraft.test' => '', 'exadel.by' => '', 'exadel.com' => 'Exadel',
+            'exadel.de' => '', 'exadel.io' => 'Exadel', 'exd.test' => 'Exadel Software', 'fortegroup.com' => 'Forte Group',
+            'fortegroup.net' => '', 'fortegroup.org' => '', 'funplus.com' => 'FunPlus', 'huolala.cn' => '', 'itransition.com' => '',
+            'kt-group.test' => 'Kron', 'softserve.com' => '', 'softteco.com' => 'SoftTeco', 'ssoc.test' => 'SmartSoC Solutions',
+            'tr-soft.test' => 'Точные решения', 'trbel.by' => 'Точные решения', 'uzbeksoft.test' => '',
         ], $stored);
+    }
+
+    public function test_the_draft_time_recheck_uses_the_same_anchor_rule(): void
+    {
+        // [brand, CRM name, domain, usable]: facts stored before the rule are checked again when the letter is written.
+        $cases = [
+            ['Forte Group', 'ФордэКонсалтинг', 'fortegroup.com', true],
+            ['Exadel', 'Эксадел', 'www.exadel.com', true],
+            ['Точные решения', 'ООО Точные решения', 'trbel.by', true],
+            ['SmartSoC Solutions', 'SmartSoC Solutions Pvt. Ltd.', 'ssoc.test', true],
+            ['Exadel Software', 'Exadel, Inc.', 'exd.test', true],
+            ['Software Development Services', 'SoftServe', 'softserve.com', false],
+            ['IT', 'Itransition', 'itransition.com', false],
+            ['Cloud Solutions', 'CloudXYZ Ltd', 'cloudxyz.io', false],
+            ['Digital Transformation Services', 'Digital Craft LLC', 'digitalcraft.test', false],
+            ['Forte', 'ФордэКонсалтинг', 'fortegrp.com', true], // the domain label starts with the whole brand
+            ['Forte Group', 'ФордэКонсалтинг', 'fortegrp.com', false], // neither is a prefix of the other
+            ['SAP', 'SAP', 'sap.com', false], // the shorter side needs at least 4 characters
+        ];
+
+        foreach ($cases as [$brand, $crm, $domain, $usable]) {
+            $this->assertSame($usable, BrandName::usable($brand, $crm, $domain), "{$brand} / {$crm} / {$domain}");
+        }
     }
 
     public function test_a_stored_brand_name_not_anchored_to_the_lead_does_not_name_the_letter(): void
