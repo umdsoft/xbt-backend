@@ -40,11 +40,18 @@ final class LeadFailures
 
     /**
      * @param  string  $error  short, e.g. "error: RuntimeException: boom" or "site_unreachable: …"
-     * @return bool whether this was the last attempt and the lead is now parked
+     * @param  bool  $counts  false for a failure with a common cause (FailureStreak): the lead only goes behind
+     *                        the others; no error is counted and its pipeline_error stays
+     * @return bool whether this was the last error and the lead is now parked
      */
-    public function failed(Company $company, string $step, string $error): bool
+    public function failed(Company $company, string $step, string $error, bool $counts = true): bool
     {
         $reason = mb_substr("{$step}: {$error}", 0, 300);
+        if (! $counts) {
+            $this->rotate($company, $step, $reason);
+
+            return false;
+        }
 
         return DB::connection('advisor')->transaction(function () use ($company, $step, $reason): bool {
             $errors = (int) Company::query()->whereKey($company->id)->lockForUpdate()->value('pipeline_errors') + 1;
@@ -61,6 +68,17 @@ final class LeadFailures
             }
 
             return $park;
+        });
+    }
+
+    private function rotate(Company $company, string $step, string $reason): void
+    {
+        DB::connection('advisor')->transaction(function () use ($company, $step, $reason): void {
+            $errors = (int) Company::query()->whereKey($company->id)->lockForUpdate()->value('pipeline_errors');
+            Company::query()->whereKey($company->id)->update(['pipeline_tried_at' => $company->fromDateTime(now())]);
+            $this->audit->log(Actor::system(), 'pipeline.failed', 'company', $company->id, [
+                'step' => $step, 'error' => $reason, 'errors' => $errors, 'counted' => false, 'parked' => false,
+            ]);
         });
     }
 }

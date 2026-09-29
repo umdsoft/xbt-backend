@@ -18,9 +18,10 @@ use Throwable;
  * no-facts sentence); that is not an error. A lead the node refuses gets
  * status `thin` plus a pipeline_error, so the refusal stays visible. A site
  * that cannot be reached at the network level stores nothing: the lead is
- * read again on a later run (an attempt), and UnreachableStreak stops the
- * step when the server itself cannot reach sites. facts.domain is the domain
- * read, so a corrected domain is read again (PipelineQueries::toFacts).
+ * read again on a later run. FailureStreak holds such leads, and leads that
+ * threw, until it is clear whether the cause was theirs (counted) or common
+ * to all (3 in a row: the step stops, nothing counted). facts.domain is the
+ * domain read, so a corrected domain is read again (PipelineQueries::toFacts).
  * facts.brand_name is the name the company uses on its own site (the CRM
  * may hold a registry-style legal name), kept only for `ok` facts and only
  * when BrandName anchors it to this lead; DraftStep addresses the letter to it.
@@ -47,42 +48,67 @@ final class FactsStep
         $outages ??= new NodeOutageCheck($this->node);
         $counts = ['ok' => 0, 'thin' => 0, 'no_site' => 0, 'unreachable' => 0, 'failed' => 0, 'parked' => 0];
         $rejections = new RejectionStreak($this->health);
-        $sites = new UnreachableStreak($this->health);
+        $sites = FailureStreak::sites($this->failures, $this->health);
+        $errors = FailureStreak::errors($this->failures, $this->health, 'facts');
         $leads = $this->queries->inTurn($this->queries->toFacts())->limit($batch)->get();
 
-        foreach ($leads as $company) {
-            if ($sites->stopped()) {
-                break; // the server cannot reach sites now: the rest waits for a later run
-            }
-            try {
-                $counts[$this->extract($company, $now, $rejections, $sites)]++;
-            } catch (AiNodeUnavailable $e) {
-                if (! $outages->isLeadFailure($e)) {
-                    throw $e; // the node is down: no lead is touched
+        try {
+            foreach ($leads as $company) {
+                if ($sites->tripped() || $errors->tripped()) {
+                    break; // a common cause (no network, a bug): the rest waits for a later run
                 }
-                $counts[$this->failures->failed($company, 'facts', 'node: '.$e->getMessage()) ? 'parked' : 'failed']++;
-            } catch (Throwable $e) {
-                // One bad lead (a DB error, an unforeseen client error) must not stop the run for every lead.
-                report($e);
-                $counts[$this->failures->failed($company, 'facts', 'error: '.LeadFailures::describe($e)) ? 'parked' : 'failed']++;
+                try {
+                    $outcome = $this->extract($company, $now, $rejections, $sites);
+                    if ($outcome !== 'unreachable') {
+                        $counts['parked'] += $sites->settle(); // a site answered: the network works
+                    }
+                    $counts['parked'] += $errors->settle(); // this lead did not throw
+                    $counts[$outcome]++;
+                } catch (AiNodeUnavailable $e) {
+                    if (! $outages->isLeadFailure($e)) {
+                        throw $e; // the node is down: no lead is touched
+                    }
+                    $counts[$this->failures->failed($company, 'facts', 'node: '.$e->getMessage()) ? 'parked' : 'failed']++;
+                } catch (Throwable $e) {
+                    // One bad lead (a DB error, an unforeseen client error) must not stop the run for every lead.
+                    report($e);
+                    $errors->failed($company, 'error: '.LeadFailures::describe($e));
+                    $counts['failed']++;
+                }
             }
+        } finally {
+            $counts['parked'] += self::settle($sites, $errors); // no trip: the held failures were the leads' own
         }
 
         return $counts;
     }
 
-    /** @return string the facts status written (ok | thin | no_site), or unreachable | parked when nothing was */
-    private function extract(Company $company, Carbon $now, RejectionStreak $streak, UnreachableStreak $sites): string
+    /** Counting is a side record when the run is already stopping: a failure to count is reported, not thrown. */
+    private static function settle(FailureStreak ...$streaks): int
+    {
+        $parked = 0;
+        foreach ($streaks as $streak) {
+            try {
+                $parked += $streak->settle();
+            } catch (Throwable $e) {
+                report($e);
+            }
+        }
+
+        return $parked;
+    }
+
+    /** @return string the facts status written (ok | thin | no_site), or unreachable when nothing was */
+    private function extract(Company $company, Carbon $now, RejectionStreak $streak, FailureStreak $sites): string
     {
         try {
             $page = $this->reader->read((string) $company->domain);
         } catch (SiteUnreachable $e) {
             // The network or the site may be down for a while: no facts are stored, the lead is read again later.
-            $sites->failed($e->getMessage());
+            $sites->failed($company, 'site_unreachable: '.$e->getMessage());
 
-            return $this->failures->failed($company, 'facts', 'site_unreachable: '.$e->getMessage()) ? 'parked' : 'unreachable';
+            return 'unreachable';
         }
-        $sites->reached();
         $facts = [
             'what_they_do' => '', 'facts' => [], 'brand_name' => '', 'source_url' => $page['url'] ?? null,
             'domain' => (string) $company->domain, 'fetched_at' => $now->toIso8601String(), 'model' => null, 'status' => 'no_site',

@@ -93,7 +93,7 @@ final class PipelineStatus
      * The last run. stuck: it started longer ago than a run can take and never finished, so it died and the
      * pipeline may stand still (final review M8).
      *
-     * @return array{started_at: ?string, finished_at: ?string, outcome: ?string, sites_unreachable: ?string, stuck: bool}|null
+     * @return array{started_at: ?string, finished_at: ?string, outcome: ?string, sites_unreachable: ?string, systemic_error: ?string, stuck: bool}|null
      */
     private function run(Carbon $now): ?array
     {
@@ -109,6 +109,7 @@ final class PipelineStatus
             'finished_at' => $finished,
             'outcome' => $run['outcome'] ?? null,
             'sites_unreachable' => $run['sites_unreachable'] ?? null,
+            'systemic_error' => $run['systemic_error'] ?? null,
             'stuck' => $started !== null && $finished === null
                 && $started->lt($now->copy()->subSeconds(PipelineHealth::RUN_LIMIT_SECONDS)),
         ];

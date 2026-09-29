@@ -511,6 +511,9 @@ class PipelineStepsTest extends OutreachTestCase
         $this->assertSame($this->factsCounts(['unreachable' => 3]), app(FactsStep::class)->run(20, Carbon::now()));
 
         $this->assertSame(1, $leads->filter(fn (Company $l): bool => $l->fresh()->pipeline_tried_at === null)->count());
+        // Not the leads' fault: they go behind the others, but no error is counted and nothing is overwritten.
+        $this->assertSame([0, 0, 0, 0], $leads->map(fn (Company $l): int => $l->fresh()->pipeline_errors)->all());
+        $this->assertSame([null, null, null, null], $leads->map(fn (Company $l): ?string => $l->fresh()->pipeline_error)->all());
         $this->assertStringContainsString('3 times in a row', (string) app(PipelineHealth::class)->run()['sites_unreachable']);
         Log::shouldHaveReceived('warning')->with('outreach.pipeline.sites_unreachable', Mockery::any())->once();
     }
@@ -522,6 +525,52 @@ class PipelineStepsTest extends OutreachTestCase
         Http::fake(fn (Request $r) => str_contains($r->url(), $answering) ? Http::response('', 404) : Http::failedConnection('refused'));
 
         $this->assertSame($this->factsCounts(['unreachable' => 4, 'no_site' => 1]), app(FactsStep::class)->run(20, Carbon::now()));
+
+        // The readable site shows the network works: the two before it are counted then, the two after at the end.
+        $errors = Company::query()->whereIn('domain', $domains)->orderByDesc('icp_score')->pluck('pipeline_errors')->all();
+        $this->assertSame([1, 1, 0, 1, 1], $errors);
+    }
+
+    public function test_three_errors_in_a_row_stop_the_step_without_counting_them(): void
+    {
+        // A bug that fails every lead is not the leads' fault: stop, and do not use up their errors.
+        $leads = collect([40, 30, 20, 10])->map(fn (int $icp): Company => $this->withFacts($this->lead(['icp_score' => $icp])));
+        Log::spy();
+        Exceptions::fake();
+        Http::fake(fn () => throw new RuntimeException('column "x" does not exist'));
+
+        $counts = app(DraftStep::class)->run(20, Carbon::now());
+
+        $this->assertSame(3, $counts['failed']);
+        $this->assertSame(0, $counts['parked']);
+        $fresh = $leads->map(fn (Company $l): Company => $l->fresh());
+        $this->assertSame([0, 0, 0, 0], $fresh->map(fn (Company $l): int => $l->pipeline_errors)->all());
+        $this->assertSame([true, true, true, false], $fresh->map(fn (Company $l): bool => $l->pipeline_tried_at !== null)->all());
+        $this->assertStringContainsString('RuntimeException', (string) app(PipelineHealth::class)->run()['systemic_error']);
+        $this->assertFalse($this->audits($leads[0], 'pipeline.failed')[0]->payload_json['counted']);
+        Log::shouldHaveReceived('warning')->with('outreach.pipeline.systemic_error', Mockery::any())->once();
+    }
+
+    public function test_errors_that_are_not_in_a_row_are_counted(): void
+    {
+        $failing = $this->withFacts($this->lead(['icp_score' => 90]));
+        $this->withFacts($this->lead(['icp_score' => 10]));
+        Exceptions::fake();
+        $calls = 0;
+        Http::fake(function () use (&$calls) {
+            if (++$calls === 1) {
+                throw new RuntimeException('deadlock detected');
+            }
+
+            return $this->goodHook();
+        });
+
+        $counts = app(DraftStep::class)->run(20, Carbon::now());
+
+        $this->assertSame(1, $counts['failed']);
+        $this->assertSame(1, $counts['drafted']);
+        $this->assertSame(1, $failing->fresh()->pipeline_errors);
+        $this->assertSame('draft: error: RuntimeException: deadlock detected', $failing->fresh()->pipeline_error);
     }
 
     public function test_facts_keep_the_domain_read_and_a_corrected_domain_is_read_again(): void

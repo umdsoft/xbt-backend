@@ -49,7 +49,8 @@ final class PipelineHealth
     public function runStarted(Carbon $now): void
     {
         $this->write(self::RUN_KEY, [
-            'started_at' => $now->toIso8601String(), 'finished_at' => null, 'outcome' => null, 'sites_unreachable' => null,
+            'started_at' => $now->toIso8601String(), 'finished_at' => null, 'outcome' => null,
+            'sites_unreachable' => null, 'systemic_error' => null,
         ], $now);
     }
 
@@ -60,7 +61,7 @@ final class PipelineHealth
     }
 
     /**
-     * The facts step stopped because site reads failed at the network level (UnreachableStreak): a note on the
+     * The facts step stopped because site reads failed at the network level (FailureStreak): a note on the
      * current run, cleared when the next run starts.
      */
     public function recordSitesUnreachable(string $note, Carbon $now): void
@@ -68,7 +69,13 @@ final class PipelineHealth
         $this->write(self::RUN_KEY, ['sites_unreachable' => mb_substr($note, 0, 300)] + ($this->run() ?? []), $now);
     }
 
-    /** @return array<string, mixed>|null the last run: started_at, finished_at, outcome, sites_unreachable (a note) */
+    /** A step stopped after unexpected errors in a row (FailureStreak): a note on the current run. */
+    public function recordSystemicError(string $note, Carbon $now): void
+    {
+        $this->write(self::RUN_KEY, ['systemic_error' => mb_substr($note, 0, 300)] + ($this->run() ?? []), $now);
+    }
+
+    /** @return array<string, mixed>|null the last run: started_at, finished_at, outcome, sites_unreachable, systemic_error */
     public function run(): ?array
     {
         return $this->read(self::RUN_KEY);

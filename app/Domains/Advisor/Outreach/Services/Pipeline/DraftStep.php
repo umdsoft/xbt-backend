@@ -60,28 +60,51 @@ final class DraftStep
         $outages ??= new NodeOutageCheck($this->node);
         $counts = ['drafted' => 0, 'fallback' => 0, 'retry' => 0, 'parked' => 0, 'unapproved' => 0, 'skipped' => 0, 'limit' => 0, 'failed' => 0];
         $streak = new RejectionStreak($this->health);
+        $errors = FailureStreak::errors($this->failures, $this->health, 'draft');
         $leads = $this->queries->inTurn($this->queries->toDraft())->with('country')->limit($batch)->get()->values();
 
-        foreach ($leads as $i => $company) {
-            if ($this->limitReached()) {
-                $counts['limit'] = $leads->count() - $i;
-                break;
-            }
-            try {
-                $counts[$this->draft($company, $streak)]++;
-            } catch (AiNodeUnavailable $e) {
-                if (! $outages->isLeadFailure($e)) {
-                    throw $e; // the node is down: no lead is touched
+        try {
+            foreach ($leads as $i => $company) {
+                if ($errors->tripped()) {
+                    break; // a common cause (a bug): the rest waits for a later run
                 }
-                $counts[$this->failures->failed($company, 'draft', 'node: '.$e->getMessage()) ? 'parked' : 'failed']++;
-            } catch (Throwable $e) {
-                // One bad lead (a DB error, an unforeseen client error) must not stop the run for every lead.
-                report($e);
-                $counts[$this->failures->failed($company, 'draft', 'error: '.LeadFailures::describe($e)) ? 'parked' : 'failed']++;
+                if ($this->limitReached()) {
+                    $counts['limit'] = $leads->count() - $i;
+                    break;
+                }
+                try {
+                    $outcome = $this->draft($company, $streak);
+                    $counts['parked'] += $errors->settle(); // this lead did not throw
+                    $counts[$outcome]++;
+                } catch (AiNodeUnavailable $e) {
+                    if (! $outages->isLeadFailure($e)) {
+                        throw $e; // the node is down: no lead is touched
+                    }
+                    $counts[$this->failures->failed($company, 'draft', 'node: '.$e->getMessage()) ? 'parked' : 'failed']++;
+                } catch (Throwable $e) {
+                    // One bad lead (a DB error, an unforeseen client error) must not stop the run for every lead.
+                    report($e);
+                    $errors->failed($company, 'error: '.LeadFailures::describe($e));
+                    $counts['failed']++;
+                }
             }
+        } finally {
+            $counts['parked'] += self::settle($errors); // no trip: the held failures were the leads' own
         }
 
         return $counts;
+    }
+
+    /** Counting is a side record when the run is already stopping: a failure to count is reported, not thrown. */
+    private static function settle(FailureStreak $errors): int
+    {
+        try {
+            return $errors->settle();
+        } catch (Throwable $e) {
+            report($e);
+
+            return 0;
+        }
     }
 
     private function draft(Company $company, RejectionStreak $streak): string
