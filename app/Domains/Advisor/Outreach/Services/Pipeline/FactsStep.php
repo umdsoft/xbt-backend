@@ -20,8 +20,9 @@ use Throwable;
  * that cannot be reached at the network level stores nothing: the lead is
  * read again on a later run. FailureStreak holds such leads, and leads that
  * threw, until it is clear whether the cause was theirs (counted) or common
- * to all (3 in a row: the step stops, nothing counted). facts.domain is the
- * domain read, so a corrected domain is read again (PipelineQueries::toFacts).
+ * to all (3 in a row and the canary site does not answer, or 3 errors in a
+ * row: the step stops, nothing counted). facts.domain is the domain read, so
+ * a corrected domain is read again (PipelineQueries::toFacts).
  * facts.brand_name is the name the company uses on its own site (the CRM
  * may hold a registry-style legal name), kept only for `ok` facts and only
  * when BrandName anchors it to this lead; DraftStep addresses the letter to it.
@@ -48,7 +49,7 @@ final class FactsStep
         $outages ??= new NodeOutageCheck($this->node);
         $counts = ['ok' => 0, 'thin' => 0, 'no_site' => 0, 'unreachable' => 0, 'failed' => 0, 'parked' => 0];
         $rejections = new RejectionStreak($this->health);
-        $sites = FailureStreak::sites($this->failures, $this->health);
+        $sites = FailureStreak::sites($this->failures, $this->health, fn (): bool => $this->canaryAnswers());
         $errors = FailureStreak::errors($this->failures, $this->health, 'facts');
         $leads = $this->queries->inTurn($this->queries->toFacts())->limit($batch)->get();
 
@@ -62,7 +63,7 @@ final class FactsStep
                     $outcome = $this->extract($company, $now, $rejections);
                 } catch (SiteUnreachable $e) {
                     // The network or the site may be down for a while: no facts are stored, the lead is read again later.
-                    $sites->failed($company, 'site_unreachable: '.$e->getMessage());
+                    $counts['parked'] += $sites->failed($company, 'site_unreachable: '.$e->getMessage());
                     $outcome = 'unreachable';
                 } catch (AiNodeUnavailable $e) {
                     if (! $outages->isLeadFailure($e)) {
@@ -91,6 +92,25 @@ final class FactsStep
         }
 
         return $counts;
+    }
+
+    /**
+     * Whether the canary site (config outreach.pipeline.canary_domain) answers at all, through the same reader and
+     * rules: any content outcome means the server reaches websites, so unreachable leads are their own problem.
+     */
+    private function canaryAnswers(): bool
+    {
+        try {
+            $this->reader->read(trim((string) config('outreach.pipeline.canary_domain')) ?: 'example.com');
+
+            return true;
+        } catch (SiteUnreachable) {
+            return false;
+        } catch (Throwable $e) {
+            report($e);
+
+            return false; // unknown: treat it as a common cause and touch no lead
+        }
     }
 
     /**

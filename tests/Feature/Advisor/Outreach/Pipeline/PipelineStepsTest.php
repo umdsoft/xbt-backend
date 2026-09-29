@@ -506,21 +506,77 @@ class PipelineStepsTest extends OutreachTestCase
         Http::assertNotSent(fn (Request $r): bool => str_contains($r->url(), 'node.test'));
     }
 
-    public function test_three_unreachable_sites_in_a_row_stop_the_facts_step(): void
+    public function test_three_unreachable_sites_and_an_unreachable_canary_stop_the_step_touching_no_lead(): void
     {
-        // The server cannot reach sites (egress or DNS down): stop reading instead of failing every lead.
+        // The server cannot reach sites (egress or DNS down), the canary neither: stop, and leave every lead alone.
+        config(['outreach.pipeline.canary_domain' => 'canary.test']);
         $leads = collect(range(1, 4))->map(fn (): Company => $this->lead());
         Log::spy();
         Http::fake(['*' => Http::failedConnection('cURL error 6: Could not resolve host')]);
 
         $this->assertSame($this->factsCounts(['unreachable' => 3]), app(FactsStep::class)->run(20, Carbon::now()));
 
-        $this->assertSame(1, $leads->filter(fn (Company $l): bool => $l->fresh()->pipeline_tried_at === null)->count());
-        // Not the leads' fault: they go behind the others, but no error is counted and nothing is overwritten.
-        $this->assertSame([0, 0, 0, 0], $leads->map(fn (Company $l): int => $l->fresh()->pipeline_errors)->all());
-        $this->assertSame([null, null, null, null], $leads->map(fn (Company $l): ?string => $l->fresh()->pipeline_error)->all());
+        foreach ($leads as $lead) {
+            $fresh = $lead->fresh();
+            $this->assertNull($fresh->pipeline_tried_at);
+            $this->assertNull($fresh->pipeline_error);
+            $this->assertSame(0, $fresh->pipeline_errors);
+            $this->assertNull($fresh->facts);
+            $this->assertCount(0, $this->audits($lead, 'pipeline.failed'));
+        }
         $this->assertStringContainsString('3 times in a row', (string) app(PipelineHealth::class)->run()['sites_unreachable']);
         Log::shouldHaveReceived('warning')->with('outreach.pipeline.sites_unreachable', Mockery::any())->once();
+        $this->assertCount(2, Http::recorded(fn (Request $r): bool => str_contains($r->url(), 'canary.test'))); // https + www, once
+    }
+
+    /** Leads whose domain does not resolve (NXDOMAIN); every other host resolves to a public address. */
+    private function deadDomains(int $count): Collection
+    {
+        $this->app->instance(HostResolver::class, new class extends HostResolver
+        {
+            public function resolve(string $host): array
+            {
+                return str_contains($host, 'dead-') ? [] : ['93.184.216.34'];
+            }
+        });
+        config(['outreach.pipeline.canary_domain' => 'canary.test']);
+        Http::fake(fn (Request $r) => str_contains($r->url(), 'canary.test') ? $this->sitePage() : Http::response('', 404));
+
+        return collect(range(1, $count))->map(fn (): Company => $this->lead(['domain' => 'dead-'.uniqid().'.test']));
+    }
+
+    private function canaryReads(): int
+    {
+        return Http::recorded(fn (Request $r): bool => str_contains($r->url(), 'canary.test'))->count();
+    }
+
+    public function test_dead_domains_are_counted_when_the_canary_answers_and_parked_on_the_third_run(): void
+    {
+        // The server reaches the internet (the canary answers): three dead domains in a row are the leads' own.
+        $leads = $this->deadDomains(3);
+
+        foreach ([1, 2, 3] as $run) {
+            $counts = app(FactsStep::class)->run(20, Carbon::now());
+
+            $this->assertSame(3, $counts['unreachable'], "run {$run}");
+            $this->assertSame($run === 3 ? 3 : 0, $counts['parked'], "run {$run}");
+            $this->assertSame([$run, $run, $run], $leads->map(fn (Company $l): int => $l->fresh()->pipeline_errors)->all(), "run {$run}");
+            $this->assertSame($run, $this->canaryReads(), "run {$run}: the canary is read once per run");
+        }
+        $leads->each(fn (Company $l) => $this->assertNotNull($l->fresh()->pipeline_parked_at));
+        $this->assertStringStartsWith('facts: site_unreachable: dns:', (string) $leads[0]->fresh()->pipeline_error);
+        $this->assertNull(app(PipelineHealth::class)->run()['sites_unreachable'] ?? null); // no false alarm
+    }
+
+    public function test_the_canary_is_read_at_most_once_per_run(): void
+    {
+        $leads = $this->deadDomains(7);
+
+        $counts = app(FactsStep::class)->run(20, Carbon::now());
+
+        $this->assertSame(7, $counts['unreachable']);
+        $this->assertSame(1, $this->canaryReads());
+        $this->assertSame(array_fill(0, 7, 1), $leads->map(fn (Company $l): int => $l->fresh()->pipeline_errors)->all());
     }
 
     public function test_a_readable_site_ends_the_unreachable_streak(): void
