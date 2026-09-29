@@ -29,7 +29,7 @@ use Illuminate\Support\Facades\DB;
  *
  * Outcomes per lead: drafted (AI sentence), fallback (no-facts sentence),
  * retry (bad sentence, try again next run), parked (a person must look),
- * unapproved (language not approved yet; waits without an attempt),
+ * unapproved (the language lost its approval during the run; such leads are not selected),
  * skipped (the lead changed under us; the next run decides again),
  * limit (left undrafted because the shadow limit was reached).
  */
@@ -79,7 +79,8 @@ final class DraftStep
         if ($this->contact($company) === null) {
             return 'skipped'; // the contact went away after the lead was selected
         }
-        $language = $this->language($company);
+        // toDraft() already selects approved languages only; this catches an approval withdrawn during the run.
+        $language = $this->queries->letterLanguage($company);
         if (! LetterTemplates::isApproved($language)) {
             return 'unapproved';
         }
@@ -242,14 +243,6 @@ final class DraftStep
             ->orderByRaw("array_position({$order}, role_type) nulls last")
             ->orderBy('created_at')->orderBy('id')
             ->first();
-    }
-
-    /** The country's language when a template exists for it, otherwise English (spec §6.1). */
-    private function language(Company $company): string
-    {
-        $lang = (string) ($company->country?->default_language ?: 'en');
-
-        return LetterTemplates::has($lang) ? $lang : 'en';
     }
 
     private function maxAttempts(): int

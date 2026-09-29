@@ -35,8 +35,8 @@ class PipelineApiTest extends OutreachTestCase
         $api = $this->actingAs($this->viloyat(), 'sanctum');
 
         $api->getJson(self::BASE)->assertOk()
-            ->assertJsonStructure(['enabled', 'node', 'queue' => ['to_verify', 'to_facts', 'waiting_sanctions', 'to_draft'],
-                'drafted_today', 'drafted_total', 'draft_limit', 'templates' => ['available', 'approved'], 'parked'])
+            ->assertJsonStructure(['enabled', 'node', 'queue' => ['to_verify', 'to_facts', 'waiting_sanctions', 'waiting_template', 'to_draft'],
+                'drafted_today', 'drafted_total', 'draft_limit', 'templates' => ['available', 'approved', 'waiting'], 'parked'])
             ->assertJsonPath('templates.approved', ['en'])
             ->assertJsonFragment(['company_id' => $parked->id, 'error' => 'series: suppressed']);
 

@@ -38,12 +38,18 @@ final class PipelineStatus
                 'to_verify' => $this->queries->toVerify()->count(),
                 'to_facts' => $this->queries->toFacts()->count(),
                 'waiting_sanctions' => $this->queries->waitingSanctions()->count(),
+                'waiting_template' => $this->queries->waitingTemplate()->count(),
                 'to_draft' => $this->queries->toDraft()->count(),
             ],
             'drafted_today' => $local()->where('created_at', '>=', $todayUtc)->count(),
             'drafted_total' => $local()->count(),
             'draft_limit' => (int) config('outreach.pipeline.draft_limit', 30),
-            'templates' => ['available' => LetterTemplates::LANGUAGES, 'approved' => LetterTemplates::approvedLanguages()],
+            'templates' => [
+                'available' => LetterTemplates::LANGUAGES,
+                'approved' => LetterTemplates::approvedLanguages(),
+                // letter language => draftable leads waiting for that language's approval
+                'waiting' => (object) $this->queries->waitingTemplateByLanguage(),
+            ],
             'parked' => $this->queries->parked()->orderByDesc('pipeline_parked_at')->limit(self::PARKED_LIST)
                 ->get(['id', 'name', 'pipeline_error', 'pipeline_parked_at'])
                 ->map(fn (Company $c): array => [

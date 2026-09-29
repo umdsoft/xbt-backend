@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace App\Domains\Advisor\Outreach\Services\Pipeline;
 
 use App\Domains\Advisor\Outreach\Models\Company;
+use App\Domains\Advisor\Outreach\Services\Letters\LetterTemplates;
 use App\Domains\Advisor\Outreach\Support\Stage;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Which leads each pipeline step works on (spec 2026-09-29 §4.1). Shared by
@@ -29,14 +31,39 @@ final class PipelineQueries
         return $this->ready()->whereNull('facts');
     }
 
-    /** @return Builder<Company> */
+    /**
+     * Draftable leads whose letter language is approved. The language is filtered here, in SQL, so leads
+     * waiting for a template never fill the batch ahead of leads that can be drafted (final review I1).
+     *
+     * @return Builder<Company>
+     */
     public function toDraft(): Builder
     {
-        return $this->ready()
-            ->whereNotNull('facts')
-            ->where('sanctions_status', 'clear')
-            ->whereHas('contacts', fn (Builder $c) => $c->active()->where('email_status', 'verified')->whereNotNull('email'))
-            ->whereDoesntHave('contacts.messages');
+        return $this->draftable()->whereHas('country', fn (Builder $k) => $k->whereIn(
+            DB::raw(self::letterLanguageSql()), LetterTemplates::approvedLanguages(),
+        ));
+    }
+
+    /**
+     * Draftable leads whose letter language is not approved yet: never attempted, only counted (spec §4.2).
+     *
+     * @return Builder<Company>
+     */
+    public function waitingTemplate(): Builder
+    {
+        return $this->draftable()->whereHas('country', fn (Builder $k) => $k->whereNotIn(
+            DB::raw(self::letterLanguageSql()), LetterTemplates::approvedLanguages(),
+        ));
+    }
+
+    /** @return array<string, int> letter language => leads waiting for its approval */
+    public function waitingTemplateByLanguage(): array
+    {
+        return $this->waitingTemplate()->toBase()
+            ->join('outreach_countries as letter_country', 'letter_country.code', '=', 'outreach_companies.country_code')
+            ->selectRaw(self::letterLanguageSql('letter_country.default_language').' as language, count(*) as leads')
+            ->groupBy('language')->orderBy('language')
+            ->pluck('leads', 'language')->map(fn ($n): int => (int) $n)->all();
     }
 
     /** @return Builder<Company> ready and with facts, but the sanctions check is not `clear` yet */
@@ -49,6 +76,35 @@ final class PipelineQueries
     public function parked(): Builder
     {
         return Company::query()->whereNotNull('pipeline_parked_at');
+    }
+
+    /**
+     * The language a lead's letter is written in (spec §6.1): its country's language when a template exists for
+     * it, otherwise English. letterLanguageSql() is the same rule for the selections; keep both together.
+     */
+    public function letterLanguage(Company $company): string
+    {
+        $lang = (string) ($company->country?->default_language ?: 'en');
+
+        return LetterTemplates::has($lang) ? $lang : 'en';
+    }
+
+    /** letterLanguage() in SQL, over a country's default_language column. */
+    private static function letterLanguageSql(string $column = 'outreach_countries.default_language'): string
+    {
+        $templates = implode(', ', array_map(static fn (string $l): string => "'{$l}'", LetterTemplates::LANGUAGES));
+
+        return "(case when {$column} in ({$templates}) then {$column} else 'en' end)";
+    }
+
+    /** @return Builder<Company> ready, with facts and sanctions `clear`, a contact to write to and never written to */
+    private function draftable(): Builder
+    {
+        return $this->ready()
+            ->whereNotNull('facts')
+            ->where('sanctions_status', 'clear')
+            ->whereHas('contacts', fn (Builder $c) => $c->active()->where('email_status', 'verified')->whereNotNull('email'))
+            ->whereDoesntHave('contacts.messages');
     }
 
     /** @return Builder<Company> verified A/B leads in an allowed country that nobody parked */

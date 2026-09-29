@@ -16,6 +16,8 @@ use App\Domains\Advisor\Outreach\Services\Pipeline\DraftStep;
 use App\Domains\Advisor\Outreach\Services\Pipeline\FactsStep;
 use App\Domains\Advisor\Outreach\Services\Pipeline\HostResolver;
 use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineHealth;
+use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineQueries;
+use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineStatus;
 use App\Domains\Advisor\Outreach\Services\Pipeline\VerifyStep;
 use App\Domains\Advisor\Outreach\Services\SeriesService;
 use App\Domains\Advisor\Outreach\Support\Actor;
@@ -548,9 +550,49 @@ class PipelineStepsTest extends OutreachTestCase
 
         $counts = app(DraftStep::class)->run(20, Carbon::now());
 
-        $this->assertSame(1, $counts['unapproved']);
-        $this->assertSame(0, $counts['drafted'] + $counts['fallback']);
+        $this->assertSame(0, array_sum($counts));
+        $this->assertSame(1, app(PipelineQueries::class)->waitingTemplate()->count());
         Http::assertNothingSent();
+    }
+
+    public function test_leads_of_an_unapproved_language_never_hold_back_approved_ones(): void
+    {
+        // 21 Russian leads rank above one English lead; only English is approved. Selecting first and checking
+        // the language afterwards would take the same 20 Russian leads every run and never draft anything.
+        $ru = $this->isolatedCountry();
+        $ru->forceFill(['default_language' => 'ru'])->save();
+        collect(range(1, 21))->each(fn () => $this->withFacts($this->lead(['country_code' => $ru->code, 'icp_score' => 90]), 'no_site'));
+        $en = $this->withFacts($this->lead(['icp_score' => 10]), 'no_site');
+        Http::fake();
+
+        $counts = app(DraftStep::class)->run(20, Carbon::now());
+
+        $this->assertSame(1, $counts['fallback']);
+        $this->assertSame(0, $counts['unapproved']);
+        $this->assertCount(1, $this->seriesOf($en));
+        $summary = app(PipelineStatus::class)->summary(Carbon::now());
+        $this->assertSame(21, $summary['queue']['waiting_template']);
+        $this->assertSame(['ru' => 21], (array) $summary['templates']['waiting']);
+        $this->assertSame(0, $summary['queue']['to_draft']);
+    }
+
+    public function test_an_approval_withdrawn_during_the_run_is_still_caught_per_lead(): void
+    {
+        $first = $this->withFacts($this->lead(['icp_score' => 90]));
+        $second = $this->withFacts($this->lead(['icp_score' => 10]));
+        Http::fake(function () {
+            config(['outreach.pipeline.approved_templates' => []]); // the owner withdraws English meanwhile
+
+            return $this->goodHook();
+        });
+
+        $counts = app(DraftStep::class)->run(20, Carbon::now());
+
+        // The lead in flight fails the locked re-check, the next one the per-lead check: nothing is written.
+        $this->assertSame(1, $counts['skipped']);
+        $this->assertSame(1, $counts['unapproved']);
+        $this->assertCount(0, $this->seriesOf($first));
+        $this->assertCount(0, $this->seriesOf($second));
     }
 
     public function test_a_country_language_without_a_template_falls_back_to_english(): void
