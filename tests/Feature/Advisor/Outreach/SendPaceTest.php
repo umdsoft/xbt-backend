@@ -92,16 +92,45 @@ class SendPaceTest extends OutreachTestCase
         $this->assertFalse(app(SendWindow::class)->isOpen('Europe/Istanbul', $sundayNight));
     }
 
-    public function test_gap_between_letters_matches_the_hourly_pace(): void
+    public function test_the_hourly_floor_is_configurable(): void
     {
-        $this->mailbox('2026-09-29');                           // 300/day -> 36 an hour -> 100 s average
+        // Owner 2026-09-29: at least 40 an hour; bigger days still pace higher.
+        config(['outreach.send.hourly_min' => 40]);
         $pace = app(SendPace::class);
 
-        foreach (range(1, 50) as $_) {
+        $this->mailbox('2026-09-29');                           // 300/day over 10 h -> 36
+        $this->assertSame(40, $pace->hourlyCap($this->now));
+
+        Sender::query()->update(['warmup_started_on' => '2026-09-01']);   // 1000/day -> 120
+        $this->assertSame(120, $pace->hourlyCap($this->now));
+    }
+
+    public function test_real_gap_on_minute_ticks_matches_the_hourly_pace(): void
+    {
+        // The dispatcher looks once a minute: a mailbox rested until 10:01:30
+        // sends at 10:02. The real gap is the rest rounded up to whole minutes,
+        // and its average must stay on the hourly pace (40 an hour = 90 s).
+        config(['outreach.send.always_open' => true, 'outreach.send.hourly_min' => 40]);
+        $this->mailbox('2026-09-29');                           // 300/day over 24 h -> floor 40
+        $this->assertRealGapAverages(90);
+
+        config(['outreach.send.hourly_min' => 20]);             // 20 an hour = 180 s
+        $this->assertRealGapAverages(180);
+    }
+
+    private function assertRealGapAverages(int $seconds): void
+    {
+        $pace = app(SendPace::class);
+        $samples = 2000;
+        $total = 0;
+        foreach (range(1, $samples) as $_) {
             $gap = $pace->gapSeconds($this->now);
-            $this->assertGreaterThanOrEqual(70, $gap);
-            $this->assertLessThanOrEqual(130, $gap);
+            $this->assertGreaterThanOrEqual(0, $gap);
+            $this->assertLessThanOrEqual((int) ceil($seconds * 1.3), $gap);
+            $total += (int) ceil($gap / 60) * 60;
         }
+
+        $this->assertEqualsWithDelta($seconds, $total / $samples, $seconds * 0.07);
     }
 
     public function test_a_fixed_cap_keeps_the_configured_spacing(): void

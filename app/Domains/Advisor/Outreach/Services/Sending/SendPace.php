@@ -15,8 +15,8 @@ use Illuminate\Support\Collection;
  *  - a number: at most that many letters in any 60 minutes; the gap between
  *    two letters of one mailbox is random within spacing_min..spacing_max;
  *  - "auto": the day's warm-up capacity spread over the sending window with
- *    20% headroom (never below 20 an hour), and the gap follows that pace
- *    (average 3600 s × mailboxes / hourly cap, ±30% so it looks human);
+ *    20% headroom (never below `hourly_min`, default 20), and the gap follows
+ *    that pace (average 3600 s × mailboxes / hourly cap, ±30% so it looks human);
  *  - 0 / empty: no hourly cap.
  *
  * So the 4-week ramp (100 → 300 → 600 → 1000 a day) needs no manual changes:
@@ -28,6 +28,9 @@ class SendPace
     public const MIN_AUTO_HOURLY = 20;
 
     private const JITTER = 0.3;
+
+    /** outreach:send-due runs once a minute. */
+    private const TICK_SECONDS = 60;
 
     public function hourlyCap(Carbon $now): ?int
     {
@@ -42,7 +45,9 @@ class SendPace
             $numerator = $this->dailyCapacity($now) * 6;
             $denominator = $hours * 5;
 
-            return max(self::MIN_AUTO_HOURLY, intdiv($numerator + $denominator - 1, $denominator));
+            $floor = max(1, (int) config('outreach.send.hourly_min', self::MIN_AUTO_HOURLY));
+
+            return max($floor, intdiv($numerator + $denominator - 1, $denominator));
         }
 
         $cap = (int) $setting;
@@ -60,7 +65,14 @@ class SendPace
         $mailboxes = max(1, $this->usable()->count());
         $interval = 3600 * $mailboxes / max(1, (int) $this->hourlyCap($now));
 
-        return random_int((int) floor($interval * (1 - self::JITTER)), (int) ceil($interval * (1 + self::JITTER)));
+        // The dispatcher looks once a minute, so a rest ending at 10:01:30
+        // really ends at 10:02: rounding up adds half a tick on average.
+        // Taking it off keeps the real average gap on the hourly pace.
+        $halfTick = intdiv(self::TICK_SECONDS, 2);
+        $low = max(0, (int) floor($interval * (1 - self::JITTER)) - $halfTick);
+        $high = max($low, (int) ceil($interval * (1 + self::JITTER)) - $halfTick);
+
+        return random_int($low, $high);
     }
 
     /** Sum of today's warm-up caps of usable mailboxes. */

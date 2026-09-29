@@ -87,6 +87,9 @@ return [
         // warm-up capacity spread over the window, see SendPace), or 0 = no hourly cap.
         'hourly_cap' => env('OUTREACH_SEND_HOURLY_CAP', '0'),
 
+        // "auto" never paces below this many letters an hour.
+        'hourly_min' => (int) env('OUTREACH_SEND_HOURLY_MIN', 20),
+
         // Letters sent per scheduler run (runs every minute).
         'batch' => (int) env('OUTREACH_SEND_BATCH', 10),
 
