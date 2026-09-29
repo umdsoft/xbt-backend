@@ -60,6 +60,8 @@ final class PipelineStatus
                     'error' => $c->pipeline_error,
                     'parked_at' => $c->pipeline_parked_at?->toIso8601String(),
                 ])->all(),
+            // the list above stops at PARKED_LIST; this is how many there are
+            'parked_total' => $this->queries->parked()->count(),
         ];
     }
 

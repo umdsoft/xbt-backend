@@ -6,6 +6,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Advisor\Outreach\Pipeline;
 
 use App\Domains\Advisor\Outreach\Models\AuditEntry;
+use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Services\Letters\LetterTemplates;
 use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineHealth;
@@ -37,8 +38,10 @@ class PipelineApiTest extends OutreachTestCase
 
         $api->getJson(self::BASE)->assertOk()
             ->assertJsonStructure(['enabled', 'node', 'queue' => ['to_verify', 'to_facts', 'waiting_sanctions', 'waiting_template', 'to_draft'],
-                'facts_today' => ['ok', 'thin', 'no_site'], 'drafted_today', 'drafted_total', 'draft_limit', 'templates' => ['available', 'approved', 'waiting'], 'parked'])
+                'facts_today' => ['ok', 'thin', 'no_site'], 'drafted_today', 'drafted_total', 'draft_limit', 'templates' => ['available', 'approved', 'waiting'], 'parked', 'parked_total'])
             ->assertJsonPath('templates.approved', ['en'])
+            // The list stops at 50; the total says how many there are (the panel shows "N дан 50 таси").
+            ->assertJsonPath('parked_total', Company::query()->whereNotNull('pipeline_parked_at')->count())
             ->assertJsonFragment(['company_id' => $parked->id, 'error' => 'series: suppressed']);
 
         $api->postJson(self::BASE.'/'.$parked->id.'/retry')->assertOk()->assertJsonPath('company.company_id', $parked->id);
