@@ -92,7 +92,8 @@ final class AiNodeClient
     }
 
     /**
-     * Whether the node is up: GET /health answers status ok and its Ollama is reachable. Used to tell an outage
+     * Whether the node is up: GET /health answers status ok, its Ollama is reachable and the model is pulled
+     * (llm.ready; a missing or renamed model fails every request while /health still answers). Used to tell an outage
      * from one lead's failed request (NodeOutageCheck). Short connect timeout; the node's /health itself asks
      * Ollama twice (up to about 18 s), hence the total. A healthy answer is recorded; a failure is left to the
      * error the failed request already recorded.
@@ -106,8 +107,9 @@ final class AiNodeClient
             return false;
         }
         $json = $response->json();
+        $llm = is_array($json['llm'] ?? null) ? $json['llm'] : [];
         $healthy = $response->successful() && is_array($json) && ($json['status'] ?? null) === 'ok'
-            && (($json['llm'] ?? [])['llm'] ?? true) !== false;
+            && ($llm['llm'] ?? true) !== false && ($llm['ready'] ?? true) !== false;
         if ($healthy) {
             $this->recordOk();
         }

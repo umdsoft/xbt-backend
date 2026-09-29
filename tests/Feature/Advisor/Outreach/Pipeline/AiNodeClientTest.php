@@ -193,6 +193,8 @@ class AiNodeClientTest extends OutreachTestCase
         $answers = [
             'ok' => [Http::response(['status' => 'ok', 'llm' => ['llm' => true]]), true],
             'no ollama' => [Http::response(['status' => 'ok', 'llm' => ['llm' => false, 'error' => 'refused']]), false],
+            'model not pulled' => [Http::response(['status' => 'ok', 'llm' => ['llm' => true, 'model' => 'qwen3.6', 'ready' => false]]), false],
+            'model ready' => [Http::response(['status' => 'ok', 'llm' => ['llm' => true, 'model' => 'qwen3.6', 'ready' => true]]), true],
             'error status' => [Http::response('down', 503), false],
             'not json' => [Http::response('<html>proxy</html>', 200), false],
             'no connection' => [Http::failedConnection('refused'), false],
