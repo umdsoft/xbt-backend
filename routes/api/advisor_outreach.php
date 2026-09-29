@@ -99,6 +99,8 @@ Route::middleware(['auth:sanctum', 'advisor'])
     ->group(function () {
         Route::get('/', [SendingController::class, 'overview'])->name('overview');
         Route::get('/undeliverable', [SendingController::class, 'undeliverable'])->name('undeliverable');
+        Route::get('/pipeline', [SendingController::class, 'pipeline'])->name('pipeline');
+        Route::post('/pipeline/{id}/retry', [SendingController::class, 'retryPipeline'])->name('pipeline.retry');
         Route::post('/pause', [SendingController::class, 'pause'])->name('pause');
         Route::post('/resume', [SendingController::class, 'resume'])->name('resume');
         Route::post('/breaker/reset', [SendingController::class, 'resetBreaker'])->name('breaker.reset');

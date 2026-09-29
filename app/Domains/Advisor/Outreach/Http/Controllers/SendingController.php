@@ -8,6 +8,7 @@ use App\Domains\Advisor\Outreach\Http\OutreachPresenter;
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Models\Sender;
 use App\Domains\Advisor\Outreach\Services\OutreachGate;
+use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineStatus;
 use App\Domains\Advisor\Outreach\Services\Sending\ProviderHolds;
 use App\Domains\Advisor\Outreach\Services\Sending\SendingAdmin;
 use App\Domains\Advisor\Outreach\Services\Sending\UndeliverableLetters;
@@ -25,6 +26,7 @@ class SendingController extends OutreachController
         private readonly SendingAdmin $admin,
         private readonly UndeliverableLetters $undeliverable,
         private readonly ProviderHolds $holds,
+        private readonly PipelineStatus $pipelineStatus,
     ) {
         parent::__construct($gate, $present);
     }
@@ -122,5 +124,20 @@ class SendingController extends OutreachController
         $message = $this->admin->resolveUnknown($this->actor($request), $id, $data['outcome']);
 
         return response()->json(['message' => $this->present->message($message->load('contact.company.country'))]);
+    }
+
+    /** Local-AI pipeline: node health, queue per step, drafted counts, parked leads (spec 2026-09-29 §7). */
+    public function pipeline(Request $request): JsonResponse
+    {
+        $this->authorizeTo($request, OutreachGate::APPROVE);
+
+        return response()->json($this->pipelineStatus->summary(Carbon::now()));
+    }
+
+    public function retryPipeline(Request $request, string $id): JsonResponse
+    {
+        $actor = $this->authorizeTo($request, OutreachGate::APPROVE);
+
+        return response()->json(['company' => $this->pipelineStatus->retry($actor, $id)]);
     }
 }
