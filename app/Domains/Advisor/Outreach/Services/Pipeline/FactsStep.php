@@ -6,7 +6,6 @@ namespace App\Domains\Advisor\Outreach\Services\Pipeline;
 
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Services\AuditLogger;
-use App\Domains\Advisor\Outreach\Services\Letters\HookRules;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -18,15 +17,11 @@ use Illuminate\Support\Facades\Log;
  * no-facts sentence); that is not an error. A lead the node refuses gets
  * status `thin` plus a pipeline_error, so the refusal stays visible.
  * facts.brand_name is the name the company uses on its own site (the CRM
- * may hold a registry-style legal name); DraftStep addresses the letter to it.
+ * may hold a registry-style legal name), kept only for `ok` facts and only
+ * when BrandName anchors it to this lead; DraftStep addresses the letter to it.
  */
 final class FactsStep
 {
-    /** Length bounds (characters) of a stored brand name. */
-    private const BRAND_MIN = 2;
-
-    private const BRAND_MAX = 80;
-
     public function __construct(
         private readonly PipelineQueries $queries,
         private readonly WebsiteReader $reader,
@@ -69,12 +64,15 @@ final class FactsStep
             try {
                 $out = $this->node->facts((string) $company->name, (string) $company->domain, $page['text']);
                 $streak->answered();
+                $status = $out['enough'] && $out['what_they_do'] !== '' ? 'ok' : 'thin';
                 $facts = array_merge($facts, [
                     'what_they_do' => mb_substr($out['what_they_do'], 0, 300),
                     'facts' => array_slice(array_map(static fn (string $f): string => mb_substr($f, 0, 160), $out['facts']), 0, 3),
-                    'brand_name' => self::brandName($out['brand_name'], $page['text']),
+                    'brand_name' => $status === 'ok'
+                        ? BrandName::fromSite($out['brand_name'], $page['text'], (string) $company->name, (string) $company->domain)
+                        : '',
                     'model' => $out['model'] !== '' ? $out['model'] : null,
-                    'status' => $out['enough'] && $out['what_they_do'] !== '' ? 'ok' : 'thin',
+                    'status' => $status,
                 ]);
             } catch (AiNodeRejected $e) {
                 // The node refused this one request: the lead gets the no-facts sentence, the refusal a trace.
@@ -93,21 +91,5 @@ final class FactsStep
         });
 
         return $facts['status'];
-    }
-
-    /**
-     * The node's brand name, kept only when it is 2..80 characters, carries no contact details and the website
-     * text we sent shows it (case-insensitively): the node is never trusted to have copied it rather than made it up.
-     */
-    private static function brandName(string $brand, string $siteText): string
-    {
-        $brand = trim(preg_replace('/\s+/u', ' ', $brand) ?? '');
-        $length = mb_strlen($brand);
-        if ($length < self::BRAND_MIN || $length > self::BRAND_MAX || HookRules::hasContactDetails($brand)) {
-            return '';
-        }
-        $site = preg_replace('/\s+/u', ' ', $siteText) ?? '';
-
-        return mb_stripos($site, $brand) !== false ? $brand : '';
     }
 }

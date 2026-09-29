@@ -99,15 +99,19 @@ final class DraftStep
 
     /**
      * The name the whole letter uses (hook request and checks, subject, greeting, body, guard): the brand the
-     * company's own site shows (FactsStep verified it against the site text), else the CRM name, which may be a
-     * registry-style legal name. The CRM name itself is never changed.
+     * company's own site shows (FactsStep verified it against the site text and anchored it to this lead), else
+     * the CRM name, which may be a registry-style legal name. The anchor is checked again here, so facts stored
+     * before that rule cannot name the letter after a partner or a slogan. The CRM name itself is never changed.
      */
     private static function letterName(Company $company): string
     {
         $facts = is_array($company->facts) ? $company->facts : [];
         $brand = LetterTemplates::clean(is_string($facts['brand_name'] ?? null) ? $facts['brand_name'] : '');
+        $crm = LetterTemplates::clean((string) $company->name);
+        $usable = $brand !== '' && ($facts['status'] ?? null) === 'ok'
+            && BrandName::usable($brand, $crm, (string) $company->domain);
 
-        return $brand !== '' ? $brand : LetterTemplates::clean((string) $company->name);
+        return $usable ? $brand : $crm;
     }
 
     /** The contact's person name; also null when the contact is named with the company's CRM name (a mailbox). */
@@ -127,7 +131,8 @@ final class DraftStep
     }
 
     /**
-     * The node's sentence, checked again by our own rules (never trust the node).
+     * The node's sentence, checked again by our own rules (never trust the node). The CRM city is neither sent
+     * nor a fact: native reviewers found it turned into invented "headquarters in <city>" claims.
      *
      * @return array{0: ?string, 1: array<int, string>} [the accepted sentence or null, problems]
      *
@@ -137,7 +142,7 @@ final class DraftStep
     {
         $facts = is_array($company->facts) ? $company->facts : [];
         try {
-            $out = $this->node->hook($name, $language, $facts, $company->region_city);
+            $out = $this->node->hook($name, $language, $facts, null);
             $streak->answered();
         } catch (AiNodeRejected $e) {
             // The node refused this one request: a failed attempt for this lead, the run goes on.
@@ -150,7 +155,7 @@ final class DraftStep
         }
 
         $factsText = implode(' ', array_filter([
-            (string) ($facts['what_they_do'] ?? ''), ...array_map('strval', (array) ($facts['facts'] ?? [])), (string) $company->region_city,
+            (string) ($facts['what_they_do'] ?? ''), ...array_map('strval', (array) ($facts['facts'] ?? [])),
         ]));
         $problems = HookRules::problems($out['sentence'], $language, $name, $factsText);
 

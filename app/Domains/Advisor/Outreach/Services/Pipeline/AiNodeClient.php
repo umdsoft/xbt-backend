@@ -60,6 +60,8 @@ final class AiNodeClient
     }
 
     /**
+     * $city stays in the node's API for compatibility; the pipeline sends null and the node ignores it.
+     *
      * @param  array<string, mixed>  $facts  the stored Company::$facts
      * @return array{ok: bool, sentence: string, problems: array<int, string>}
      */

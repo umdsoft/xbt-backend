@@ -36,6 +36,16 @@ final class HookRules
     /** Checked against the hook text after thousands-grouping normalisation, so a plain grouped count (e.g. "1 000 000 downloads") does not read as a phone number. */
     private const PHONE = '~\+?\d[\d\s().-]{7,}\d~u';
 
+    /** Banned rules that are contact details; the other rules are banned words. */
+    private const CONTACT_RULES = ['url', 'email', 'phone'];
+
+    private const WORD_RULES = ['place', 'offer', 'tax', 'praise'];
+
+    /** A letter or a digit: the name is stripped only where neither sits right before or after it. */
+    private const NOT_AFTER_WORD = '(?<![\p{L}\p{N}])';
+
+    private const NOT_BEFORE_WORD = '(?![\p{L}\p{N}])';
+
     /** @return array<int, string> problem codes; empty = acceptable */
     public static function problems(string $hook, string $language, string $company, string $factsText): array
     {
@@ -67,13 +77,8 @@ final class HookRules
                 $problems[] = "number_not_in_facts:{$number}";
             }
         }
-        foreach (self::BANNED as $rule => $pattern) {
-            if (preg_match($pattern, $h) === 1) {
-                $problems[] = "banned:{$rule}";
-            }
-        }
-        if (preg_match(self::PHONE, self::joinThousands($h)) === 1) {
-            $problems[] = 'banned:phone';
+        foreach (self::bannedHits($h) as $rule) {
+            $problems[] = "banned:{$rule}";
         }
 
         return $problems;
@@ -82,25 +87,63 @@ final class HookRules
     /** A URL, an email address or a phone number (same as checks.has_contact_details on the node). */
     public static function hasContactDetails(string $text): bool
     {
-        return preg_match(self::BANNED['url'], $text) === 1
-            || preg_match(self::BANNED['email'], $text) === 1
-            || preg_match(self::PHONE, self::joinThousands($text)) === 1;
+        return array_intersect(self::bannedHits($text), self::CONTACT_RULES) !== [];
+    }
+
+    /** A banned place, offer, tax or praise word (same as checks.has_banned_words on the node). */
+    public static function hasBannedWords(string $text): bool
+    {
+        return array_intersect(self::bannedHits($text), self::WORD_RULES) !== [];
     }
 
     /**
-     * The text with every case-insensitive occurrence of the company name removed (any run of spaces inside the
-     * name matches), so a Latin brand in a Russian sentence, or a Cyrillic legal name in an English sentence,
-     * does not decide the language. Same as checks.without_company on the node.
+     * One-to-one lowercase (MB_CASE_LOWER_SIMPLE; same as checks.simple_lower on the node): "İ" becomes "i" and
+     * every character keeps its position, so PHP and Python agree on Turkish İ/ı, and a match found in the
+     * lowercased text is at the same character position in the original.
+     */
+    public static function simpleLower(string $text): string
+    {
+        return mb_convert_case($text, MB_CASE_LOWER_SIMPLE, 'UTF-8');
+    }
+
+    /** @return array<int, string> the banned rules the text breaks, in BANNED order, then phone */
+    private static function bannedHits(string $text): array
+    {
+        $hits = array_keys(array_filter(self::BANNED, static fn (string $pattern): bool => preg_match($pattern, $text) === 1));
+        if (preg_match(self::PHONE, self::joinThousands($text)) === 1) {
+            $hits[] = 'phone';
+        }
+
+        return $hits;
+    }
+
+    /**
+     * The text with every occurrence of the company name as a whole word removed (case normalised with
+     * simpleLower on both sides, any run of spaces inside the name matches), so a Latin brand in a Russian
+     * sentence, or a Cyrillic legal name in an English sentence, does not decide the language, while a short
+     * name is never cut out of other words. Same as checks.without_company on the node.
      */
     private static function withoutCompany(string $h, string $company): string
     {
-        $words = preg_split('/\s+/u', trim($company), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $words = preg_split('/\s+/u', self::simpleLower($company), -1, PREG_SPLIT_NO_EMPTY) ?: [];
         if ($words === []) {
             return $h;
         }
-        $pattern = '~'.implode('\s+', array_map(static fn (string $w): string => preg_quote($w, '~'), $words)).'~iu';
+        $name = implode('\s+', array_map(static fn (string $w): string => preg_quote($w, '~'), $words));
+        $lower = self::simpleLower($h);
+        if (preg_match_all('~'.self::NOT_AFTER_WORD.$name.self::NOT_BEFORE_WORD.'~u', $lower, $m, PREG_OFFSET_CAPTURE) < 1) {
+            return $h;
+        }
 
-        return preg_replace($pattern, ' ', $h) ?? $h;
+        $out = '';
+        $last = 0; // characters, not bytes: simpleLower keeps character positions but not byte lengths
+        foreach ($m[0] as [$match, $byte]) {
+            $start = mb_strlen(substr($lower, 0, $byte));
+            $out .= mb_substr($h, $last, $start - $last).' ';
+            $last = $start + mb_strlen($match);
+        }
+
+        return $out.mb_substr($h, $last);
     }
 
     /** Decided by the text outside the company name (see withoutCompany). */

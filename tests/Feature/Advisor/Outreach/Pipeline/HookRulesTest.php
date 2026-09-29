@@ -89,6 +89,39 @@ class HookRulesTest extends TestCase
         $this->assertContains('wrong_language', HookRules::problems($englishWithCyrillicName, 'ru', 'тРЭВЕЛ   лайн системс', ''));
     }
 
+    public function test_turkish_capitals_are_lowercased_the_same_way_as_on_the_node(): void
+    {
+        // Mirrors ai-node tests/test_outreach.py: both sides lowercase one-to-one (İ -> i) before the name is
+        // stripped, so PCRE and Python's re agree. The only Turkish letter is the İ of the name: the rest is English.
+        $sentence = 'BİLGEADAM provides software engineering and technology services to banks and insurers through consulting teams.';
+        $this->assertContains('wrong_language', HookRules::problems($sentence, 'tr', 'BilgeAdam', ''));
+        $this->assertContains('wrong_language', HookRules::problems(str_replace('BİLGEADAM', 'BILGEADAM', $sentence), 'tr', 'BilgeAdam', ''));
+        // A dotless ı is another letter, not a case variant: that word is not the name, and its ı counts as Turkish.
+        $this->assertNotContains('wrong_language', HookRules::problems(str_replace('BİLGEADAM', 'Bılgeadam', $sentence), 'tr', 'BilgeAdam', ''));
+    }
+
+    public function test_the_name_is_stripped_only_as_a_whole_word(): void
+    {
+        // A 2-letter name must not be cut out of other words: here that would hide the Azerbaijani word "Əsas".
+        $sentence = 'ƏS builds billing software for utilities and telecom operators and runs the Əsas payments platform for small firms.';
+        $this->assertContains('wrong_language', HookRules::problems($sentence, 'en', 'ƏS', ''));
+        $this->assertSame([], HookRules::problems(str_replace('the Əsas payments', 'a payments', $sentence), 'en', 'ƏS', ''));
+        // Punctuation is a word boundary: a Cyrillic name in «guillemets» is still the name.
+        $ru = 'Компания «Точные решения» разрабатывает веб- и мобильные приложения на заказ для клиентов из разных отраслей.';
+        $this->assertSame([], HookRules::problems($ru, 'ru', 'Точные решения', ''));
+    }
+
+    public function test_banned_words_are_a_public_rule_next_to_contact_details(): void
+    {
+        foreach (['Uzbek Soft Leaders', 'Leading Edge Systems', 'IT Park Partners', 'Tax Advisors Group', 'Innovative Labs'] as $name) {
+            $this->assertTrue(HookRules::hasBannedWords($name), $name);
+            $this->assertFalse(HookRules::hasContactDetails($name), $name);
+        }
+        $this->assertFalse(HookRules::hasBannedWords('Forte Group'));
+        $this->assertFalse(HookRules::hasBannedWords('sales@forte.test'));
+        $this->assertTrue(HookRules::hasContactDetails('sales@forte.test'));
+    }
+
     public function test_zh_length_limit_is_110_characters(): void
     {
         $zh = static function (int $length): string {

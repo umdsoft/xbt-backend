@@ -156,7 +156,7 @@ class PipelineStepsTest extends OutreachTestCase
     public function test_the_brand_name_the_site_shows_is_stored_and_names_the_company_in_the_letter(): void
     {
         // The CRM holds the registry name; the company calls itself "Forte Group" on its own site.
-        $lead = $this->bareLead(['name' => 'ФордэКонсалтинг']);
+        $lead = $this->bareLead(['name' => 'ФордэКонсалтинг', 'domain' => 'fortegroup.com']);
         $this->contact($lead, ['full_name' => 'ФордэКонсалтинг', 'role_type' => 'other']); // a mailbox named after the registry name
         $hook = 'Forte Group designs, builds and operates enterprise software for clients in the United States and Europe.';
         Http::fake([
@@ -214,6 +214,103 @@ class PipelineStepsTest extends OutreachTestCase
             ->where('sequence_step', 1)->pluck('subject')->unique()->values()->all();
         $this->assertSame(['A software development centre for Acme Soft in Khorezm, Uzbekistan'], $subjects);
         $this->assertCount(5, Http::recorded(fn (Request $r): bool => str_ends_with($r->url(), '/outreach/hook') && $r['company'] === 'Acme Soft'));
+    }
+
+    /**
+     * Runs the facts step for one lead per case and returns the stored brand name per domain.
+     *
+     * @param  array<int, array{0: string, 1: string, 2: string, 3: string, 4: bool}>  $cases  [CRM name, domain, site text, the node's brand, enough facts]
+     * @return array<string, string>
+     */
+    private function storedBrands(array $cases): array
+    {
+        $byDomain = [];
+        foreach ($cases as [$name, $domain, $site, $brand, $enough]) {
+            $this->lead(['name' => $name, 'domain' => $domain]);
+            $byDomain[$domain] = [$site, $brand, $enough];
+        }
+        Http::fake(function (Request $r) use ($byDomain) {
+            if (str_ends_with($r->url(), '/outreach/facts')) {
+                [, $brand, $enough] = $byDomain[$r['domain']];
+
+                return Http::response(['what_they_do' => 'The company builds software.', 'facts' => [], 'enough' => $enough, 'brand_name' => $brand, 'model' => 'qwen3.6']);
+            }
+            $site = $byDomain[(string) parse_url($r->url(), PHP_URL_HOST)][0] ?? null;
+
+            return $site === null ? Http::response('', 404) : Http::response(
+                '<html><body><p>'.str_repeat($site.' ', (int) ceil(240 / mb_strlen($site))).'</p></body></html>', 200, ['Content-Type' => 'text/html'],
+            );
+        });
+
+        app(FactsStep::class)->run(50, Carbon::now());
+
+        return Company::query()->whereIn('domain', array_keys($byDomain))->get()
+            ->mapWithKeys(fn (Company $c): array => [$c->domain => $c->facts['brand_name']])->sortKeys()->all();
+    }
+
+    public function test_only_a_brand_name_anchored_to_this_lead_is_stored_as_the_site_spells_it(): void
+    {
+        $stored = $this->storedBrands([
+            // kept: the domain carries the brand
+            ['ФордэКонсалтинг', 'fortegroup.com', 'Forte Group designs, builds and operates enterprise software.', 'Forte Group', true],
+            ['Эксадел', 'exadel.com', 'Exadel provides digital engineering services to enterprises.', 'Exadel', true],
+            // kept in the site's spelling, not the model's
+            ['Эксадел', 'exadel.io', 'Exadel provides digital engineering services to enterprises.', 'exadel', true],
+            // kept: the CRM name itself, or its first word
+            ['Точные решения', 'trbel.by', 'Точные решения разрабатывает веб- и мобильные приложения на заказ.', 'Точные решения', true],
+            ['Arvento Mobile Systems', 'amsys.test', 'Arvento provides fleet telematics and vehicle tracking solutions.', 'Arvento', true],
+            // dropped: a partner, a slogan, a page heading and a parked page's registrar are not this lead
+            ['Эксадел', 'exadel.by', 'Exadel builds software for banks. Exadel is a Microsoft Gold Partner.', 'Microsoft', true],
+            ['Acme Soft', 'acmesoft.test', 'Engineering Tomorrow Together. Acme Soft builds payment apps for banks.', 'Engineering Tomorrow Together', true],
+            ['Acme Soft', 'acme-heading.test', 'Digital Transformation Services. Acme Soft builds payment apps for banks.', 'Digital Transformation Services', true],
+            ['Acme Soft', 'acme-parked.test', 'This domain may be for sale. GoDaddy can help you buy this domain today.', 'GoDaddy', true],
+            ['BilgeAdam Teknoloji', 'bilgeadam.com', 'BGTS is a software and technology services company for banks.', 'BGTS', true],
+            // dropped: a banned word, though anchored to the lead
+            ['Uzbek Soft', 'uzbeksoft.test', 'Uzbek Soft Leaders builds payment apps for banks and insurers.', 'Uzbek Soft Leaders', true],
+            // dropped: not shaped like a name (more than five words, other characters)
+            ['Forte Group', 'fortegroup.net', 'Forte Group Software Development Services Company Limited builds software.', 'Forte Group Software Development Services Company', true],
+            ['Forte Group', 'fortegroup.org', 'Welcome to Forte Group! Forte Group builds software for banks.', 'Forte Group!', true],
+            // dropped: thin facts
+            ['Эксадел', 'exadel.de', 'Exadel provides digital engineering services to enterprises.', 'Exadel', false],
+        ]);
+
+        $this->assertSame([
+            'acme-heading.test' => '', 'acme-parked.test' => '', 'acmesoft.test' => '', 'amsys.test' => 'Arvento',
+            'bilgeadam.com' => '', 'exadel.by' => '', 'exadel.com' => 'Exadel', 'exadel.de' => '', 'exadel.io' => 'Exadel',
+            'fortegroup.com' => 'Forte Group', 'fortegroup.net' => '', 'fortegroup.org' => '', 'trbel.by' => 'Точные решения',
+            'uzbeksoft.test' => '',
+        ], $stored);
+    }
+
+    public function test_a_stored_brand_name_not_anchored_to_the_lead_does_not_name_the_letter(): void
+    {
+        // Facts stored before the anchor rule may still hold a partner's name: the letter uses the CRM name.
+        $lead = $this->withFacts($this->lead());
+        $lead->forceFill(['facts' => ['brand_name' => 'Microsoft'] + $lead->facts])->save();
+        Http::fake(['node.test/outreach/hook' => $this->goodHook()]);
+
+        $this->assertSame(1, app(DraftStep::class)->run(20, Carbon::now())['drafted']);
+
+        Http::assertSent(fn (Request $r): bool => str_ends_with($r->url(), '/outreach/hook') && $r['company'] === 'Acme Soft');
+        $this->assertSame(
+            'A software development centre for Acme Soft in Khorezm, Uzbekistan',
+            Message::query()->whereIn('contact_id', $lead->contacts()->pluck('id'))->where('sequence_step', 1)->value('subject'),
+        );
+    }
+
+    public function test_the_city_is_neither_sent_to_the_node_nor_a_fact_of_the_checks(): void
+    {
+        $lead = $this->withFacts($this->lead(['region_city' => 'Riga 42']));
+        // 42 appears only in the city: it is not a fact the sentence may use.
+        Http::fake(['node.test/outreach/hook' => Http::response([
+            'ok' => true, 'sentence' => str_replace('builds payment apps', 'has 42 engineers who build payment apps', self::HOOK), 'problems' => [],
+        ])]);
+
+        $this->assertSame(1, app(DraftStep::class)->run(20, Carbon::now())['retry']);
+
+        $this->assertStringContainsString('number_not_in_facts:42', (string) $lead->fresh()->pipeline_error);
+        Http::assertSent(fn (Request $r): bool => str_ends_with($r->url(), '/outreach/hook')
+            && array_key_exists('city', $r->data()) && $r['city'] === null);
     }
 
     public function test_a_down_node_leaves_facts_untouched(): void
