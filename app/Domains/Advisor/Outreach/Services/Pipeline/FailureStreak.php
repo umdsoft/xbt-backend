@@ -94,7 +94,8 @@ final class FailureStreak
         ($this->onTrip)($error);
         $held = $this->release();
         if ($this->rotateOnTrip) {
-            $this->each($held, fn (Company $lead, string $reason) => $this->failures->failed($lead, $this->step, $reason, counts: false));
+            // A lead whose rotation fails is not held again: the end-of-step settle would count it after all.
+            $this->each($held, fn (Company $lead, string $reason) => $this->failures->failed($lead, $this->step, $reason, counts: false), holdAgain: false);
         }
 
         return 0;
@@ -118,13 +119,14 @@ final class FailureStreak
     }
 
     /**
-     * Writes each lead in its own try; a lead whose write failed is held again and the rest still get theirs.
+     * Writes each lead in its own try; the rest still get theirs when one fails. A lead whose write failed is held
+     * again for the next settle when $holdAgain, else only reported.
      *
      * @param  array<int, array{0: Company, 1: string}>  $leads
      * @param  Closure(Company, string): mixed  $write  true when it parked the lead
      * @return int the leads parked
      */
-    private function each(array $leads, Closure $write): int
+    private function each(array $leads, Closure $write, bool $holdAgain = true): int
     {
         $parked = 0;
         foreach ($leads as $lead) {
@@ -132,7 +134,9 @@ final class FailureStreak
                 $parked += $write($lead[0], $lead[1]) === true ? 1 : 0;
             } catch (Throwable $e) {
                 report($e);
-                $this->held[] = $lead;
+                if ($holdAgain) {
+                    $this->held[] = $lead;
+                }
             }
         }
 
