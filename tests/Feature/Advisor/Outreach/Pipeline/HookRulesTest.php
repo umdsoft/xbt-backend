@@ -1,0 +1,49 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature\Advisor\Outreach\Pipeline;
+
+use App\Domains\Advisor\Outreach\Services\Letters\HookRules;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\TestCase;
+
+/** Spec 2026-09-29 §6.4: the AI sentence is accepted only when every rule holds. */
+class HookRulesTest extends TestCase
+{
+    private const FACTS = 'Dream Games develops mobile games Royal Match and Royal Kingdom. Offices in Istanbul and London. BelHard has 30 years of experience and over 2000 projects in 50 countries.';
+
+    /** @return iterable<string, array{string, string, string}> */
+    public static function goodHooks(): iterable
+    {
+        yield 'en' => ['en', 'Dream Games', 'Dream Games develops mobile games for iOS and Android, including Royal Match and Royal Kingdom, from its offices in Istanbul and London.'];
+        yield 'tr' => ['tr', 'Dream Games', 'Dream Games, İstanbul ve Londra\'daki ofislerinden iOS ve Android platformları için Royal Match ve Royal Kingdom gibi oyunlar geliştirmektedir.'];
+        yield 'ru' => ['ru', 'БелХард Девелопмент', 'Компания БелХард Девелопмент разрабатывает программное обеспечение на заказ и решения для бизнеса, имеет 30 лет опыта и более 2 000 проектов в 50 странах.'];
+        yield 'az' => ['az', 'ONE Studio', 'ONE Studio Bakıdakı baş ofisindən rəqəmsal məhsullar və brend kommunikasiyası üçün veb-inkişaf, brendləşdirmə və dizayn xidmətləri təqdim edir.'];
+        yield 'de' => ['de', 'mgm technology partners', 'mgm technology partners entwickelt modellgetriebene Unternehmenssoftware mit der Low-Code-Plattform A12 und berät Kunden aus Versicherung und öffentlichem Sektor.'];
+        yield 'zh' => ['zh', 'FunPlus', 'FunPlus 开发和发行多款移动游戏，产品覆盖 iOS 和 Android 平台，并在全球拥有大量玩家。'];
+    }
+
+    #[DataProvider('goodHooks')]
+    public function test_good_hooks_pass(string $lang, string $company, string $hook): void
+    {
+        $this->assertSame([], HookRules::problems($hook, $lang, $company, self::FACTS.' A12'));
+    }
+
+    public function test_each_rule_rejects_its_case(): void
+    {
+        $ok = 'Dream Games develops mobile games for iOS and Android, including Royal Match and Royal Kingdom, from its offices in Istanbul and London.';
+        $this->assertContains('length:4', HookRules::problems('Dream Games builds games.', 'en', 'Dream Games', self::FACTS));
+        $this->assertContains('company_name_missing', HookRules::problems(str_replace('Dream Games', 'The studio', $ok), 'en', 'Dream Games', self::FACTS));
+        $this->assertContains('number_not_in_facts:36', HookRules::problems(str_replace('mobile games', '36 mobile games', $ok), 'en', 'Dream Games', self::FACTS));
+        $this->assertContains('banned:place', HookRules::problems(str_replace('London', 'Uzbekistan', $ok), 'en', 'Dream Games', self::FACTS));
+        $this->assertContains('banned:praise', HookRules::problems(str_replace('develops', 'is a leading studio that develops', $ok), 'en', 'Dream Games', self::FACTS));
+        $this->assertContains('banned:url', HookRules::problems($ok.' See https://dreamgames.com.', 'en', 'Dream Games', self::FACTS));
+        $this->assertContains('banned:email', HookRules::problems(str_replace('London.', 'London, jobs@dreamgames.com.', $ok), 'en', 'Dream Games', self::FACTS));
+        $this->assertContains('banned:offer', HookRules::problems(str_replace('London', 'IT Park', $ok), 'en', 'Dream Games', self::FACTS));
+        $this->assertContains('no_final_stop', HookRules::problems(rtrim($ok, '.'), 'en', 'Dream Games', self::FACTS));
+        $this->assertContains('empty_or_multiline', HookRules::problems("Dream Games develops games.\nMore.", 'en', 'Dream Games', self::FACTS));
+        $this->assertContains('wrong_language', HookRules::problems($ok, 'ru', 'Dream Games', self::FACTS));
+        $this->assertContains('wrong_language', HookRules::problems($ok, 'az', 'Dream Games', self::FACTS));
+    }
+}
