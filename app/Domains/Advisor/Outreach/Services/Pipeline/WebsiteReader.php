@@ -96,7 +96,7 @@ final class WebsiteReader
             try {
                 $home = $this->fetch($start, $domain, $deadline);
             } catch (SiteUnreachable $e) {
-                $unreachable = $e;
+                $unreachable ??= $e; // the apex failure is the reason; many sites have no www record at all
 
                 continue;
             }

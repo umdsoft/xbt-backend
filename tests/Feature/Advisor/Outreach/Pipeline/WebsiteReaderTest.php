@@ -378,7 +378,7 @@ class WebsiteReaderTest extends TestCase
             return Http::response('', 503);
         });
 
-        $this->assertUnreachable('acme.test', 'deadline');
+        $this->assertUnreachable('acme.test', 'HTTP 503'); // the apex failure; www was not even tried
         Http::assertSentCount(1);
     }
 
@@ -406,6 +406,21 @@ class WebsiteReaderTest extends TestCase
         $this->resolveTo('93.184.216.34');
         $this->assertUnreachable('acme.test', 'connect');
         $this->assertUnreachable('down.test', 'HTTP 503');
+    }
+
+    public function test_the_reason_is_the_apex_failure_not_the_www_one(): void
+    {
+        // Many sites have no www record: the connect timeout on the apex is what went wrong.
+        $this->app->instance(HostResolver::class, new class extends HostResolver
+        {
+            public function resolve(string $host): array
+            {
+                return str_starts_with($host, 'www.') ? [] : ['93.184.216.34'];
+            }
+        });
+        Http::fake(['*' => Http::failedConnection('cURL error 28: Operation timed out')]);
+
+        $this->assertUnreachable('acme.test', 'connect: cURL error 28');
     }
 
     public function test_a_site_that_answers_on_either_start_is_a_content_outcome(): void
