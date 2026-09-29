@@ -166,10 +166,15 @@ final class HookRules
         return mb_strtolower(trim(preg_replace('/\s+/u', ' ', $s) ?? ''));
     }
 
-    /** @return array<int, string> digit groups; "2 000", "2,000" and "2.000" count as 2000 */
+    /**
+     * Digit groups in any script (with /u, \d matches every Unicode digit, like Python's \d on the node, so a
+     * fullwidth "２０１０" is a number too); "2 000", "2,000" and "2.000" count as 2000.
+     *
+     * @return array<int, string>
+     */
     private static function numbers(string $s): array
     {
-        preg_match_all('/\d+/', self::joinThousands($s), $m);
+        preg_match_all('/\d+/u', self::joinThousands($s), $m);
 
         return array_values(array_unique($m[0]));
     }

@@ -136,6 +136,15 @@ class HookRulesTest extends TestCase
         $this->assertContains('length:115', HookRules::problems($zh(115), 'zh', 'FunPlus', ''));
     }
 
+    public function test_a_fullwidth_number_not_in_the_facts_is_caught(): void
+    {
+        // Python's \d on the node matches every Unicode digit; the server must too, or it trusts the node after all.
+        $hook = 'FunPlus成立于２０１０年，开发和发行多款移动游戏，产品覆盖iOS和Android平台，并在全球拥有大量玩家。';
+
+        $this->assertContains('number_not_in_facts:２０１０', HookRules::problems($hook, 'zh', 'FunPlus', 'FunPlus develops mobile games.'));
+        $this->assertNotContains('number_not_in_facts:２０１０', HookRules::problems($hook, 'zh', 'FunPlus', 'FunPlus was founded in ２０１０.'));
+    }
+
     public function test_empty_company_is_a_problem(): void
     {
         $ok = 'Dream Games develops mobile games for iOS and Android, including Royal Match and Royal Kingdom, from its offices in Istanbul and London.';
