@@ -26,10 +26,10 @@ return [
     'followup' => 'ich komme auf mein letztes Schreiben zum möglichen Aufbau eines Teams von {company} in Choresm zurück.',
     'angles' => [
         'engineering' => 'Choresm liegt in der Zeitzone UTC+5, und die Staatliche Universität Urgentsch sowie die Urgentscher Zweigstelle der Taschkenter Universität für Informationstechnologien bilden jedes Jahr neue IT-Fachkräfte aus. Viele Unternehmen beginnen mit einem kleinen Pilotteam, und die Regionalverwaltung unterstützt vom ersten Tag an bei Räumlichkeiten und Recruiting.',
-        'operations' => 'Dank der Zeitzone UTC+5 überschneiden sich die Arbeitszeiten in Choresm mit den Geschäftszeiten in Europa und Asien, und die Regionalverwaltung unterstützt persönlich bei Räumlichkeiten, Recruiting und der Schulung der Mitarbeitenden.',
+        'operations' => 'Dank der Zeitzone UTC+5 überschneiden sich die Arbeitszeiten in Choresm mit den Geschäftszeiten in Europa und Asien, und die Regionalverwaltung unterstützt direkt bei Räumlichkeiten, Recruiting und der Schulung der Mitarbeitenden.',
     ],
     'followup_cta' => 'Würde Ihnen in den kommenden Wochen ein 20-minütiges Online-Gespräch passen? Gerne sende ich Ihnen vorab eine kurze Präsentation.',
-    'last_note' => 'ich verstehe, dass der Zeitpunkt möglicherweise ungünstig ist. Sollte das Thema später relevant werden, sende ich Ihnen gerne eine kurze Präsentation über Choresm und die Vorteile des IT Parks oder vereinbare mit Ihnen ein Gespräch zu einem für Sie passenden Zeitpunkt.',
+    'last_note' => 'ich verstehe, dass der Zeitpunkt möglicherweise ungünstig ist. Sollte das Thema später relevant werden, sende ich Ihnen gerne eine kurze Präsentation über Choresm und die Vorteile des IT Parks oder vereinbare mit Ihnen ein Gespräch zu einer für Sie passenden Zeit.',
     'thanks' => 'Vielen Dank für Ihre Aufmerksamkeit.',
     'closing' => 'Mit freundlichen Grüßen',
     'industries' => [

@@ -26,10 +26,10 @@ return [
     'followup' => '{company} için Harezm\'de kurulabilecek bir ekip hakkındaki önceki mektubumun devamı olarak yazıyorum.',
     'angles' => [
         'engineering' => 'Harezm UTC+5 saat diliminde yer alıyor; Urgenç Devlet Üniversitesi ve Taşkent Bilgi Teknolojileri Üniversitesi Urgenç Şubesi her yıl yeni BT uzmanları yetiştiriyor. Birçok şirket küçük bir pilot ekiple başlıyor; bölge yönetimi de ilk günden itibaren ofis ve işe alım konularında destek veriyor.',
-        'operations' => 'Harezm, Avrupa ve Asya\'daki mesai saatleriyle örtüşen UTC+5 saat diliminde yer alıyor; bölge yönetimi de ofis, işe alım ve personel eğitimi konularında doğrudan destek veriyor.',
+        'operations' => 'Harezm UTC+5 saat diliminde yer aldığından buradaki mesai saatleri Avrupa ve Asya\'daki iş saatleriyle örtüşüyor; bölge yönetimi de ofis, işe alım ve personel eğitimi konularında doğrudan destek veriyor.',
     ],
     'followup_cta' => 'Önümüzdeki haftalarda 20 dakikalık bir çevrim içi görüşme sizin için uygun olur mu? Öncesinde size memnuniyetle kısa bir sunum gönderebilirim.',
-    'last_note' => 'Zamanlamanın şu an uygun olmayabileceğini anlıyorum. Konu ileride gündeminize gelirse size Harezm ve IT Park avantajları hakkında kısa bir sunum göndermekten ya da size uygun bir zamanda görüşme ayarlamaktan memnuniyet duyarım.',
+    'last_note' => 'Zamanlamanın şu an uygun olmayabileceğini anlıyorum. Konu ileride gündeminize gelirse Harezm ve IT Park avantajları hakkında kısa bir sunum göndermekten ya da size uygun bir zamanda bir görüşme ayarlamaktan memnuniyet duyarım.',
     'thanks' => 'İlginiz için teşekkür ederim.',
     'closing' => 'Saygılarımla,',
     'industries' => [
@@ -44,7 +44,7 @@ return [
             'phrase' => 'BT dış kaynak hizmetleri',
         ],
         'bpo_kpo' => [
-            'invitation' => 'bir çağrı merkezi / BPO operasyonu açmayı',
+            'invitation' => 'bir çağrı merkezi veya BPO operasyonu açmayı',
             'subject' => '{company} için Harezm\'de (Özbekistan) bir çağrı merkezi / BPO operasyonu',
             'phrase' => 'iş süreçleri dış kaynak hizmetleri',
         ],

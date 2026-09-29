@@ -26,7 +26,7 @@ return [
     'followup' => '{company} üçün Xarəzmdə yaradıla biləcək komanda ilə bağlı əvvəlki məktubumun davamı olaraq yazıram.',
     'angles' => [
         'engineering' => 'Xarəzm UTC+5 saat qurşağında yerləşir; Urgənc Dövlət Universiteti və Daşkənd İnformasiya Texnologiyaları Universitetinin Urgənc filialı hər il yeni İT mütəxəssisləri hazırlayır. Bir çox şirkət kiçik pilot komanda ilə başlayır, vilayət hakimliyi isə ilk gündən ofis və işə qəbul məsələlərində kömək edir.',
-        'operations' => 'Xarəzm UTC+5 saat qurşağında yerləşir və burada iş vaxtı Avropa və Asiyadakı iş saatları ilə üst-üstə düşür; vilayət hakimliyi isə ofis, işə qəbul və işçilərin təlimi məsələlərində birbaşa dəstək göstərir.',
+        'operations' => 'Xarəzm UTC+5 saat qurşağında yerləşir, buna görə də buradakı iş günü Avropa və Asiyadakı iş saatları ilə qismən üst-üstə düşür. Vilayət hakimliyi həmçinin ofis, işə qəbul və işçilərin təlimi məsələlərində birbaşa dəstək göstərir.',
     ],
     'followup_cta' => 'Yaxın həftələrdə 20 dəqiqəlik onlayn görüş sizin üçün əlverişli olarmı? Görüşdən əvvəl sizə məmnuniyyətlə qısa təqdimat göndərə bilərəm.',
     'last_note' => 'Başa düşürəm ki, hazırda vaxt uyğun olmaya bilər. Mövzu gələcəkdə aktual olarsa, sizə Xarəzm, eləcə də IT Park güzəştləri haqqında qısa təqdimat göndərməyə və ya sizin üçün əlverişli vaxtda görüş təşkil etməyə şad olaram.',
@@ -44,7 +44,7 @@ return [
             'phrase' => 'İT autsorsinqi',
         ],
         'bpo_kpo' => [
-            'invitation' => 'əlaqə mərkəzi / BPO bölməsi açmağı',
+            'invitation' => 'əlaqə mərkəzi və ya BPO bölməsi açmağı',
             'subject' => '{company} üçün Xarəzmdə (Özbəkistan) əlaqə mərkəzi / BPO bölməsi',
             'phrase' => 'biznes proseslərinin autsorsinqi',
         ],
