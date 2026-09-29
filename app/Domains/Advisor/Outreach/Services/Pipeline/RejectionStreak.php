@@ -34,7 +34,7 @@ final class RejectionStreak
         } catch (Throwable $e) {
             report($e); // health is a side record; the run still stops
         }
-        throw new AiNodeUnavailable($error);
+        throw new AiNodeUnavailable($error, systemic: true);
     }
 
     /** Any answer that is not a refusal ends the streak. */

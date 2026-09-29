@@ -15,6 +15,7 @@ use App\Domains\Advisor\Outreach\Services\Pipeline\BrandName;
 use App\Domains\Advisor\Outreach\Services\Pipeline\DraftStep;
 use App\Domains\Advisor\Outreach\Services\Pipeline\FactsStep;
 use App\Domains\Advisor\Outreach\Services\Pipeline\HostResolver;
+use App\Domains\Advisor\Outreach\Services\Pipeline\NodeOutageCheck;
 use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineHealth;
 use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineQueries;
 use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineStatus;
@@ -620,43 +621,119 @@ class PipelineStepsTest extends OutreachTestCase
         $this->assertTrue($this->audits($first, 'pipeline.failed')->contains(fn (AuditEntry $a): bool => $a->payload_json['parked'] === true));
     }
 
-    public function test_after_an_outage_on_one_lead_the_next_run_starts_with_another(): void
+    /** The node answers /health (it is up) and fails /outreach/facts for the leads whose domain is in $failing. */
+    private function nodeFailingFor(array $failing): void
     {
-        $a = $this->lead(['icp_score' => 90]);
-        $b = $this->lead(['icp_score' => 10]);
-        $nodeUp = false;
-        Http::fake(function (Request $r) use (&$nodeUp) {
-            if (! str_contains($r->url(), 'node.test')) {
-                return $this->sitePage();
+        Http::fake(function (Request $r) use ($failing) {
+            if (str_ends_with($r->url(), '/health')) {
+                return Http::response(['status' => 'ok', 'llm' => ['llm' => true, 'ready' => true]]);
+            }
+            if (str_ends_with($r->url(), '/outreach/facts')) {
+                return in_array($r['domain'], $failing, true)
+                    ? Http::response('upstream timeout', 500)
+                    : Http::response(['what_they_do' => 'Acme Soft builds payment apps for banks.', 'facts' => [], 'enough' => true, 'model' => 'qwen3.6']);
+            }
+            if (str_ends_with($r->url(), '/outreach/hook')) {
+                return Http::response('upstream timeout', 500);
             }
 
-            return $nodeUp
-                ? Http::response(['what_they_do' => 'Acme Soft builds payment apps for banks.', 'facts' => [], 'enough' => true, 'model' => 'qwen3.6'])
-                : Http::failedConnection('refused');
+            return $this->sitePage();
         });
+    }
+
+    /** @param  array<int, Company>  $leads */
+    private function assertUntouched(array $leads): void
+    {
+        foreach ($leads as $lead) {
+            $fresh = $lead->fresh();
+            $this->assertNull($fresh->pipeline_tried_at, $lead->domain);
+            $this->assertNull($fresh->pipeline_error, $lead->domain);
+            $this->assertSame(0, $fresh->pipeline_errors, $lead->domain);
+            $this->assertSame(0, $fresh->pipeline_attempts, $lead->domain);
+            $this->assertCount(0, $this->audits($lead, 'pipeline.failed'), $lead->domain);
+        }
+    }
+
+    public function test_a_down_node_touches_no_lead_and_stops_the_run(): void
+    {
+        // The node on the owner's PC is off at night: that must not reorder or mark the best leads.
+        $a = $this->lead(['icp_score' => 90]);
+        $b = $this->lead(['icp_score' => 10]);
+        Http::fake([
+            'node.test/*' => Http::failedConnection('refused'),
+            '*' => $this->sitePage(),
+        ]);
 
         try {
-            app(FactsStep::class)->run(1, Carbon::now());
-            $this->fail('The outage must stop the run.');
+            app(FactsStep::class)->run(20, Carbon::now());
+            $this->fail('A down node must stop the run.');
         } catch (AiNodeUnavailable) {
             // expected
         }
-        $this->assertNotNull($a->fresh()->pipeline_tried_at);
-        $this->assertSame(0, $a->fresh()->pipeline_attempts); // an outage is not the lead's fault
-        $this->assertStringStartsWith('facts: ai_node_unavailable:', (string) $a->fresh()->pipeline_error);
-        $this->assertCount(1, $this->audits($a, 'pipeline.failed'));
 
-        $nodeUp = true;
-        $this->assertSame(1, app(FactsStep::class)->run(1, Carbon::now())['ok']);
-
+        $this->assertUntouched([$a, $b]);
         $this->assertNull($a->fresh()->facts);
-        $this->assertSame('ok', $b->fresh()->facts['status']);
+        $this->assertFalse(app(PipelineHealth::class)->get()['ok']);
+        Http::assertSent(fn (Request $r): bool => $r->url() === 'http://node.test/health');
+    }
 
-        // Once a step completes the lead, its trace goes: the next step takes it in ICP order again.
-        $this->assertSame(1, app(FactsStep::class)->run(1, Carbon::now())['ok']);
-        $this->assertSame('ok', $a->fresh()->facts['status']);
-        $this->assertNull($a->fresh()->pipeline_tried_at);
-        $this->assertNull($a->fresh()->pipeline_error);
+    public function test_a_node_failure_of_one_lead_rotates_it_and_the_run_goes_on(): void
+    {
+        // The node is up (/health answers), but this lead's request failed: the lead's own problem.
+        $a = $this->lead(['icp_score' => 90]);
+        $b = $this->lead(['icp_score' => 10]);
+        $this->nodeFailingFor([$a->domain]);
+
+        $counts = app(FactsStep::class)->run(20, Carbon::now());
+
+        $this->assertSame(1, $counts['failed']);
+        $this->assertSame(1, $counts['ok']);
+        $fresh = $a->fresh();
+        $this->assertNull($fresh->facts);
+        $this->assertNotNull($fresh->pipeline_tried_at);
+        $this->assertSame(1, $fresh->pipeline_errors);
+        $this->assertStringStartsWith('facts: node: HTTP 500', (string) $fresh->pipeline_error);
+        $this->assertCount(1, $this->audits($a, 'pipeline.failed'));
+        $this->assertSame('ok', $b->fresh()->facts['status']);
+        $this->assertTrue(app(PipelineHealth::class)->get()['ok']); // /health answered: the node is up
+    }
+
+    public function test_a_second_node_failure_in_a_run_stops_it_without_touching_that_lead(): void
+    {
+        $a = $this->lead(['icp_score' => 90]);
+        $b = $this->lead(['icp_score' => 50]);
+        $c = $this->lead(['icp_score' => 10]);
+        $this->nodeFailingFor([$a->domain, $b->domain]);
+
+        try {
+            app(FactsStep::class)->run(20, Carbon::now());
+            $this->fail('The second node failure must stop the run.');
+        } catch (AiNodeUnavailable) {
+            // expected
+        }
+
+        $this->assertSame(1, $a->fresh()->pipeline_errors);
+        $this->assertUntouched([$b, $c]);
+        $this->assertNull($c->fresh()->facts);
+    }
+
+    public function test_the_one_lead_node_failure_is_counted_across_the_steps_of_a_run(): void
+    {
+        $factsLead = $this->lead(['icp_score' => 90]);
+        $draftLead = $this->withFacts($this->lead(['icp_score' => 10]));
+        $this->nodeFailingFor([$factsLead->domain]);
+        $check = app(NodeOutageCheck::class); // one per pipeline run, shared by both steps
+
+        app(FactsStep::class)->run(20, Carbon::now(), $check);
+        try {
+            app(DraftStep::class)->run(20, Carbon::now(), $check);
+            $this->fail('The run already had its one lead node failure.');
+        } catch (AiNodeUnavailable) {
+            // expected
+        }
+
+        $this->assertSame(1, $factsLead->fresh()->pipeline_errors);
+        $this->assertUntouched([$draftLead]);
     }
 
     public function test_draft_uses_the_ai_sentence_and_creates_three_local_ai_drafts(): void

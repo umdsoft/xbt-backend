@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
- * A pipeline step that failed on one lead (final review I2, I3). The lead keeps a short reason, and
+ * A pipeline step that failed on one lead (final review I2, I3; an AI-node outage is not one: NodeOutageCheck). The lead keeps a short reason, and
  * pipeline_tried_at puts it behind the leads no step failed on (PipelineQueries::inTurn), so one failing lead is
  * never the first pick of every run. The failure counts in pipeline_errors (rejected sentences count in
  * pipeline_attempts instead): at MAX_ERRORS the lead is parked for a person, like any other park. Every write is
@@ -36,19 +36,6 @@ final class LeadFailures
         $line = trim(strtok($e->getMessage(), "\r\n") ?: '');
 
         return class_basename($e).($line !== '' ? ': '.mb_substr($line, 0, self::MESSAGE) : '');
-    }
-
-    /** The AI-node was down while this lead was worked on: not the lead's fault, so no attempt is counted. */
-    public function outage(Company $company, string $step, string $error): void
-    {
-        $reason = "{$step}: ai_node_unavailable: ".mb_substr($error, 0, self::MESSAGE);
-        DB::connection('advisor')->transaction(function () use ($company, $step, $reason): void {
-            $errors = (int) Company::query()->whereKey($company->id)->lockForUpdate()->value('pipeline_errors');
-            Company::query()->whereKey($company->id)->update(['pipeline_error' => $reason, 'pipeline_tried_at' => $company->fromDateTime(now())]);
-            $this->audit->log(Actor::system(), 'pipeline.failed', 'company', $company->id, [
-                'step' => $step, 'error' => $reason, 'errors' => $errors, 'counted' => false, 'parked' => false,
-            ]);
-        });
     }
 
     /**

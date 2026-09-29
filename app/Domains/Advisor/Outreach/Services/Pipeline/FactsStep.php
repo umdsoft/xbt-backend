@@ -37,12 +37,14 @@ final class FactsStep
     ) {}
 
     /**
+     * @param  NodeOutageCheck|null  $outages  one per pipeline run, shared with the draft step
      * @return array{ok: int, thin: int, no_site: int, unreachable: int, failed: int, parked: int}
      *
-     * @throws AiNodeUnavailable nothing is saved for the lead being processed (it only goes behind the others)
+     * @throws AiNodeUnavailable the node is down: nothing is written on any lead
      */
-    public function run(int $batch, Carbon $now): array
+    public function run(int $batch, Carbon $now, ?NodeOutageCheck $outages = null): array
     {
+        $outages ??= new NodeOutageCheck($this->node);
         $counts = ['ok' => 0, 'thin' => 0, 'no_site' => 0, 'unreachable' => 0, 'failed' => 0, 'parked' => 0];
         $rejections = new RejectionStreak($this->health);
         $sites = new UnreachableStreak($this->health);
@@ -55,8 +57,10 @@ final class FactsStep
             try {
                 $counts[$this->extract($company, $now, $rejections, $sites)]++;
             } catch (AiNodeUnavailable $e) {
-                $this->recordOutage($company, $e);
-                throw $e;
+                if (! $outages->isLeadFailure($e)) {
+                    throw $e; // the node is down: no lead is touched
+                }
+                $counts[$this->failures->failed($company, 'facts', 'node: '.$e->getMessage()) ? 'parked' : 'failed']++;
             } catch (Throwable $e) {
                 // One bad lead (a DB error, an unforeseen client error) must not stop the run for every lead.
                 report($e);
@@ -121,15 +125,5 @@ final class FactsStep
         });
 
         return $facts['status'];
-    }
-
-    /** The outage is what stops the run: failing to note it on the lead must not hide it. */
-    private function recordOutage(Company $company, AiNodeUnavailable $e): void
-    {
-        try {
-            $this->failures->outage($company, 'facts', $e->getMessage());
-        } catch (Throwable $noted) {
-            report($noted);
-        }
     }
 }

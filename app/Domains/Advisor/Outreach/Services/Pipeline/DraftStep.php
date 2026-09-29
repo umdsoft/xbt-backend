@@ -50,12 +50,14 @@ final class DraftStep
     ) {}
 
     /**
+     * @param  NodeOutageCheck|null  $outages  one per pipeline run, shared with the facts step
      * @return array{drafted: int, fallback: int, retry: int, parked: int, unapproved: int, skipped: int, limit: int, failed: int}
      *
-     * @throws AiNodeUnavailable the lead being drafted only goes behind the others
+     * @throws AiNodeUnavailable the node is down: nothing is written on any lead
      */
-    public function run(int $batch, Carbon $now): array
+    public function run(int $batch, Carbon $now, ?NodeOutageCheck $outages = null): array
     {
+        $outages ??= new NodeOutageCheck($this->node);
         $counts = ['drafted' => 0, 'fallback' => 0, 'retry' => 0, 'parked' => 0, 'unapproved' => 0, 'skipped' => 0, 'limit' => 0, 'failed' => 0];
         $streak = new RejectionStreak($this->health);
         $leads = $this->queries->inTurn($this->queries->toDraft())->with('country')->limit($batch)->get()->values();
@@ -68,8 +70,10 @@ final class DraftStep
             try {
                 $counts[$this->draft($company, $streak)]++;
             } catch (AiNodeUnavailable $e) {
-                $this->recordOutage($company, $e);
-                throw $e;
+                if (! $outages->isLeadFailure($e)) {
+                    throw $e; // the node is down: no lead is touched
+                }
+                $counts[$this->failures->failed($company, 'draft', 'node: '.$e->getMessage()) ? 'parked' : 'failed']++;
             } catch (Throwable $e) {
                 // One bad lead (a DB error, an unforeseen client error) must not stop the run for every lead.
                 report($e);
@@ -275,16 +279,6 @@ final class DraftStep
         $limit = (int) config('outreach.pipeline.draft_limit', 30);
 
         return $limit > 0 && Message::query()->where('drafted_by', 'local_ai')->where('sequence_step', 1)->count() >= $limit;
-    }
-
-    /** The outage is what stops the run: failing to note it on the lead must not hide it. */
-    private function recordOutage(Company $company, AiNodeUnavailable $e): void
-    {
-        try {
-            $this->failures->outage($company, 'draft', $e->getMessage());
-        } catch (Throwable $noted) {
-            report($noted);
-        }
     }
 
     private function park(Company $company, string $reason): string

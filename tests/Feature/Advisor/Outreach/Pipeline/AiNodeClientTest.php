@@ -186,4 +186,26 @@ class AiNodeClientTest extends OutreachTestCase
         $health->recordDown('down', Carbon::parse('2026-02-03T04:05:06+00:00'));
         $this->assertTrue(Carbon::parse($stamp())->equalTo(Carbon::parse('2026-02-03T04:05:06+00:00')));
     }
+
+    public function test_health_tells_a_running_node_from_a_down_one(): void
+    {
+        $client = app(AiNodeClient::class);
+        $answers = [
+            'ok' => [Http::response(['status' => 'ok', 'llm' => ['llm' => true]]), true],
+            'no ollama' => [Http::response(['status' => 'ok', 'llm' => ['llm' => false, 'error' => 'refused']]), false],
+            'error status' => [Http::response('down', 503), false],
+            'not json' => [Http::response('<html>proxy</html>', 200), false],
+            'no connection' => [Http::failedConnection('refused'), false],
+        ];
+
+        $current = null;
+        Http::fake(function () use (&$current) {
+            return $current;
+        });
+        foreach ($answers as $case => [$answer, $healthy]) {
+            $current = $answer;
+            $this->assertSame($healthy, $client->healthy(), $case);
+        }
+        Http::assertSent(fn (Request $r): bool => $r->url() === 'http://node.test/health' && $r->method() === 'GET');
+    }
 }

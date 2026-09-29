@@ -7,6 +7,7 @@ namespace App\Domains\Advisor\Outreach\Console;
 use App\Domains\Advisor\Outreach\Services\Pipeline\AiNodeUnavailable;
 use App\Domains\Advisor\Outreach\Services\Pipeline\DraftStep;
 use App\Domains\Advisor\Outreach\Services\Pipeline\FactsStep;
+use App\Domains\Advisor\Outreach\Services\Pipeline\NodeOutageCheck;
 use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineHealth;
 use App\Domains\Advisor\Outreach\Services\Pipeline\VerifyStep;
 use Illuminate\Console\Command;
@@ -36,7 +37,7 @@ final class RunPipelineCommand extends Command
 
     protected $description = 'Outreach local-AI pipeline: verify leads, read company facts, draft letter series (drafts only).';
 
-    public function handle(VerifyStep $verify, FactsStep $facts, DraftStep $draft, PipelineHealth $health): int
+    public function handle(VerifyStep $verify, FactsStep $facts, DraftStep $draft, PipelineHealth $health, NodeOutageCheck $outages): int
     {
         if (! (bool) config('outreach.pipeline.enabled')) {
             $this->line('Pipeline is off (OUTREACH_PIPELINE_ENABLED).');
@@ -54,7 +55,7 @@ final class RunPipelineCommand extends Command
         $this->record(fn () => $health->runStarted(Carbon::now()));
         $outcome = 'error'; // an exception escaped the steps
         try {
-            $outcome = $this->runSteps($verify, $facts, $draft);
+            $outcome = $this->runSteps($verify, $facts, $draft, $outages);
         } finally {
             $this->record(fn () => $health->runFinished($outcome, Carbon::now()));
             $lock->release();
@@ -64,14 +65,14 @@ final class RunPipelineCommand extends Command
     }
 
     /** @return string the outcome: ok | node_down */
-    private function runSteps(VerifyStep $verify, FactsStep $facts, DraftStep $draft): string
+    private function runSteps(VerifyStep $verify, FactsStep $facts, DraftStep $draft, NodeOutageCheck $outages): string
     {
         $now = Carbon::now();
 
         $this->line('verified: '.$verify->run($this->batch('verify', 200)));
         try {
-            $this->line('facts: '.json_encode($facts->run($this->batch('facts', 20), $now)));
-            $this->line('draft: '.json_encode($draft->run($this->batch('draft', 20), $now)));
+            $this->line('facts: '.json_encode($facts->run($this->batch('facts', 20), $now, $outages)));
+            $this->line('draft: '.json_encode($draft->run($this->batch('draft', 20), $now, $outages)));
         } catch (AiNodeUnavailable $e) {
             Log::warning('outreach.pipeline.ai_node_down', ['error' => $e->getMessage()]);
             $this->warn('AI-node unavailable: '.$e->getMessage());

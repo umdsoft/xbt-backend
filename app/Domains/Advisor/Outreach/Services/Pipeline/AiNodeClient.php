@@ -34,6 +34,11 @@ final class AiNodeClient
 
     private const CITY = 120;
 
+    /** Seconds for the /health call (connect, total). */
+    private const HEALTH_CONNECT = 3;
+
+    private const HEALTH_TIMEOUT = 20;
+
     public function __construct(private readonly PipelineHealth $health) {}
 
     /**
@@ -84,6 +89,30 @@ final class AiNodeClient
             'sentence' => trim((string) ($out['sentence'] ?? '')),
             'problems' => self::strings($out['problems'] ?? []),
         ];
+    }
+
+    /**
+     * Whether the node is up: GET /health answers status ok and its Ollama is reachable. Used to tell an outage
+     * from one lead's failed request (NodeOutageCheck). Short connect timeout; the node's /health itself asks
+     * Ollama twice (up to about 18 s), hence the total. A healthy answer is recorded; a failure is left to the
+     * error the failed request already recorded.
+     */
+    public function healthy(): bool
+    {
+        try {
+            $response = Http::connectTimeout(self::HEALTH_CONNECT)->timeout(self::HEALTH_TIMEOUT)->acceptJson()
+                ->get(rtrim((string) config('outreach.pipeline.ai_node_url'), '/').'/health');
+        } catch (ConnectionException) {
+            return false;
+        }
+        $json = $response->json();
+        $healthy = $response->successful() && is_array($json) && ($json['status'] ?? null) === 'ok'
+            && (($json['llm'] ?? [])['llm'] ?? true) !== false;
+        if ($healthy) {
+            $this->recordOk();
+        }
+
+        return $healthy;
     }
 
     /** The node needs 1..200 characters; an empty name is this company's problem, not the node's. */
