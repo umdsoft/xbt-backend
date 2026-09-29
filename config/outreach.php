@@ -159,7 +159,8 @@ return [
         'max_hook_attempts' => 3,
         // Shadow start (spec §10/§11): stop after this many local-AI series in total, so the owner reviews the
         // first ones before the pipeline goes on. On by default (30); only an explicit
-        // OUTREACH_PIPELINE_DRAFT_LIMIT=0 lifts it (an empty value keeps 30).
+        // OUTREACH_PIPELINE_DRAFT_LIMIT of 0 or negative lifts it (0 or negative = no limit;
+        // an empty value keeps 30).
         'draft_limit' => is_numeric(env('OUTREACH_PIPELINE_DRAFT_LIMIT')) ? (int) env('OUTREACH_PIPELINE_DRAFT_LIMIT') : 30,
         // sha256 of each language's letter texts as the owner approved them
         // (php artisan outreach:letters-preview --fingerprints). A language that
