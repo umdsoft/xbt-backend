@@ -62,9 +62,16 @@ final class SectionForm
                                 $component->state(json_encode($record->data ?? (object) [], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
                             }
                         })
-                        ->rules([static fn (): Closure => static function (string $attribute, mixed $value, Closure $fail): void {
-                            if (SectionDataSchema::decodeJson(is_string($value) ? $value : null) === null) {
+                        ->rules([static fn (Get $get): Closure => static function (string $attribute, mixed $value, Closure $fail) use ($get): void {
+                            $decoded = SectionDataSchema::decodeJson(is_string($value) ? $value : null);
+                            if ($decoded === null) {
                                 $fail('Data must be a valid JSON object.');
+
+                                return;
+                            }
+                            $problem = $get('type') === 'scene' ? Section::sceneProblem($decoded) : null;
+                            if ($problem !== null) {
+                                $fail($problem);
                             }
                         }]),
                 ]),

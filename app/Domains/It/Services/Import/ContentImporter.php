@@ -279,6 +279,14 @@ final class ContentImporter
             }
             $seen[$key] = true;
 
+            $sceneProblem = $type === 'scene' ? Section::sceneProblem(is_array($row['data'] ?? null) ? $row['data'] : []) : null;
+            if ($sceneProblem !== null) {
+                $report->warn("page {$page->slug} section {$key}: {$sceneProblem} — skipped");
+                $report->record('skipped');
+
+                continue;
+            }
+
             if (! array_key_exists('status', $row)) {
                 $report->warn("page {$page->slug} section {$key}: no status — imported as draft");
             }
@@ -300,6 +308,16 @@ final class ContentImporter
 
                 $report->record($this->persist($section));
             });
+        }
+
+        // Sections the YAML no longer has are left alone (they may be CMS-only),
+        // but a published one is reported: it most likely needs retiring.
+        $stale = Section::query()->where('page_id', $page->id)
+            ->whereNotIn('key', array_keys($seen))
+            ->where('status', ContentStatus::PUBLISHED)
+            ->pluck('key');
+        foreach ($stale as $key) {
+            $report->warn("page {$page->slug}: published section {$key} is not in pages/{$page->slug}.yaml — unpublish or delete it if it was retired");
         }
     }
 

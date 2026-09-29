@@ -131,6 +131,22 @@ final class CmsFormsTest extends ItTestCase
             ->assertHasFormErrors(['data_json']);
     }
 
+    public function test_scene_section_needs_a_scene_the_portal_renders(): void
+    {
+        $page = $this->makePage();
+        $create = fn (string $key, string $json) => Livewire::test(SectionsRelationManager::class, ['ownerRecord' => $page, 'pageClass' => EditSitePage::class])
+            ->callAction(TestAction::make('create')->table(), data: [
+                'key' => $key, 'type' => 'scene', 'sort' => 50, 'status' => ContentStatus::DRAFT, 'data_json' => $json,
+            ]);
+
+        $create('portrait', '{"scene":"portrait","alt":{"en":"A portrait in digits"}}')->assertHasNoFormErrors();
+        $this->assertSame('portrait', Section::query()->where('page_id', $page->id)->where('key', 'portrait')->value('data')['scene']);
+
+        // The constellation scene was retired; a typo or a missing scene would render nothing.
+        $create('ecosystem', '{"scene":"ecosystem"}')->assertHasFormErrors(['data_json']);
+        $create('noscene', '{}')->assertHasFormErrors(['data_json']);
+    }
+
     public function test_editing_a_seeded_scene_section_keeps_its_nested_data(): void
     {
         $page = $this->makePage();

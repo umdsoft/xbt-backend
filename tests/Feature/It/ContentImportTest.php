@@ -252,6 +252,45 @@ final class ContentImportTest extends ItTestCase
         }
     }
 
+    public function test_scene_sections_need_a_known_scene_and_retired_sections_are_reported(): void
+    {
+        $dir = storage_path('framework/testing/it-scenes-'.uniqid());
+        File::copyDirectory($this->fixtures(), $dir);
+        $page = $dir.'/pages/test-fixture-page.yaml';
+
+        try {
+            File::append($page, <<<'YAML'
+              - key: portrait
+                type: scene
+                title: { en: "Portrait" }
+                data: { scene: portrait, alt: { en: "A portrait in digits" } }
+                status: published
+              - key: ecosystem
+                type: scene
+                title: { en: "Old constellation" }
+                data: { scene: ecosystem }
+                status: published
+
+            YAML);
+            $reports = app(ContentImporter::class)->run($dir, ['pages']);
+            $warnings = collect($reports)->flatMap(fn ($r) => $r->warnings)->implode(PHP_EOL);
+
+            $pageId = Page::query()->where('slug', 'test-fixture-page')->value('id');
+            $this->assertTrue(Section::query()->where('page_id', $pageId)->where('key', 'portrait')->exists());
+            $this->assertFalse(Section::query()->where('page_id', $pageId)->where('key', 'ecosystem')->exists());
+            $this->assertStringContainsString('section ecosystem: data.scene must be one of', $warnings);
+
+            // The portrait leaves the YAML: it stays in the CMS, but the import says so.
+            File::put($page, preg_replace('/  - key: portrait\R.*?status: published\R/s', '', File::get($page)));
+            $reports = app(ContentImporter::class)->run($dir, ['pages']);
+            $warnings = collect($reports)->flatMap(fn ($r) => $r->warnings)->implode(PHP_EOL);
+            $this->assertStringContainsString('published section portrait is not in pages/test-fixture-page.yaml', $warnings);
+            $this->assertTrue(Section::query()->where('page_id', $pageId)->where('key', 'portrait')->exists(), 'never deleted by the import');
+        } finally {
+            File::deleteDirectory($dir);
+        }
+    }
+
     public function test_dry_run_writes_nothing(): void
     {
         $report = $this->import(dryRun: true);

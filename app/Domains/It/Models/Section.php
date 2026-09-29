@@ -46,7 +46,11 @@ class Section extends ItModel
 
     public const COLLECTIONS = ['residents', 'partners', 'education', 'startups', 'companies', 'projects', 'events', 'news'];
 
-    public const SCENES = ['hero', 'algorithm', 'globe', 'ecosystem', 'heritage-object'];
+    /**
+     * Scenes the portal renders (`data.scene` of a `scene` section). `portrait`
+     * (al-Khwārizmī in numerals) replaced the old `ecosystem` constellation.
+     */
+    public const SCENES = ['hero', 'algorithm', 'globe', 'portrait', 'heritage-object'];
 
     public const ICONS = [
         'tax', 'percent', 'office', 'salary', 'training', 'recruit', 'visa', 'bank', 'legal', 'talent',
@@ -65,6 +69,23 @@ class Section extends ItModel
         'sort' => 'integer',
         'data' => 'array',
     ];
+
+    /**
+     * Why the data of a `scene` section cannot be rendered, or null when it
+     * can: `data.scene` must name one of SCENES.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    public static function sceneProblem(array $data): ?string
+    {
+        $scene = $data['scene'] ?? null;
+
+        if (! is_string($scene) || ! in_array($scene, self::SCENES, true)) {
+            return 'data.scene must be one of: '.implode(', ', self::SCENES).'.';
+        }
+
+        return null;
+    }
 
     /** @return BelongsTo<Page, $this> */
     public function page(): BelongsTo
