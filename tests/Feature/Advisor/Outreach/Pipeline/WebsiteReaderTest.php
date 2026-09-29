@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Advisor\Outreach\Pipeline;
 
 use App\Domains\Advisor\Outreach\Services\Pipeline\HostResolver;
+use App\Domains\Advisor\Outreach\Services\Pipeline\SiteUnreachable;
 use App\Domains\Advisor\Outreach\Services\Pipeline\WebsiteReader;
 use Closure;
 use GuzzleHttp\Exception\ConnectException;
@@ -377,8 +378,53 @@ class WebsiteReaderTest extends TestCase
             return Http::response('', 503);
         });
 
-        $this->assertNull(app(WebsiteReader::class)->read('acme.test'));
+        $this->assertUnreachable('acme.test', 'deadline');
         Http::assertSentCount(1);
+    }
+
+    private function assertUnreachable(string $domain, string $reason): void
+    {
+        try {
+            app(WebsiteReader::class)->read($domain);
+            $this->fail("{$reason}: a network failure must not read as an unusable site");
+        } catch (SiteUnreachable $e) {
+            $this->assertStringContainsString($reason, $e->getMessage());
+        }
+    }
+
+    public function test_network_failures_are_unreachable_not_an_unusable_site(): void
+    {
+        // Transient: the lead must be read again later, not get no_site for good (final review I3).
+        Http::fake(fn (Request $r) => str_contains($r->url(), 'down.test')
+            ? Http::response('', 503)
+            : Http::failedConnection('cURL error 28: Operation timed out'));
+
+        $this->resolveTo();
+        $this->assertUnreachable('acme.test', 'dns');
+        Http::assertNothingSent();
+
+        $this->resolveTo('93.184.216.34');
+        $this->assertUnreachable('acme.test', 'connect');
+        $this->assertUnreachable('down.test', 'HTTP 503');
+    }
+
+    public function test_a_site_that_answers_on_either_start_is_a_content_outcome(): void
+    {
+        // The apex has no DNS record, www answers: the page is read.
+        $this->app->instance(HostResolver::class, new class extends HostResolver
+        {
+            public function resolve(string $host): array
+            {
+                return str_starts_with($host, 'www.') ? ['93.184.216.34'] : [];
+            }
+        });
+        Http::fake([
+            'https://www.acme.test/' => Http::response($this->html('<p>'.$this->longText().'</p>'), 200, ['Content-Type' => 'text/html']),
+            'https://www.gone.test/' => Http::response('', 404),
+        ]);
+        $this->assertSame('https://www.acme.test/', app(WebsiteReader::class)->read('acme.test')['url']);
+        // The apex is unreachable, but www answered 404: the site is up, it has no page for us.
+        $this->assertNull(app(WebsiteReader::class)->read('gone.test'));
     }
 
     public function test_a_regex_failure_falls_back_to_plain_tag_stripping(): void

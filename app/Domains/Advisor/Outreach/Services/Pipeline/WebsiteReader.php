@@ -20,6 +20,7 @@ use Psr\Http\Message\MessageInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\StreamInterface;
 use RuntimeException;
+use Throwable;
 
 /**
  * Reads a company's own website as plain text for fact extraction
@@ -30,6 +31,13 @@ use RuntimeException;
  * between check and request) and the connected IP is verified afterwards.
  * At most 3 redirects, MAX_BYTES per response, 12 s per request, 30 s per
  * read, HTML only.
+ *
+ * Two kinds of failure (final review I3): a content outcome (4xx, not HTML,
+ * too little text, refused by the rules above) is null, the site is not
+ * usable; a network failure (DNS, connect, timeout or the read's deadline,
+ * HTTP 5xx, a cURL error) throws SiteUnreachable, the site may be fine and is
+ * read again later. A read is a network failure only when neither the https
+ * home nor the www home gave a content outcome.
  */
 final class WebsiteReader
 {
@@ -69,7 +77,11 @@ final class WebsiteReader
         $this->transport = self::transport($curl ?? new CurlHandler);
     }
 
-    /** @return array{url: string, text: string}|null null = no usable website */
+    /**
+     * @return array{url: string, text: string}|null null = no usable website (a content outcome)
+     *
+     * @throws SiteUnreachable a network failure on both starts: nothing is known about the site yet
+     */
     public function read(string $domain): ?array
     {
         $domain = strtolower(trim($domain));
@@ -77,20 +89,34 @@ final class WebsiteReader
             return null;
         }
         $deadline = Carbon::now()->getTimestampMs() + self::DEADLINE * 1000;
+        $unreachable = null;
+        $answered = false;
 
         foreach (["https://{$domain}/", "https://www.{$domain}/"] as $start) {
-            $home = $this->fetch($start, $domain, $deadline);
+            try {
+                $home = $this->fetch($start, $domain, $deadline);
+            } catch (SiteUnreachable $e) {
+                $unreachable = $e;
+
+                continue;
+            }
             if ($home === null) {
+                $answered = true;
+
                 continue;
             }
             $text = $this->text($home['html']);
             $about = $this->aboutUrl($home['html'], $home['url'], $domain);
-            if ($about !== null && ($page = $this->fetch($about, $domain, $deadline)) !== null) {
+            if ($about !== null && ($page = $this->aboutPage($about, $domain, $deadline)) !== null) {
                 $text = trim($text.' '.$this->text($page['html']));
             }
             $text = mb_substr($text, 0, self::TEXT_CHARS);
 
             return mb_strlen($text) >= self::MIN_TEXT ? ['url' => $home['url'], 'text' => $text] : null;
+        }
+
+        if ($unreachable !== null && ! $answered) {
+            throw $unreachable;
         }
 
         return null;
@@ -139,7 +165,25 @@ final class WebsiteReader
         };
     }
 
-    /** @return array{url: string, html: string}|null */
+    /**
+     * The about page only adds text: when it cannot be reached, the home page alone is read.
+     *
+     * @return array{url: string, html: string}|null
+     */
+    private function aboutPage(string $url, string $domain, int $deadline): ?array
+    {
+        try {
+            return $this->fetch($url, $domain, $deadline);
+        } catch (SiteUnreachable) {
+            return null;
+        }
+    }
+
+    /**
+     * @return array{url: string, html: string}|null
+     *
+     * @throws SiteUnreachable
+     */
     private function fetch(string $url, string $domain, int $deadline): ?array
     {
         for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
@@ -147,6 +191,9 @@ final class WebsiteReader
             $response = $target === null ? null : $this->request($target, $deadline);
             if ($response === null) {
                 return null;
+            }
+            if ($response->serverError()) {
+                throw new SiteUnreachable("HTTP {$response->status()} from {$target['host']}");
             }
             if (! $response->redirect()) {
                 return $this->page($response, $target['url']);
@@ -166,6 +213,8 @@ final class WebsiteReader
      * goes exactly where the checks looked) and the public IP to pin.
      *
      * @return array{url: string, host: string, port: int, ip: string}|null
+     *
+     * @throws SiteUnreachable the host does not resolve
      */
     private function target(string $url, string $domain): ?array
     {
@@ -185,12 +234,17 @@ final class WebsiteReader
         return ['url' => "{$scheme}://{$host}".($parts['path'] ?? '/').$query, 'host' => $host, 'port' => $port, 'ip' => $ip];
     }
 
-    /** @param  array{url: string, host: string, port: int, ip: string}  $target */
+    /**
+     * @param  array{url: string, host: string, port: int, ip: string}  $target
+     * @return Response|null null = refused by the rules (size cap, pin, malformed URL)
+     *
+     * @throws SiteUnreachable
+     */
     private function request(array $target, int $deadline): ?Response
     {
         $left = ($deadline - Carbon::now()->getTimestampMs()) / 1000;
         if ($left <= 0) {
-            return null;
+            throw new SiteUnreachable("deadline: {$target['host']} not reached within ".self::DEADLINE.' s');
         }
         $pin = str_contains($target['ip'], ':') ? "[{$target['ip']}]" : $target['ip'];
         $connected = null;
@@ -203,7 +257,7 @@ final class WebsiteReader
                     'curl' => [CURLOPT_RESOLVE => ["{$target['host']}:{$target['port']}:{$pin}"]],
                     'on_headers' => static function (MessageInterface $headers): void {
                         if (self::declaredTooLarge($headers)) {
-                            throw new RuntimeException('response too large');
+                            throw new ResponseTooLarge('response too large');
                         }
                     },
                     'on_stats' => static function (TransferStats $stats) use (&$connected): void {
@@ -215,11 +269,30 @@ final class WebsiteReader
                 ->connectTimeout(min(self::CONNECT_TIMEOUT, $left))
                 ->timeout(min(self::TIMEOUT, $left))
                 ->get($target['url']);
-        } catch (ConnectionException|RequestException|RuntimeException|MalformedUriException) {
+        } catch (ConnectionException|RequestException $e) {
+            // cURL and the client wrap our own size refusal as a transfer error: that one is not the network.
+            if (self::causedBy($e, ResponseTooLarge::class)
+                || ($e instanceof RequestException && ! $e->response->serverError())) {
+                return null;
+            }
+            throw new SiteUnreachable('connect: '.mb_substr($e->getMessage(), 0, 150), previous: $e);
+        } catch (RuntimeException|MalformedUriException) {
             return null;
         }
 
         return self::pinHeld($connected, $target['ip']) ? $response : null;
+    }
+
+    /** @param  class-string<Throwable>  $class */
+    private static function causedBy(Throwable $e, string $class): bool
+    {
+        for ($cause = $e; $cause !== null; $cause = $cause->getPrevious()) {
+            if ($cause instanceof $class) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @return array{url: string, html: string}|null */
@@ -296,11 +369,12 @@ final class WebsiteReader
         return $host === $domain || str_ends_with($host, '.'.$domain);
     }
 
+    /** @throws SiteUnreachable the host does not resolve (a DNS failure may pass) */
     private function publicIp(string $host): ?string
     {
         $ips = $this->resolver->resolve($host);
         if ($ips === []) {
-            return null;
+            throw new SiteUnreachable("dns: {$host} does not resolve");
         }
         foreach ($ips as $ip) {
             if (! self::isPublic($ip)) {

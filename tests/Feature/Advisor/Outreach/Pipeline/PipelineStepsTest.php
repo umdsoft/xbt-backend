@@ -81,7 +81,8 @@ class PipelineStepsTest extends OutreachTestCase
     {
         $company->forceFill(['facts' => [
             'what_they_do' => 'Acme Soft builds payment apps for banks.', 'facts' => ['Offices in Riga and Vilnius.'],
-            'source_url' => 'https://'.$company->domain.'/', 'fetched_at' => now()->toIso8601String(), 'model' => 'qwen3.6', 'status' => $status,
+            'source_url' => 'https://'.$company->domain.'/', 'domain' => $company->domain, 'fetched_at' => now()->toIso8601String(),
+            'model' => 'qwen3.6', 'status' => $status,
         ]])->save();
 
         return $company->fresh();
@@ -109,7 +110,7 @@ class PipelineStepsTest extends OutreachTestCase
      */
     private function factsCounts(array $nonZero): array
     {
-        return array_replace(['ok' => 0, 'thin' => 0, 'no_site' => 0, 'failed' => 0, 'parked' => 0], $nonZero);
+        return array_replace(['ok' => 0, 'thin' => 0, 'no_site' => 0, 'unreachable' => 0, 'failed' => 0, 'parked' => 0], $nonZero);
     }
 
     /** @return Collection<int, AuditEntry> the system's audit rows of this action for this lead */
@@ -440,6 +441,74 @@ class PipelineStepsTest extends OutreachTestCase
         // Four refusals were recorded per lead; the fifth lead and the sixth are untouched.
         $this->assertSame(4, $leads->filter(fn (Company $l): bool => $l->fresh()->facts !== null)->count());
         $this->assertFalse(app(PipelineHealth::class)->get()['ok']);
+    }
+
+    public function test_an_unreachable_site_stores_no_facts_and_is_read_again_later(): void
+    {
+        $lead = $this->lead();
+        Http::fake(['*' => Http::failedConnection('cURL error 6: Could not resolve host')]);
+
+        $this->assertSame($this->factsCounts(['unreachable' => 1]), app(FactsStep::class)->run(20, Carbon::now()));
+
+        $fresh = $lead->fresh();
+        $this->assertNull($fresh->facts);
+        $this->assertStringStartsWith('facts: site_unreachable:', (string) $fresh->pipeline_error);
+        $this->assertSame(1, $fresh->pipeline_attempts);
+        $this->assertNotNull($fresh->pipeline_tried_at);
+        $this->assertTrue(app(PipelineQueries::class)->toFacts()->whereKey($lead->id)->exists());
+        $this->assertCount(1, $this->audits($lead, 'pipeline.failed'));
+        Http::assertNotSent(fn (Request $r): bool => str_contains($r->url(), 'node.test'));
+    }
+
+    public function test_three_unreachable_sites_in_a_row_stop_the_facts_step(): void
+    {
+        // The server cannot reach sites (egress or DNS down): stop reading instead of failing every lead.
+        $leads = collect(range(1, 4))->map(fn (): Company => $this->lead());
+        Log::spy();
+        Http::fake(['*' => Http::failedConnection('cURL error 6: Could not resolve host')]);
+
+        $this->assertSame($this->factsCounts(['unreachable' => 3]), app(FactsStep::class)->run(20, Carbon::now()));
+
+        $this->assertSame(1, $leads->filter(fn (Company $l): bool => $l->fresh()->pipeline_tried_at === null)->count());
+        $this->assertStringContainsString('3 times in a row', (string) app(PipelineHealth::class)->run()['sites_unreachable']);
+        Log::shouldHaveReceived('warning')->with('outreach.pipeline.sites_unreachable', Mockery::any())->once();
+    }
+
+    public function test_a_readable_site_ends_the_unreachable_streak(): void
+    {
+        $domains = collect([50, 40, 30, 20, 10])->map(fn (int $icp): string => $this->lead(['icp_score' => $icp])->domain)->all();
+        $answering = $domains[2];
+        Http::fake(fn (Request $r) => str_contains($r->url(), $answering) ? Http::response('', 404) : Http::failedConnection('refused'));
+
+        $this->assertSame($this->factsCounts(['unreachable' => 4, 'no_site' => 1]), app(FactsStep::class)->run(20, Carbon::now()));
+    }
+
+    public function test_facts_keep_the_domain_read_and_a_corrected_domain_is_read_again(): void
+    {
+        $queries = app(PipelineQueries::class);
+        $stale = $this->withFacts($this->lead(), 'no_site');
+        $stale->forceFill(['facts' => ['domain' => 'old-'.$stale->domain] + $stale->facts])->save();
+        $legacy = $this->withFacts($this->lead(), 'thin');
+        $legacy->forceFill(['facts' => array_diff_key($legacy->facts, ['domain' => true])])->save(); // stored before facts.domain
+        $current = $this->withFacts($this->lead(), 'no_site');
+        $current->forceFill(['facts' => ['domain' => $current->domain] + $current->facts])->save();
+        $okElsewhere = $this->withFacts($this->lead());
+        $okElsewhere->forceFill(['facts' => ['domain' => 'old-'.$okElsewhere->domain] + $okElsewhere->facts])->save();
+
+        $toFacts = $queries->toFacts()->pluck('id')->all();
+        $this->assertEqualsCanonicalizing([$stale->id, $legacy->id], $toFacts);
+        // A lead whose facts are to be read again is not drafted from the old ones meanwhile.
+        $this->assertEqualsCanonicalizing([$current->id, $okElsewhere->id], $queries->toDraft()->pluck('id')->all());
+
+        Http::fake([
+            'node.test/outreach/facts' => Http::response(['what_they_do' => 'Acme Soft builds payment apps for banks.', 'facts' => [], 'enough' => true, 'model' => 'qwen3.6']),
+            '*' => $this->sitePage(),
+        ]);
+        $this->assertSame($this->factsCounts(['ok' => 2]), app(FactsStep::class)->run(20, Carbon::now()));
+
+        $this->assertSame($stale->domain, $stale->fresh()->facts['domain']);
+        $this->assertSame('ok', $legacy->fresh()->facts['status']);
+        $this->assertSame(0, $queries->toFacts()->count());
     }
 
     public function test_a_lead_whose_facts_throw_is_recorded_and_the_next_lead_is_still_read(): void

@@ -16,7 +16,11 @@ use Throwable;
  * ② Company facts: the server reads the website, the AI-node extracts facts.
  * A lead without a usable site gets status `no_site` (its letter uses the
  * no-facts sentence); that is not an error. A lead the node refuses gets
- * status `thin` plus a pipeline_error, so the refusal stays visible.
+ * status `thin` plus a pipeline_error, so the refusal stays visible. A site
+ * that cannot be reached at the network level stores nothing: the lead is
+ * read again on a later run (an attempt), and UnreachableStreak stops the
+ * step when the server itself cannot reach sites. facts.domain is the domain
+ * read, so a corrected domain is read again (PipelineQueries::toFacts).
  * facts.brand_name is the name the company uses on its own site (the CRM
  * may hold a registry-style legal name), kept only for `ok` facts and only
  * when BrandName anchors it to this lead; DraftStep addresses the letter to it.
@@ -33,19 +37,23 @@ final class FactsStep
     ) {}
 
     /**
-     * @return array{ok: int, thin: int, no_site: int, failed: int, parked: int}
+     * @return array{ok: int, thin: int, no_site: int, unreachable: int, failed: int, parked: int}
      *
      * @throws AiNodeUnavailable nothing is saved for the lead being processed (it only goes behind the others)
      */
     public function run(int $batch, Carbon $now): array
     {
-        $counts = ['ok' => 0, 'thin' => 0, 'no_site' => 0, 'failed' => 0, 'parked' => 0];
-        $streak = new RejectionStreak($this->health);
+        $counts = ['ok' => 0, 'thin' => 0, 'no_site' => 0, 'unreachable' => 0, 'failed' => 0, 'parked' => 0];
+        $rejections = new RejectionStreak($this->health);
+        $sites = new UnreachableStreak($this->health);
         $leads = $this->queries->inTurn($this->queries->toFacts())->limit($batch)->get();
 
         foreach ($leads as $company) {
+            if ($sites->stopped()) {
+                break; // the server cannot reach sites now: the rest waits for a later run
+            }
             try {
-                $counts[$this->extract($company, $now, $streak)]++;
+                $counts[$this->extract($company, $now, $rejections, $sites)]++;
             } catch (AiNodeUnavailable $e) {
                 $this->recordOutage($company, $e);
                 throw $e;
@@ -59,13 +67,21 @@ final class FactsStep
         return $counts;
     }
 
-    /** @return string the facts status written: ok | thin | no_site */
-    private function extract(Company $company, Carbon $now, RejectionStreak $streak): string
+    /** @return string the facts status written (ok | thin | no_site), or unreachable | parked when nothing was */
+    private function extract(Company $company, Carbon $now, RejectionStreak $streak, UnreachableStreak $sites): string
     {
-        $page = $this->reader->read((string) $company->domain);
+        try {
+            $page = $this->reader->read((string) $company->domain);
+        } catch (SiteUnreachable $e) {
+            // The network or the site may be down for a while: no facts are stored, the lead is read again later.
+            $sites->failed($e->getMessage());
+
+            return $this->failures->failed($company, 'facts', 'site_unreachable: '.$e->getMessage()) ? 'parked' : 'unreachable';
+        }
+        $sites->reached();
         $facts = [
             'what_they_do' => '', 'facts' => [], 'brand_name' => '', 'source_url' => $page['url'] ?? null,
-            'fetched_at' => $now->toIso8601String(), 'model' => null, 'status' => 'no_site',
+            'domain' => (string) $company->domain, 'fetched_at' => $now->toIso8601String(), 'model' => null, 'status' => 'no_site',
         ];
         $error = null;
 

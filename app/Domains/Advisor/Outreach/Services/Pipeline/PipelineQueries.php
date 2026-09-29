@@ -16,6 +16,13 @@ use Illuminate\Support\Facades\DB;
  */
 final class PipelineQueries
 {
+    /**
+     * Facts to read again: no usable site (no_site/thin) found on another domain than the lead's current one, so a
+     * domain corrected in the CRM is read again. Facts stored before facts.domain existed count as another domain.
+     */
+    private const STALE_FACTS = "coalesce(outreach_companies.facts->>'status', '') in ('no_site', 'thin')"
+        ." and coalesce(outreach_companies.facts->>'domain', '') <> coalesce(outreach_companies.domain, '')";
+
     /** @return Builder<Company> */
     public function toVerify(): Builder
     {
@@ -25,10 +32,10 @@ final class PipelineQueries
             ->whereHas('contacts', fn (Builder $c) => $c->active()->where('email_status', 'verified'));
     }
 
-    /** @return Builder<Company> */
+    /** @return Builder<Company> leads without facts, or whose facts are to be read again (STALE_FACTS) */
     public function toFacts(): Builder
     {
-        return $this->ready()->whereNull('facts');
+        return $this->ready()->where(fn (Builder $q) => $q->whereNull('facts')->orWhereRaw(self::STALE_FACTS));
     }
 
     /**
@@ -83,7 +90,7 @@ final class PipelineQueries
     /** @return Builder<Company> ready and with facts, but the sanctions check is not `clear` yet */
     public function waitingSanctions(): Builder
     {
-        return $this->ready()->whereNotNull('facts')->where('sanctions_status', '!=', 'clear')->whereDoesntHave('contacts.messages');
+        return $this->withFacts($this->ready())->where('sanctions_status', '!=', 'clear')->whereDoesntHave('contacts.messages');
     }
 
     /** @return Builder<Company> */
@@ -114,11 +121,21 @@ final class PipelineQueries
     /** @return Builder<Company> ready, with facts and sanctions `clear`, a contact to write to and never written to */
     private function draftable(): Builder
     {
-        return $this->ready()
-            ->whereNotNull('facts')
+        return $this->withFacts($this->ready())
             ->where('sanctions_status', 'clear')
             ->whereHas('contacts', fn (Builder $c) => $c->active()->where('email_status', 'verified')->whereNotNull('email'))
             ->whereDoesntHave('contacts.messages');
+    }
+
+    /**
+     * Facts the letter can use: present and not waiting to be read again.
+     *
+     * @param  Builder<Company>  $query
+     * @return Builder<Company>
+     */
+    private function withFacts(Builder $query): Builder
+    {
+        return $query->whereNotNull('facts')->whereRaw('not ('.self::STALE_FACTS.')');
     }
 
     /** @return Builder<Company> verified A/B leads in an allowed country that nobody parked */

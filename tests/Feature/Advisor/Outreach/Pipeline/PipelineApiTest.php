@@ -36,7 +36,7 @@ class PipelineApiTest extends OutreachTestCase
 
         $api->getJson(self::BASE)->assertOk()
             ->assertJsonStructure(['enabled', 'node', 'queue' => ['to_verify', 'to_facts', 'waiting_sanctions', 'waiting_template', 'to_draft'],
-                'drafted_today', 'drafted_total', 'draft_limit', 'templates' => ['available', 'approved', 'waiting'], 'parked'])
+                'facts_today' => ['ok', 'thin', 'no_site'], 'drafted_today', 'drafted_total', 'draft_limit', 'templates' => ['available', 'approved', 'waiting'], 'parked'])
             ->assertJsonPath('templates.approved', ['en'])
             ->assertJsonFragment(['company_id' => $parked->id, 'error' => 'series: suppressed']);
 
@@ -82,6 +82,41 @@ class PipelineApiTest extends OutreachTestCase
 
         $this->assertSame($baseline['drafted_today'] + 2, $result['drafted_today']);
         $this->assertSame($baseline['drafted_total'] + 3, $result['drafted_total']);
+    }
+
+    public function test_retry_clears_facts_that_found_no_usable_site(): void
+    {
+        // no_site/thin may come from a transient failure or a wrong domain: "Қайта уриниш" reads the site again.
+        $api = $this->actingAs($this->viloyat(), 'sanctum');
+        $leads = [];
+        foreach (['no_site', 'thin', 'ok'] as $status) {
+            $leads[$status] = $this->company($this->viloyat());
+            $leads[$status]->forceFill(['facts' => ['status' => $status, 'what_they_do' => '', 'facts' => []], 'pipeline_error' => 'x'])->save();
+            $api->postJson(self::BASE.'/'.$leads[$status]->id.'/retry')->assertOk();
+        }
+
+        $this->assertNull($leads['no_site']->fresh()->facts);
+        $this->assertNull($leads['thin']->fresh()->facts);
+        $this->assertSame('ok', $leads['ok']->fresh()->facts['status']);
+    }
+
+    public function test_site_reads_of_the_tashkent_day_are_counted_by_outcome(): void
+    {
+        $this->travelTo(Carbon::create(2026, 10, 1, 4, 30, 0, 'UTC')); // 09:30 in Tashkent
+        $api = $this->actingAs($this->viloyat(), 'sanctum');
+        $baseline = $api->getJson(self::BASE)->assertOk()->json('facts_today');
+
+        $reads = [
+            ['ok', '2026-10-01T04:00:00+00:00'], ['no_site', '2026-09-30T19:00:00+00:00'], ['no_site', '2026-10-01T09:00:00+05:00'],
+            ['thin', '2026-10-01T01:00:00+00:00'], ['no_site', '2026-09-30T18:59:00+00:00'], // the last one is yesterday in Tashkent
+        ];
+        foreach ($reads as [$status, $at]) {
+            $this->company($this->viloyat())->forceFill(['facts' => ['status' => $status, 'fetched_at' => $at, 'facts' => []]])->save();
+        }
+
+        $today = $api->getJson(self::BASE)->assertOk()->json('facts_today');
+
+        $this->assertSame(['ok' => $baseline['ok'] + 1, 'thin' => $baseline['thin'] + 1, 'no_site' => $baseline['no_site'] + 2], $today);
     }
 
     public function test_only_approvers_can_retry(): void

@@ -41,6 +41,7 @@ final class PipelineStatus
                 'waiting_template' => $this->queries->waitingTemplate()->count(),
                 'to_draft' => $this->queries->toDraft()->count(),
             ],
+            'facts_today' => $this->factsToday($now),
             'drafted_today' => $local()->where('created_at', '>=', $todayUtc)->count(),
             'drafted_total' => $local()->count(),
             'draft_limit' => (int) config('outreach.pipeline.draft_limit', 30),
@@ -61,7 +62,12 @@ final class PipelineStatus
         ];
     }
 
-    /** @return array{company_id: string, name: string} */
+    /**
+     * "Қайта уриниш": the lead goes back into the queue. Facts that found no usable site (no_site, thin) are
+     * cleared too, so the site is read again: they may come from a transient failure or a wrong domain.
+     *
+     * @return array{company_id: string, name: string}
+     */
     public function retry(Actor $actor, string $companyId): array
     {
         $company = Str::isUuid($companyId) ? Company::query()->find($companyId) : null;
@@ -69,11 +75,31 @@ final class PipelineStatus
             throw new RuleViolation(RuleViolation::NOT_FOUND, 'Лид топилмади.');
         }
 
+        $status = is_array($company->facts) ? ($company->facts['status'] ?? null) : null;
+        $reread = in_array($status, ['no_site', 'thin'], true);
         $company->forceFill([
             'pipeline_parked_at' => null, 'pipeline_attempts' => 0, 'pipeline_error' => null, 'pipeline_tried_at' => null,
-        ])->save();
-        $this->audit->log($actor, 'pipeline.retry', 'company', $company->id);
+        ] + ($reread ? ['facts' => null] : []))->save();
+        $this->audit->log($actor, 'pipeline.retry', 'company', $company->id, $reread ? ['facts_cleared' => $status] : []);
 
         return ['company_id' => $company->id, 'name' => (string) $company->name];
+    }
+
+    /**
+     * Site reads of the Tashkent day by outcome (facts.fetched_at, stored with its offset). no_site and thin
+     * leads get the generic sentence, so a jump here shows a site-reading problem.
+     *
+     * @return array{ok: int, thin: int, no_site: int}
+     */
+    private function factsToday(Carbon $now): array
+    {
+        $midnight = $now->copy()->setTimezone('Asia/Tashkent')->startOfDay()->toIso8601String();
+        // Guarded cast: a value that is not an ISO timestamp never breaks the panel.
+        $fetchedAt = "case when facts->>'fetched_at' ~ '^\\d{4}-\\d{2}-\\d{2}T' then (facts->>'fetched_at')::timestamptz end";
+        $reads = Company::query()->whereNotNull('facts')->whereRaw("{$fetchedAt} >= ?::timestamptz", [$midnight])
+            ->toBase()->selectRaw("facts->>'status' as outcome, count(*) as reads")->groupBy('outcome')
+            ->pluck('reads', 'outcome');
+
+        return ['ok' => (int) ($reads['ok'] ?? 0), 'thin' => (int) ($reads['thin'] ?? 0), 'no_site' => (int) ($reads['no_site'] ?? 0)];
     }
 }
