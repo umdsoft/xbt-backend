@@ -601,6 +601,25 @@ class PipelineStepsTest extends OutreachTestCase
         $this->assertSame(0, Message::query()->where('contact_id', $bd->id)->count());
     }
 
+    public function test_a_suppressed_best_contact_is_skipped_for_the_next_one(): void
+    {
+        foreach (['email', 'domain'] as $by) {
+            $lead = $this->withFacts($this->bareLead(), 'no_site');
+            $ceo = $this->contact($lead, ['full_name' => 'Carol Chief', 'role_type' => 'ceo', 'email' => 'carol@'.$by.'-'.uniqid().'.test']);
+            $bd = $this->contact($lead, ['full_name' => 'Bob Dealer', 'role_type' => 'bd']);
+            Suppression::query()->create($by === 'email'
+                ? ['email' => $ceo->email, 'reason' => 'unsubscribed']
+                : ['domain' => substr((string) strrchr($ceo->email, '@'), 1), 'reason' => 'hard_bounce']);
+            Http::fake();
+
+            $this->assertSame(1, app(DraftStep::class)->run(20, Carbon::now())['fallback'], $by);
+
+            $this->assertSame(0, Message::query()->where('contact_id', $ceo->id)->count(), $by);
+            $this->assertSame(3, Message::query()->where('contact_id', $bd->id)->count(), $by);
+            $this->assertNull($lead->fresh()->pipeline_parked_at, $by);
+        }
+    }
+
     public function test_a_series_written_by_someone_else_during_the_hook_call_is_not_doubled(): void
     {
         $lead = $this->withFacts($this->lead());
