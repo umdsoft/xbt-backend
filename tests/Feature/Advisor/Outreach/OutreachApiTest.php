@@ -27,30 +27,37 @@ class OutreachApiTest extends OutreachTestCase
             ->assertForbidden()->assertJsonPath('reason', 'forbidden');
     }
 
-    public function test_tuman_lists_only_own_leads_viloyat_lists_all(): void
+    public function test_tuman_lists_every_lead_and_may_edit_only_its_own(): void
     {
+        // Owner decision 2026-09-29: district advisors watch the whole pipeline (read-only).
         $mine = $this->tuman();
         $theirs = $this->tuman();
         $own = $this->company($mine, ['name' => 'Mine Co']);
-        $this->company($theirs, ['name' => 'Their Co']);
+        $foreign = $this->company($theirs, ['name' => 'Their Co']);
 
-        $this->actingAs($mine, 'sanctum')->getJson(self::BASE.'/companies?per_page=100')
-            ->assertOk()
-            ->assertJsonPath('meta.total', 1)
-            ->assertJsonPath('data.0.id', $own->id)
-            ->assertJsonPath('data.0.owner_name', $mine->name);
+        $rows = collect($this->actingAs($mine, 'sanctum')->getJson(self::BASE.'/companies?per_page=100&q=Co')
+            ->assertOk()->json('data'))->keyBy('id');
+        $this->assertTrue($rows[$own->id]['can_edit']);
+        $this->assertFalse($rows[$foreign->id]['can_edit']);
+        $this->assertSame($theirs->name, $rows[$foreign->id]['owner_name']);
 
-        $viloyatIds = collect($this->actingAs($this->viloyat(), 'sanctum')
-            ->getJson(self::BASE.'/companies?per_page=100&q=Co')->assertOk()->json('data'))->pluck('name');
-        $this->assertTrue($viloyatIds->contains('Mine Co') && $viloyatIds->contains('Their Co'));
+        $viloyatRows = collect($this->actingAs($this->viloyat(), 'sanctum')
+            ->getJson(self::BASE.'/companies?per_page=100&q=Co')->assertOk()->json('data'));
+        $this->assertSame([true, true], $viloyatRows->pluck('can_edit')->all());
     }
 
-    public function test_foreign_lead_detail_is_404(): void
+    public function test_foreign_lead_detail_hides_letters_and_history(): void
     {
         $company = $this->company($this->tuman());
+        $this->draft($this->contact($company));
 
         $this->actingAs($this->tuman(), 'sanctum')->getJson(self::BASE.'/companies/'.$company->id)
-            ->assertNotFound()->assertJsonPath('reason', 'not_found');
+            ->assertOk()
+            ->assertJsonPath('company.can_edit', false)
+            ->assertJsonCount(1, 'contacts')
+            ->assertJsonPath('messages', [])
+            ->assertJsonPath('touches', [])
+            ->assertJsonPath('audit', []);
         $this->actingAs($this->tuman(), 'sanctum')->getJson(self::BASE.'/companies/not-a-uuid')->assertNotFound();
     }
 
@@ -138,9 +145,10 @@ class OutreachApiTest extends OutreachTestCase
     public function test_stats_and_reference_endpoints(): void
     {
         $owner = $this->tuman();
-        $this->company($owner);
+        $country = $this->isolatedCountry();
+        $this->company($owner, ['country_code' => $country->code]);
 
-        $this->actingAs($owner, 'sanctum')->getJson(self::BASE.'/stats')
+        $this->actingAs($owner, 'sanctum')->getJson(self::BASE.'/stats?wave='.$country->wave)
             ->assertOk()
             ->assertJsonPath('totals.found', 1)
             ->assertJsonPath('totals.sent', 0)
@@ -157,9 +165,10 @@ class OutreachApiTest extends OutreachTestCase
     public function test_lead_list_rows_carry_the_industry(): void
     {
         $owner = $this->tuman();
-        $this->company($owner, ['industry' => 'gamedev']);
+        $country = $this->isolatedCountry();
+        $this->company($owner, ['industry' => 'gamedev', 'country_code' => $country->code]);
 
-        $this->actingAs($owner, 'sanctum')->getJson(self::BASE.'/companies')
+        $this->actingAs($owner, 'sanctum')->getJson(self::BASE.'/companies?country='.$country->code)
             ->assertOk()->assertJsonPath('data.0.industry', 'gamedev');
     }
 }

@@ -37,7 +37,7 @@ final class StatsTimeline
         $days = max(1, min(self::MAX_DAYS, $days));
         $today = $now->copy()->setTimezone(self::ZONE)->startOfDay();
         $from = $today->copy()->subDays($days - 1);
-        $companies = $this->gate->scope(Company::query(), $actor)->select('id');
+        $companies = $this->gate->observeScope(Company::query(), $actor)->select('id');
 
         $metrics = [
             'leads' => $this->perDay($this->table('outreach_companies as x')->whereIn('x.id', $companies), 'x.created_at', false, $from),

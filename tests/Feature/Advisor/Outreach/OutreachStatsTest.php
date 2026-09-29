@@ -30,11 +30,12 @@ class OutreachStatsTest extends OutreachTestCase
     public function test_positive_counts_interested_replies_and_bounces_are_not_replies(): void
     {
         $owner = $this->tuman();
-        $this->inbound($this->company($owner, ['industry' => 'outsourcing']), 'reply', 'interested');
-        $this->inbound($this->company($owner, ['industry' => 'outsourcing']), 'bounce', 'bounce');
-        $this->inbound($this->company($owner, ['industry' => 'bpo_kpo']), 'auto_reply', 'auto_reply');
+        $at = ['country_code' => ($country = $this->isolatedCountry())->code];
+        $this->inbound($this->company($owner, $at + ['industry' => 'outsourcing']), 'reply', 'interested');
+        $this->inbound($this->company($owner, $at + ['industry' => 'outsourcing']), 'bounce', 'bounce');
+        $this->inbound($this->company($owner, $at + ['industry' => 'bpo_kpo']), 'auto_reply', 'auto_reply');
 
-        $this->actingAs($owner, 'sanctum')->getJson(self::BASE.'/stats')->assertOk()
+        $this->actingAs($owner, 'sanctum')->getJson(self::BASE.'/stats?wave='.$country->wave)->assertOk()
             ->assertJsonPath('totals.sent', 3)
             ->assertJsonPath('totals.replied', 1)
             ->assertJsonPath('totals.positive', 1);
@@ -43,12 +44,13 @@ class OutreachStatsTest extends OutreachTestCase
     public function test_stats_are_split_by_industry(): void
     {
         $owner = $this->tuman();
-        $this->company($owner, ['industry' => 'outsourcing']);
-        $this->company($owner, ['industry' => 'outsourcing']);
-        $this->company($owner, ['industry' => 'gamedev']);
-        $this->company($owner);
+        $at = ['country_code' => ($country = $this->isolatedCountry())->code];
+        $this->company($owner, $at + ['industry' => 'outsourcing']);
+        $this->company($owner, $at + ['industry' => 'outsourcing']);
+        $this->company($owner, $at + ['industry' => 'gamedev']);
+        $this->company($owner, $at);
 
-        $found = collect($this->actingAs($owner, 'sanctum')->getJson(self::BASE.'/stats')->assertOk()->json('by_industry'))
+        $found = collect($this->actingAs($owner, 'sanctum')->getJson(self::BASE.'/stats?wave='.$country->wave)->assertOk()->json('by_industry'))
             ->pluck('found', 'industry')->all();
 
         $this->assertEquals(['outsourcing' => 2, 'gamedev' => 1, 'unknown' => 1], $found);

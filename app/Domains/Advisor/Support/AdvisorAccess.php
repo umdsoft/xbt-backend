@@ -63,8 +63,9 @@ class AdvisorAccess
             'activity.view',
             'plan.view', 'plan.progress',
             'monitoring.view', 'monitoring.enter',
-            // Xorijiy investorlar (outreach CRM): faqat o'z lidlari; tasdiq/MCP YO'Q.
-            'outreach.view', 'outreach.manage',
+            // Xorijiy investorlar (outreach CRM): o'z lidlarini yuritadi; barcha lid
+            // kartalari va statistikani faqat ko'radi (observe, 2026-09-29); tasdiq/MCP YO'Q.
+            'outreach.view', 'outreach.manage', 'outreach.observe',
         ],
     ];
 

@@ -38,7 +38,6 @@ class StatsTimelineTest extends OutreachTestCase
             'message_id' => $sent->id, 'company_id' => $company->id, 'contact_id' => $contact->id, 'kind' => 'reply',
             'from_email' => $contact->email, 'received_at' => now(), 'body_text' => 'Interested', 'classification' => 'interested',
         ]);
-        $this->company($this->tuman());   // another advisor's lead: not in this owner's numbers
 
         $data = $this->actingAs($owner, 'sanctum')->getJson(self::BASE.'?days=7')->assertOk()->json();
 

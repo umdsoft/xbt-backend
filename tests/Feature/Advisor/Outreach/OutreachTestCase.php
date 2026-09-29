@@ -46,6 +46,27 @@ abstract class OutreachTestCase extends AdvisorTestCase
         ]);
     }
 
+    /**
+     * A country no lead uses yet, in a wave of its own. District advisors see
+     * every lead (observe) and tests share the dev database's leads, so a test
+     * that counts leads filters by this wave (or country) to count only its own.
+     */
+    protected function isolatedCountry(): Country
+    {
+        $taken = Country::query()->pluck('code')->flip();
+        foreach (range('A', 'Z') as $a) {
+            foreach (range('A', 'Z') as $b) {
+                if (! isset($taken[$a.$b])) {
+                    return Country::query()->create([
+                        'code' => $a.$b, 'name' => 'Isolated '.$a.$b, 'wave' => 'iso-'.$a.$b,
+                        'score' => 80, 'excluded' => false, 'default_language' => 'en',
+                    ]);
+                }
+            }
+        }
+        $this->fail('No free country code for an isolated test country.');
+    }
+
     /** @param  array<string, mixed>  $attrs */
     protected function company(User $owner, array $attrs = []): Company
     {

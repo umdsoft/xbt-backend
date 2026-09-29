@@ -16,8 +16,10 @@ use Illuminate\Support\Str;
  * Who may see and change which lead (PLAN-crm.md §4).
  *
  * viloyat: every lead (permission `outreach.all`, covered by `*`).
- * tuman:   only leads it owns. Other advisors' leads answer 404, not 403, so
- *          their existence is not revealed.
+ * tuman:   changes only leads it owns; other advisors' leads answer 404, not
+ *          403. With `outreach.observe` (owner decision 2026-09-29) it may also
+ *          look at every lead card and the statistics — never at their
+ *          letters, replies or history.
  * system:  unrestricted (internal jobs, no user).
  */
 final class OutreachGate
@@ -31,6 +33,8 @@ final class OutreachGate
     public const MCP = 'outreach.mcp';
 
     public const ALL_LEADS = 'outreach.all';
+
+    public const OBSERVE = 'outreach.observe';
 
     public function __construct(private readonly AdvisorAccess $access) {}
 
@@ -70,6 +74,36 @@ final class OutreachGate
         return $this->actorSeesAll($actor)
             ? $query
             : $query->where('owner_user_id', $actor->userId());
+    }
+
+    /** May look at every lead card and the statistics (not letters or replies). */
+    public function observesAll(Actor $actor): bool
+    {
+        return $this->actorSeesAll($actor) || ($actor->user !== null && $this->access->can($actor->user, self::OBSERVE));
+    }
+
+    /**
+     * Leads the actor may look at: scope() plus, for observers, everyone's.
+     * Only for read-only lists, cards and statistics.
+     *
+     * @param  Builder<Company>  $query
+     * @return Builder<Company>
+     */
+    public function observeScope(Builder $query, Actor $actor): Builder
+    {
+        return $this->observesAll($actor) ? $query : $this->scope($query, $actor);
+    }
+
+    /** A lead card the actor may look at, or not_found; canAccess() says whether it may change it. */
+    public function observedCompany(Actor $actor, string $id): Company
+    {
+        $company = Str::isUuid($id) ? $this->observeScope(Company::query(), $actor)->whereKey($id)->first() : null;
+
+        if ($company === null) {
+            throw new RuleViolation(RuleViolation::NOT_FOUND, 'Лид топилмади.');
+        }
+
+        return $company;
     }
 
     /** Load a lead the actor may access, or fail with not_found. */

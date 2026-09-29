@@ -54,9 +54,22 @@ class CompanyController extends OutreachController
             ->paginate($this->perPage($request));
 
         return response()->json([
-            'data' => $this->present->companyRows($page->getCollection()),
+            'data' => $this->rows($actor, $page->getCollection()),
             'meta' => $this->meta($page),
         ]);
+    }
+
+    /**
+     * Rows plus `can_edit`: an observer sees every lead but changes only its own.
+     *
+     * @param  \Illuminate\Support\Collection<int, Company>  $companies
+     * @return array<int, array<string, mixed>>
+     */
+    private function rows(Actor $actor, $companies): array
+    {
+        $editable = $companies->mapWithKeys(fn (Company $c): array => [$c->id => $this->gate->canAccess($actor, $c)]);
+
+        return array_map(fn (array $row): array => $row + ['can_edit' => $editable[$row['id']]], $this->present->companyRows($companies));
     }
 
     /**
@@ -80,7 +93,7 @@ class CompanyController extends OutreachController
                 'stage' => $stage,
                 'count' => $count,
                 'next_stages' => Stage::nextFor($stage, Stage::VIA_UI),
-                'items' => $this->present->companyRows($items),
+                'items' => $this->rows($actor, $items),
             ];
         }, Stage::all());
 
@@ -104,7 +117,7 @@ class CompanyController extends OutreachController
     /** @param  array<string, mixed>  $f */
     private function filtered(Actor $actor, array $f): Builder
     {
-        return $this->gate->scope(Company::query(), $actor)
+        return $this->gate->observeScope(Company::query(), $actor)
             ->when($f['country'] ?? null, fn (Builder $q, string $v) => $q->where('country_code', strtoupper($v)))
             ->when($f['wave'] ?? null, fn (Builder $q, string $v) => $q->whereHas('country', fn (Builder $c) => $c->where('wave', $v)))
             ->when($f['industry'] ?? null, fn (Builder $q, string $v) => $q->where('industry', $v))
@@ -127,15 +140,18 @@ class CompanyController extends OutreachController
     public function show(Request $request, string $id): JsonResponse
     {
         $actor = $this->authorizeTo($request, OutreachGate::VIEW);
-        $company = $this->gate->company($actor, $id);
+        $company = $this->gate->observedCompany($actor, $id);
         $company->load('country')->loadCount('contacts');
+        // An observer looking at someone else's lead gets the card only: letters,
+        // touches (they quote replies) and the audit trail stay with the owner.
+        $canEdit = $this->gate->canAccess($actor, $company);
 
         $contacts = $company->contacts()->orderBy('created_at')->get();
-        $messages = Message::query()->with('contact.company.country')
+        $messages = ! $canEdit ? collect() : Message::query()->with('contact.company.country')
             ->whereIn('contact_id', $contacts->pluck('id'))
             ->orderByDesc('created_at')->get();
-        $touches = $company->touchHistory()->orderByDesc('occurred_at')->get();
-        $audit = AuditEntry::query()
+        $touches = ! $canEdit ? collect() : $company->touchHistory()->orderByDesc('occurred_at')->get();
+        $audit = ! $canEdit ? collect() : AuditEntry::query()
             ->whereIn('entity_id', [$company->id, ...$contacts->pluck('id'), ...$messages->pluck('id')])
             ->orderByDesc('created_at')->limit(self::AUDIT_LIMIT)->get();
 
@@ -150,7 +166,7 @@ class CompanyController extends OutreachController
                 $company,
                 $this->scorer->score($company, $contacts)['breakdown'],
                 Stage::nextFor($company->stage, Stage::VIA_UI),
-            ),
+            ) + ['can_edit' => $canEdit],
             'contacts' => $contacts->map(fn (Contact $c) => $this->present->contact($c))->all(),
             'messages' => $messages->map(fn (Message $m) => $this->present->message($m))->all(),
             'touches' => $touches->map(fn ($t) => $this->present->touch($t))->all(),

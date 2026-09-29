@@ -84,7 +84,7 @@ final class StatsService
         $q = DB::connection('advisor')->table('outreach_companies as c')
             ->join('outreach_countries as k', 'k.code', '=', 'c.country_code');
 
-        if (! $this->gate->actorSeesAll($actor)) {
+        if (! $this->gate->observesAll($actor)) {
             $q->where('c.owner_user_id', $actor->userId());
         }
         if ($wave !== null && $wave !== '') {
