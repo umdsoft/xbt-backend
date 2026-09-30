@@ -39,6 +39,12 @@ final class ContactsTidyCommand extends Command
         if ($since !== null) {
             return $this->reopen($reopener, (string) $since, (bool) $this->option('dry-run'));
         }
+        if ((bool) $this->option('dry-run')) {
+            // There is no preview of a tidy run: refusing is safer than archiving what the operator meant to preview.
+            $this->error('--dry-run only works with --reopen-since; a tidy run has no dry run.');
+
+            return self::FAILURE;
+        }
 
         if (! (bool) config('outreach.tidy.enabled')) {
             $this->line('Contacts tidy is off (OUTREACH_TIDY_ENABLED).');

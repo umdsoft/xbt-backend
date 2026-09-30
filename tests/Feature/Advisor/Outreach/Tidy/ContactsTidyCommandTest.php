@@ -169,6 +169,19 @@ class ContactsTidyCommandTest extends OutreachTestCase
         $this->assertSame(Stage::BLOCKED_SANCTIONS, $lead->fresh()->stage);
     }
 
+    public function test_dry_run_without_reopen_since_is_refused_and_runs_nothing(): void
+    {
+        config(['outreach.tidy.enabled' => true]);
+        $lead = $this->oldLead();
+
+        $this->artisan('outreach:contacts-tidy', ['--dry-run' => true])
+            ->expectsOutputToContain('--dry-run only works with --reopen-since')
+            ->assertExitCode(1);
+
+        $this->assertSame(Stage::FOUND, $lead->fresh()->stage);
+        Http::assertNothingSent();
+    }
+
     public function test_reopen_since_refuses_a_malformed_time(): void
     {
         $this->artisan('outreach:contacts-tidy', ['--reopen-since' => '02.04.2031'])
