@@ -192,6 +192,19 @@ return [
     ],
 
     /*
+     * Nightly tidy of «Топилди» (owner decision 2026-09-30, outreach:contacts-tidy, daily 01:00 Asia/Tashkent):
+     * leads added 3 or more days ago without a verified email get one from their own website, or are archived
+     * as closed_no_contact. Leftovers of a night wait for the next one.
+     */
+    'tidy' => [
+        'enabled' => (bool) env('OUTREACH_TIDY_ENABLED', true),
+        // Leads per night, best ICP score first.
+        'batch' => (int) env('OUTREACH_TIDY_BATCH', 300),
+        // Wall-clock budget of a run, minutes: no lead is started after it.
+        'minutes' => (int) env('OUTREACH_TIDY_MINUTES', 240),
+    ],
+
+    /*
      * Central outreach inbox on Mailcow: pool mailboxes forward replies and
      * bounces here; `outreach:poll-inbox` reads it every 5 minutes.
      * Empty host = poller disabled.

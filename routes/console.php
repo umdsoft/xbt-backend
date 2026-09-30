@@ -1,6 +1,7 @@
 <?php
 
 use App\Console\Commands\PruneInteriorPhotos;
+use App\Domains\Advisor\Outreach\Console\ContactsTidyCommand;
 use App\Domains\Advisor\Outreach\Console\PollInboxCommand;
 use App\Domains\Advisor\Outreach\Console\PreviewLettersCommand;
 use App\Domains\Advisor\Outreach\Console\RunPipelineCommand;
@@ -71,6 +72,7 @@ ConsoleApplication::starting(function ($artisan) {
     $artisan->resolve(SendPreflightCommand::class);
     $artisan->resolve(RunPipelineCommand::class);
     $artisan->resolve(PreviewLettersCommand::class);
+    $artisan->resolve(ContactsTidyCommand::class);
 });
 
 /*
@@ -121,3 +123,10 @@ Schedule::command('outreach:poll-inbox')
 Schedule::command('outreach:pipeline')
     ->everyFiveMinutes()
     ->withoutOverlapping(30);
+
+// Outreach: nightly tidy of «Топилди» — a lead 3+ days old without a verified email gets one from its own site,
+// or is archived as closed_no_contact. On unless OUTREACH_TIDY_ENABLED=false.
+Schedule::command('outreach:contacts-tidy')
+    ->dailyAt('01:00')
+    ->timezone('Asia/Tashkent')
+    ->withoutOverlapping(ContactsTidyCommand::overlapMinutes());
