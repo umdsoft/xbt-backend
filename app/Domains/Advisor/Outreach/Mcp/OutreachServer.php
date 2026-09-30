@@ -42,11 +42,11 @@ use Laravel\Mcp\Server\Attributes\Version;
 #[Instructions(<<<'MD'
     CRM of the Khorezm regional government for inviting foreign IT companies to open delivery centers in Khorezm, Uzbekistan.
 
-    Hunting: list_countries -> (research) upsert_country -> dedupe_check -> upsert_companies -> upsert_contact (verified email) -> set_stage verified. Use get_pipeline to pick work and get_stats for progress.
+    Hunting: list_countries -> (research) upsert_country -> dedupe_check -> reveal a decision maker's email -> upsert_companies -> upsert_contact (verified email) -> set_stage verified. Record a company only together with a verified decision-maker email: reveal the email first, then call upsert_companies and upsert_contact for it; searching stays free, but a company without a revealed verified email is not recorded. Companies left in found without a verified email are searched on their own website after 3 days and archived (closed_no_contact, «Контакт йўқ») if none is found; dedupe_check still reports archived companies, so do not add them again. Use get_pipeline to pick work and get_stats for progress.
 
     Lead quality: the ICP score (tier A/B/C) is computed only from the fields you send. A company sent with just name, domain and country scores 0 and lands in tier C. For every company fill employees, industry (enum), client_regions, languages and source (e.g. "Apollo"); add has_offshore_center and open_roles_6m when known. A verified decision-maker email adds the most points. Sending the same domain again fills missing fields and never creates a duplicate.
 
-    Credits: revealing an email in Apollo costs a paid credit; searching is free. Unless the user has given a budget for today, ask for one before revealing emails, and spend it on tier A/B companies first.
+    Credits: revealing an email in Apollo costs a paid credit; searching is free. Unless the user has given a budget for today, ask for one before revealing emails, and spend it on the best ICP fits first.
 
     Letters: write only the text and end it with the closing phrase (e.g. "Kind regards,"). The server wraps it in the official letter template, which adds the sender's signature block, contact email and the unsubscribe footer, so never write a signature, contact details or an unsubscribe line yourself. In English letters the organization's official name is "Khorezm Regional Government" (not "Administration" or "Khokimiyat").
 
