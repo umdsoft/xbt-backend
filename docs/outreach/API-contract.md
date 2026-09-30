@@ -28,7 +28,8 @@ other advisor routes. JSON everywhere. Dates ISO-8601.
 
 - stage: `found, verified, awaiting_approval, sent, replied, meeting_booked,
   meeting_done, visit_or_mou, resident_or_office, closed_declined,
-  closed_unsubscribed, blocked_sanctions`
+  closed_no_contact, closed_unsubscribed, blocked_sanctions` (closed_no_contact: no email found;
+  found <-> closed_no_contact via UI or system only)
 - tier: `A, B, C`; created_via: `ui, mcp` (show "Claude" for `mcp`)
 - industry: `outsourcing, bpo_kpo, logistics_dispatch, agro_it, gamedev, software, other`
 - client_regions: `us, eu, uk, cis, mena, asia, other`

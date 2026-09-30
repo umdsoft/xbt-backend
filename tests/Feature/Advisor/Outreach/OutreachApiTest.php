@@ -75,7 +75,7 @@ class OutreachApiTest extends OutreachTestCase
                 'messages' => [['id', 'subject', 'body_hash', 'status']],
                 'touches', 'audit',
             ])
-            ->assertJsonPath('company.next_stages', [Stage::VERIFIED, Stage::CLOSED_UNSUBSCRIBED, Stage::BLOCKED_SANCTIONS]);
+            ->assertJsonPath('company.next_stages', [Stage::VERIFIED, Stage::CLOSED_NO_CONTACT, Stage::CLOSED_UNSUBSCRIBED, Stage::BLOCKED_SANCTIONS]);
     }
 
     public function test_create_company_errors_use_the_rule_envelope(): void

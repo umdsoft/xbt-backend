@@ -14,7 +14,7 @@ use Laravel\Mcp\Server\Attributes\Description;
 use Laravel\Mcp\Server\Attributes\Name;
 
 #[Name('set_stage')]
-#[Description('Move a lead to another pipeline stage. Allowed through MCP: found->verified (needs a verified active contact), verified->awaiting_approval (needs a draft message), awaiting_approval->verified, sent->replied, replied->meeting_booked, meeting_booked->replied, sent+ -> closed_declined, any open -> closed_unsubscribed, any -> blocked_sanctions. "sent", "meeting_done", "visit_or_mou", "resident_or_office" and reopening are human-only. On refusal the error lists the allowed next stages.')]
+#[Description('Move a lead to another pipeline stage. Allowed through MCP: found->verified (needs a verified active contact), verified->awaiting_approval (needs a draft message), awaiting_approval->verified, sent->replied, replied->meeting_booked, meeting_booked->replied, sent+ -> closed_declined, any open -> closed_unsubscribed, any -> blocked_sanctions. "sent", "meeting_done", "visit_or_mou", "resident_or_office" and reopening are human-only. "closed_no_contact" (no email found, set by the nightly website search) is system/human-only; adding a verified contact to such a lead reopens it. On refusal the error lists the allowed next stages.')]
 class SetStage extends OutreachTool
 {
     public function handle(Request $request, StageMachine $stages): Response

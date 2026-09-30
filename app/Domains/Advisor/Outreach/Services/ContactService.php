@@ -22,7 +22,9 @@ use Illuminate\Validation\Rule;
  *    is locked while counting, so two parallel MCP calls cannot both pass;
  *  - an email already used at another company is a duplicate;
  *  - do_not_contact and unsubscribe are one-way: input can set, never clear;
- *  - unsubscribe cancels the contact's pending messages and closes the lead.
+ *  - unsubscribe cancels the contact's pending messages and closes the lead;
+ *  - an active contact with a verified email reopens a lead archived as
+ *    closed_no_contact (back to found, by the system, audited).
  */
 final class ContactService
 {
@@ -137,6 +139,11 @@ final class ContactService
 
         if (! $wasUnsubscribed && $contact->unsubscribed_at !== null) {
             $this->onUnsubscribe($actor, $company, $contact);
+        }
+
+        if ($company->stage === Stage::CLOSED_NO_CONTACT && $contact->isWritable()) {
+            // Archived for want of an email, now it has one: back to found, where the pipeline verifies it.
+            $this->stages->apply(Actor::system(), $company, Stage::FOUND, 'verified_contact_added');
         }
 
         $this->companies->rescore($company);

@@ -67,4 +67,21 @@ class Contact extends Model
             && $this->unsubscribed_at === null
             && $this->email_status !== 'invalid';
     }
+
+    /**
+     * A verified, non-empty email (combine with active() for someone to write to).
+     *
+     * @param  Builder<Contact>  $query
+     * @return Builder<Contact>
+     */
+    public function scopeWithVerifiedEmail(Builder $query): Builder
+    {
+        return $query->where('email_status', 'verified')->whereNotNull('email')->where('email', '!=', '');
+    }
+
+    /** Active with a verified, non-empty email: the instance form of active()->withVerifiedEmail(). */
+    public function isWritable(): bool
+    {
+        return $this->isActive() && $this->email_status === 'verified' && (string) $this->email !== '';
+    }
 }

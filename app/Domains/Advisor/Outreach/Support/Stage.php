@@ -35,6 +35,9 @@ final class Stage
 
     public const CLOSED_UNSUBSCRIBED = 'closed_unsubscribed';
 
+    /** No email to write to: set by the nightly website search (ContactsTidy) or a person; reopened to found. */
+    public const CLOSED_NO_CONTACT = 'closed_no_contact';
+
     public const BLOCKED_SANCTIONS = 'blocked_sanctions';
 
     /** Channels that may request a transition. */
@@ -50,7 +53,7 @@ final class Stage
         self::MEETING_BOOKED, self::MEETING_DONE, self::VISIT_OR_MOU, self::RESIDENT_OR_OFFICE,
     ];
 
-    public const CLOSED = [self::CLOSED_DECLINED, self::CLOSED_UNSUBSCRIBED, self::BLOCKED_SANCTIONS];
+    public const CLOSED = [self::CLOSED_DECLINED, self::CLOSED_NO_CONTACT, self::CLOSED_UNSUBSCRIBED, self::BLOCKED_SANCTIONS];
 
     /**
      * Forward/backward moves inside the pipeline: from => [to => channels].
@@ -109,6 +112,8 @@ final class Stage
      *
      * Reopening a declined lead (closed_declined -> verified) is allowed only
      * through the UI; the caller must additionally require the viloyat role.
+     * A found lead without an email is archived (closed_no_contact) and
+     * reopened (-> found) by the system or a person, never through MCP.
      */
     public static function allows(string $from, string $to, string $via): bool
     {
@@ -132,6 +137,11 @@ final class Stage
 
         if ($from === self::CLOSED_DECLINED && $to === self::VERIFIED) {
             return $via === self::VIA_UI;
+        }
+
+        if ([$from, $to] === [self::FOUND, self::CLOSED_NO_CONTACT] || [$from, $to] === [self::CLOSED_NO_CONTACT, self::FOUND]) {
+            // Archived by the nightly website search or a person; reopened when a verified email turns up.
+            return $via === self::VIA_SYSTEM || $via === self::VIA_UI;
         }
 
         return in_array($via, self::PIPELINE[$from][$to] ?? [], true);

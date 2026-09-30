@@ -79,6 +79,14 @@ final class StageMachine
             );
         }
 
+        if ($to === Stage::CLOSED_NO_CONTACT && $this->hasVerifiedEmail($company)) {
+            throw new RuleViolation(
+                RuleViolation::TRANSITION_PRECONDITION,
+                'Email тасдиқланган фаол контакти бор лид «Контакт йўқ» бўлмайди.',
+                ['requires' => 'no_verified_email'],
+            );
+        }
+
         if ($to === Stage::AWAITING_APPROVAL && ! $this->hasDraft($company)) {
             throw new RuleViolation(
                 RuleViolation::TRANSITION_PRECONDITION,
@@ -94,6 +102,12 @@ final class StageMachine
             ->where('company_id', $company->id)
             ->where('email_status', 'verified')
             ->exists();
+    }
+
+    /** An active contact with a verified, non-empty email: something to write to (ContactsTidy::eligible's rule). */
+    private function hasVerifiedEmail(Company $company): bool
+    {
+        return Contact::query()->active()->withVerifiedEmail()->where('company_id', $company->id)->exists();
     }
 
     private function hasDraft(Company $company): bool
