@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domains\Advisor\Outreach\Console;
 
 use App\Domains\Advisor\Outreach\Services\Tidy\ContactsTidy;
+use App\Domains\Advisor\Outreach\Services\Tidy\TidyReopener;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
@@ -16,6 +17,8 @@ use Illuminate\Support\Facades\Log;
  * 01:00 Asia/Tashkent (routes/console.php); on unless OUTREACH_TIDY_ENABLED=false. Takes at most
  * outreach.tidy.batch leads and starts none after outreach.tidy.minutes; the rest wait for the next night.
  * Only one run at a time, also when started by hand next to the scheduler. Never drafts, approves or sends.
+ * `--reopen-since="YYYY-MM-DD HH:MM"` (Asia/Tashkent) undoes a bad night instead of running: every lead the tidy
+ * archived since then goes back to found (TidyReopener); with `--dry-run` it only lists them.
  */
 final class ContactsTidyCommand extends Command
 {
@@ -24,12 +27,19 @@ final class ContactsTidyCommand extends Command
     /** The last lead may start just before the budget ends and read for 30 s more, plus its DNS lookups. */
     private const LOCK_MARGIN_MINUTES = 30;
 
-    protected $signature = 'outreach:contacts-tidy';
+    protected $signature = 'outreach:contacts-tidy
+        {--reopen-since= : Instead of a run: move every lead the tidy archived since "YYYY-MM-DD HH:MM" (Asia/Tashkent) back to found}
+        {--dry-run : With --reopen-since: only list those leads}';
 
     protected $description = 'Outreach: find an email on the site of «Топилди» leads without one, or archive them (closed_no_contact).';
 
-    public function handle(ContactsTidy $tidy): int
+    public function handle(ContactsTidy $tidy, TidyReopener $reopener): int
     {
+        $since = $this->option('reopen-since');
+        if ($since !== null) {
+            return $this->reopen($reopener, (string) $since, (bool) $this->option('dry-run'));
+        }
+
         if (! (bool) config('outreach.tidy.enabled')) {
             $this->line('Contacts tidy is off (OUTREACH_TIDY_ENABLED).');
 
@@ -52,6 +62,36 @@ final class ContactsTidyCommand extends Command
 
         $this->line($summary->line());
         Log::info('outreach.tidy.finished', $summary->toArray());
+
+        return self::SUCCESS;
+    }
+
+    /** Undo a bad night: works whether the tidy is enabled or not. */
+    private function reopen(TidyReopener $reopener, string $since, bool $dryRun): int
+    {
+        $at = preg_match('/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/', $since) === 1
+            ? Carbon::createFromFormat('Y-m-d H:i', $since, ContactsTidy::TIMEZONE)
+            : null;
+        if (! $at instanceof Carbon || $at->format('Y-m-d H:i') !== $since) {
+            $this->error('--reopen-since must be "YYYY-MM-DD HH:MM" (Asia/Tashkent), e.g. "2026-10-01 00:30".');
+
+            return self::FAILURE;
+        }
+
+        $candidates = $reopener->candidates($at);
+        $what = count($candidates).' '.(count($candidates) === 1 ? 'lead' : 'leads')." the tidy archived since {$since} (Asia/Tashkent)";
+        if ($dryRun) {
+            $this->line("Would reopen {$what}:");
+            foreach ($candidates as $c) {
+                $this->line("  {$c['company']->name} ({$c['company']->domain}): {$c['reason']}");
+            }
+
+            return self::SUCCESS;
+        }
+
+        $reopened = $reopener->reopen($candidates);
+        $this->line("Reopened {$reopened} ".($reopened === 1 ? 'lead' : 'leads')." the tidy archived since {$since} (Asia/Tashkent).");
+        Log::info('outreach.tidy.reopened', ['since' => $since, 'reopened' => $reopened, 'candidates' => count($candidates)]);
 
         return self::SUCCESS;
     }

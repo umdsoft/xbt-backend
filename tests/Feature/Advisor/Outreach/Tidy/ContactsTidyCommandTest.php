@@ -4,11 +4,16 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Advisor\Outreach\Tidy;
 
+use App\Domains\Advisor\Outreach\Models\AuditEntry;
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Services\Pipeline\HostResolver;
+use App\Domains\Advisor\Outreach\Services\StageMachine;
+use App\Domains\Advisor\Outreach\Services\Tidy\ContactsTidy;
+use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\Stage;
 use Illuminate\Console\Scheduling\Event;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -99,6 +104,76 @@ class ContactsTidyCommandTest extends OutreachTestCase
         $this->artisan('outreach:contacts-tidy')->expectsOutputToContain('Another contacts tidy run is in progress.')->assertSuccessful();
 
         $this->assertSame(Stage::FOUND, $lead->fresh()->stage);
+    }
+
+    /** Archives $lead through a tidy run at $when (Asia/Tashkent); its site answers 404, so the reason is no_site. */
+    private function archivedByTidyAt(string $when): Company
+    {
+        $this->travelTo(Carbon::parse($when, 'Asia/Tashkent'));
+        $lead = $this->oldLead();
+        app(ContactsTidy::class)->run(300, now()->addHour());
+        $this->assertSame(Stage::CLOSED_NO_CONTACT, $lead->fresh()->stage);
+
+        return $lead;
+    }
+
+    public function test_reopen_since_moves_back_every_lead_the_tidy_archived_since_then(): void
+    {
+        $before = $this->archivedByTidyAt('2031-04-01 01:00');
+        $first = $this->archivedByTidyAt('2031-04-02 01:00');
+        $second = $this->archivedByTidyAt('2031-04-02 01:30');
+        $this->travelTo(Carbon::parse('2031-04-02 09:00', 'Asia/Tashkent'));
+        $byPerson = $this->company($owner = $this->viloyat(), ['stage' => Stage::FOUND]);
+        app(StageMachine::class)->move(Actor::ui($owner), $byPerson->id, Stage::CLOSED_NO_CONTACT);
+
+        $this->artisan('outreach:contacts-tidy', ['--reopen-since' => '2031-04-02 00:00'])
+            ->expectsOutputToContain('Reopened 2 leads the tidy archived since 2031-04-02 00:00 (Asia/Tashkent).')
+            ->assertSuccessful();
+
+        foreach ([$first, $second] as $lead) {
+            $this->assertSame(Stage::FOUND, $lead->fresh()->stage);
+            $audit = AuditEntry::query()->where('entity_id', $lead->id)->where('action', 'company.stage_changed')->orderByDesc('created_at')->first();
+            $this->assertEquals(['from' => Stage::CLOSED_NO_CONTACT, 'to' => Stage::FOUND, 'reason' => 'tidy_reopened'], $audit->payload_json);
+            $this->assertSame('system', $audit->actor);
+        }
+        $this->assertSame(Stage::CLOSED_NO_CONTACT, $before->fresh()->stage, 'archived before the given time');
+        $this->assertSame(Stage::CLOSED_NO_CONTACT, $byPerson->fresh()->stage, 'archived by a person, not by the tidy');
+
+        // A reopen is final for the tidy: the next nights leave those leads alone.
+        $this->travel(5)->days();
+        app(ContactsTidy::class)->run(300, now()->addHour());
+        $this->assertSame(Stage::FOUND, $first->fresh()->stage);
+    }
+
+    public function test_reopen_since_with_dry_run_only_lists_the_leads(): void
+    {
+        $lead = $this->archivedByTidyAt('2031-04-02 01:00');
+
+        $this->artisan('outreach:contacts-tidy', ['--reopen-since' => '2031-04-02 00:00', '--dry-run' => true])
+            ->expectsOutputToContain('Would reopen 1 lead the tidy archived since 2031-04-02 00:00 (Asia/Tashkent):')
+            ->expectsOutputToContain($lead->name.' ('.$lead->domain.'): no_site')
+            ->assertSuccessful();
+
+        $this->assertSame(Stage::CLOSED_NO_CONTACT, $lead->fresh()->stage);
+    }
+
+    public function test_reopen_since_skips_a_lead_that_already_left_the_archive(): void
+    {
+        $lead = $this->archivedByTidyAt('2031-04-02 01:00');
+        app(StageMachine::class)->move(Actor::system(), $lead->id, Stage::BLOCKED_SANCTIONS);
+
+        $this->artisan('outreach:contacts-tidy', ['--reopen-since' => '2031-04-02 00:00'])
+            ->expectsOutputToContain('Reopened 0 leads')
+            ->assertSuccessful();
+
+        $this->assertSame(Stage::BLOCKED_SANCTIONS, $lead->fresh()->stage);
+    }
+
+    public function test_reopen_since_refuses_a_malformed_time(): void
+    {
+        $this->artisan('outreach:contacts-tidy', ['--reopen-since' => '02.04.2031'])
+            ->expectsOutputToContain('--reopen-since must be "YYYY-MM-DD HH:MM"')
+            ->assertFailed();
     }
 
     public function test_the_settings_have_their_defaults(): void
