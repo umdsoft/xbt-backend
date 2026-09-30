@@ -156,8 +156,9 @@ final class WebsiteReader
     /**
      * The home page: https on the domain, then on www. A page on either wins. Otherwise an answer of the far side
      * (4xx, not HTML, an off-site redirect, a rules refusal; the apex's first) is the outcome; then a network failure
-     * on both is SiteUnreachable. For the contact search, a host that resolves on neither start is NoDns; for
-     * read() it stays a SiteUnreachable, as before.
+     * on both is SiteUnreachable. For the contact search, what only our resolver said comes last: a host resolving
+     * only to non-public addresses (NonPublic), then a host that resolves on neither start (NoDns). For read() both
+     * stay what they were: a non-public address is a refusal like the others, no DNS a SiteUnreachable.
      *
      * @return array{url: string, html: string, capped: bool}|SiteRead
      *
@@ -166,6 +167,7 @@ final class WebsiteReader
     private function home(string $domain, int $deadline, bool $forContacts): array|SiteRead
     {
         $refusal = null;
+        $nonPublic = null;
         $unreachable = null;
         foreach (["https://{$domain}/", "https://www.{$domain}/"] as $start) {
             try {
@@ -184,7 +186,11 @@ final class WebsiteReader
             if (is_array($home)) {
                 return $home;
             }
-            $refusal ??= $home;
+            if ($forContacts && $home->status === PageStatus::NonPublic) {
+                $nonPublic ??= $home;
+            } else {
+                $refusal ??= $home;
+            }
         }
 
         if ($refusal !== null) {
@@ -194,7 +200,7 @@ final class WebsiteReader
             throw $unreachable;
         }
 
-        return SiteRead::refused(PageStatus::NoDns); // only for the contact search: neither host resolves
+        return $nonPublic ?? SiteRead::refused(PageStatus::NoDns); // only for the contact search
     }
 
     /** A bare lowercase hostname: no scheme, path, port or userinfo. */
@@ -270,10 +276,13 @@ final class WebsiteReader
      */
     private function fetch(string $url, string $domain, int $deadline, bool $keepCapped = false): array|SiteRead
     {
+        $redirect = null; // the status of the last redirect: a refusal after it came after an answer
         for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
             $target = $this->target($url, $domain);
             if ($target instanceof SiteRead) {
-                return $target;
+                return $target->status === PageStatus::Refused && $redirect !== null
+                    ? SiteRead::refused(PageStatus::Refused, $redirect)
+                    : $target;
             }
             $response = $this->request($target, $deadline, $keepCapped);
             if ($response instanceof SiteRead) {
@@ -285,14 +294,15 @@ final class WebsiteReader
             if (! $response->redirect()) {
                 return $this->page($response, $target['url'], $keepCapped);
             }
+            $redirect = $response->status();
             $location = trim((string) $response->header('Location'));
             if ($location === '') {
-                return SiteRead::refused(PageStatus::Refused, $response->status());
+                return SiteRead::refused(PageStatus::Refused, $redirect);
             }
             $url = $this->absolute($location, $target['url']);
         }
 
-        return SiteRead::refused(PageStatus::Refused); // more redirects than MAX_REDIRECTS
+        return SiteRead::refused(PageStatus::Refused, $redirect); // more redirects than MAX_REDIRECTS
     }
 
     /**
@@ -318,7 +328,7 @@ final class WebsiteReader
         }
         $ip = $this->publicIp($host);
         if ($ip === null) {
-            return SiteRead::refused(PageStatus::Refused);
+            return SiteRead::refused(PageStatus::NonPublic);
         }
         $query = isset($parts['query']) ? '?'.$parts['query'] : '';
 

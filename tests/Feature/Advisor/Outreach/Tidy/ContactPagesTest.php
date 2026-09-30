@@ -241,14 +241,55 @@ class ContactPagesTest extends TestCase
         $this->assertSame(PageStatus::Blocked, $this->read()->status);
     }
 
-    public function test_our_own_rules_refusing_a_site_is_refused(): void
+    public function test_a_host_resolving_only_to_non_public_addresses_is_named_and_never_requested(): void
     {
-        $this->resolveTo('10.0.0.5');
+        foreach ([['10.0.0.5'], ['0.0.0.0'], ['93.184.216.34', '127.0.0.1']] as $ips) {
+            $this->resolveTo(...$ips);
+            Http::fake();
+
+            $read = $this->read();
+
+            $this->assertSame(PageStatus::NonPublic, $read->status, implode(',', $ips));
+            $this->assertFalse($read->answered(), 'our resolver answered, not the site');
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_an_invalid_domain_is_refused_without_any_request(): void
+    {
         Http::fake();
 
-        $this->assertSame(PageStatus::Refused, $this->read()->status);
-        $this->assertSame(PageStatus::Refused, $this->read('https://acme.test/')->status);
+        $read = $this->read('https://acme.test/');
+
+        $this->assertSame(PageStatus::Refused, $read->status);
+        $this->assertFalse($read->answered());
         Http::assertNothingSent();
+    }
+
+    public function test_answered_says_whether_the_sites_server_answered_us(): void
+    {
+        $this->resolveTo('93.184.216.34');
+        Http::fake([
+            'https://ok.test/' => $this->page('<p>'.str_repeat('Acme builds apps. ', 20).'</p>'),
+            'https://loop.test/' => Http::response('', 302, ['Location' => 'https://loop.test/']),
+            'https://www.loop.test/' => Http::response('', 302, ['Location' => 'https://www.loop.test/']),
+            'https://moved.test/' => Http::response('', 301, ['Location' => 'https://elsewhere.example/']),
+            'https://www.moved.test/' => Http::response('', 301, ['Location' => 'https://elsewhere.example/']),
+            'https://port.test/' => Http::response('', 301, ['Location' => 'https://port.test:8443/']),
+            'https://www.port.test/' => Http::response('', 301, ['Location' => 'https://www.port.test:8443/']),
+            '*' => Http::response('', 403),
+        ]);
+
+        $this->assertTrue($this->read('ok.test')->answered());
+        $this->assertTrue($this->read('blocked.test')->answered());
+        $this->assertTrue($this->read('moved.test')->answered());
+        $loop = $this->read('loop.test');
+        $this->assertSame(PageStatus::Refused, $loop->status);
+        $this->assertSame(302, $loop->httpStatus, 'a redirect loop is a refusal after an answer');
+        $this->assertTrue($loop->answered());
+        $port = $this->read('port.test');
+        $this->assertSame([PageStatus::Refused, 301], [$port->status, $port->httpStatus]);
+        $this->assertTrue($port->answered());
     }
 
     public function test_a_contact_page_that_fails_is_left_out(): void

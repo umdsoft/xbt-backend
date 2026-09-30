@@ -35,6 +35,16 @@ final class SiteRead
         return $this->pages !== [];
     }
 
+    /**
+     * Whether the site's server answered us over HTTP (a page, an error status, a redirect): our network and DNS
+     * worked for it. Not for a name that does not resolve, a non-public address or a refusal that made no request.
+     */
+    public function answered(): bool
+    {
+        return $this->readable() || $this->httpStatus !== null
+            || in_array($this->status, [PageStatus::NotHtml, PageStatus::MovedOffSite, PageStatus::TooLarge], true);
+    }
+
     /** @return array<string, int|string> the status and, where they apply, http_status and target_host, for an audit */
     public function details(): array
     {

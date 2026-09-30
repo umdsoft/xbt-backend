@@ -34,7 +34,10 @@ enum PageStatus: string
     /** Neither the domain nor its www host resolves. */
     case NoDns = 'no_dns';
 
-    /** The read rules refused it (a private address, another port, too many redirects, another 4xx, an invalid domain). */
+    /** The host resolves only to non-public addresses (a parked domain, or our resolver misbehaving): never requested. */
+    case NonPublic = 'non_public';
+
+    /** The read rules refused it (another port, too many redirects, another 4xx, an invalid domain, a malformed URL). */
     case Refused = 'refused';
 
     /** Whether pages came back to search. */
