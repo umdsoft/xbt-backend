@@ -193,7 +193,7 @@ return [
 
     /*
      * Nightly tidy of «Топилди» (owner decision 2026-09-30, outreach:contacts-tidy, daily 01:00 Asia/Tashkent):
-     * leads added 3 or more days ago without a verified email get one from their own website, or are archived
+     * leads in «Топилди» for 3 or more days without a verified email get one from their own website, or are archived
      * as closed_no_contact. Leftovers of a night wait for the next one.
      */
     'tidy' => [

@@ -124,7 +124,7 @@ Schedule::command('outreach:pipeline')
     ->everyFiveMinutes()
     ->withoutOverlapping(30);
 
-// Outreach: nightly tidy of «Топилди» — a lead 3+ days old without a verified email gets one from its own site,
+// Outreach: nightly tidy of «Топилди» — a lead there 3+ days without a verified email gets one from its own site,
 // or is archived as closed_no_contact. On unless OUTREACH_TIDY_ENABLED=false.
 Schedule::command('outreach:contacts-tidy')
     ->dailyAt('01:00')

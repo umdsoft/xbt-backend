@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
- * The nightly tidy of «Топилди» (owner decision 2026-09-30): leads added 3 or more days ago without a verified
+ * The nightly tidy of «Топилди» (owner decision 2026-09-30): leads in «Топилди» for 3 or more days without a verified
  * email get one from their own website, or are archived as closed_no_contact («Контакт йўқ»). Scheduled daily at
  * 01:00 Asia/Tashkent (routes/console.php); on unless OUTREACH_TIDY_ENABLED=false. Takes at most
  * outreach.tidy.batch leads and starts none after outreach.tidy.minutes; the rest wait for the next night.

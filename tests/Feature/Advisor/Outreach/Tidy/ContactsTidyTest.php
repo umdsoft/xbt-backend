@@ -7,11 +7,14 @@ namespace Tests\Feature\Advisor\Outreach\Tidy;
 use App\Domains\Advisor\Outreach\Models\AuditEntry;
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Models\Contact;
+use App\Domains\Advisor\Outreach\Services\ContactService;
 use App\Domains\Advisor\Outreach\Services\Pipeline\HostResolver;
 use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineQueries;
+use App\Domains\Advisor\Outreach\Services\StageMachine;
 use App\Domains\Advisor\Outreach\Services\Tidy\ContactsTidy;
 use App\Domains\Advisor\Outreach\Services\Tidy\MailHost;
 use App\Domains\Advisor\Outreach\Services\Tidy\TidySummary;
+use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\Stage;
 use Closure;
 use GuzzleHttp\Promise\PromiseInterface;
@@ -31,7 +34,8 @@ class ContactsTidyTest extends OutreachTestCase
     {
         parent::setUp();
         // The dev database has leads of its own: make them too young for the tidy (rolled back after the test).
-        Company::query()->where('stage', Stage::FOUND)->update(['created_at' => (new Company)->fromDateTime(now())]);
+        $now = (new Company)->fromDateTime(now());
+        Company::query()->where('stage', Stage::FOUND)->update(['created_at' => $now, 'stage_changed_at' => $now]);
         config(['outreach.pipeline.canary_domain' => 'canary.test']);
         // dead-* domains do not resolve, a domain with "boom" breaks the lookup, every other host is public.
         $this->app->instance(HostResolver::class, new class extends HostResolver
@@ -61,11 +65,12 @@ class ContactsTidyTest extends OutreachTestCase
         parent::tearDown();
     }
 
-    /** A «Топилди» lead added $days ago. */
+    /** A «Топилди» lead added $days ago (created and put in its stage then, as CompanyService does). */
     private function lead(array $attrs = [], float $days = 4): Company
     {
         $company = $this->company($this->viloyat(), $attrs + ['domain' => 'lead-'.Str::lower(Str::random(8)).'.test']);
-        $company->forceFill(['created_at' => now()->subMinutes((int) round($days * 24 * 60))])->save();
+        $at = now()->subMinutes((int) round($days * 24 * 60));
+        $company->forceFill(['created_at' => $at, 'stage_changed_at' => $at])->save();
 
         return $company->fresh();
     }
@@ -198,6 +203,66 @@ class ContactsTidyTest extends OutreachTestCase
         $this->assertUntouched($young);
         Http::assertNotSent(fn (Request $r): bool => str_contains($r->url(), $young->domain));
         $this->assertArchived($old, 'no_site');
+    }
+
+    public function test_the_age_counts_from_the_last_stage_change_when_there_is_one(): void
+    {
+        $moved = $this->lead(); // created long ago...
+        $moved->forceFill(['stage_changed_at' => now()->subDays(2)])->save(); // ...but in «Топилди» only for 2 days
+        $this->fakeSites();
+
+        $this->tidy();
+
+        $this->assertUntouched($moved);
+        Http::assertNotSent(fn (Request $r): bool => str_contains($r->url(), $moved->domain));
+    }
+
+    public function test_without_a_stage_change_the_age_counts_from_creation_in_the_right_time_zone(): void
+    {
+        // created_at is a naive UTC timestamp, the session zone is Asia/Tashkent: a 5-hour slip would flip these.
+        $young = $this->lead(days: 2.9);
+        $old = $this->lead(days: 3.01);
+        foreach ([$young, $old] as $lead) {
+            $lead->forceFill(['stage_changed_at' => null])->save();
+        }
+        $this->fakeSites();
+
+        $this->tidy();
+
+        $this->assertUntouched($young);
+        $this->assertArchived($old, 'no_site');
+    }
+
+    public function test_a_lead_reopened_from_no_contact_by_a_person_is_never_archived_again(): void
+    {
+        $owner = $this->viloyat();
+        $lead = $this->lead(['owner_user_id' => $owner->id]);
+        $this->fakeSites();
+        $this->tidy();
+        $this->assertArchived($lead, 'no_site');
+
+        app(StageMachine::class)->move(Actor::ui($owner), $lead->id, Stage::FOUND); // a person's decision
+        $this->travel(10)->days();
+        $this->tidy();
+
+        $this->assertSame(Stage::FOUND, $lead->fresh()->stage);
+        $this->assertCount(1, $this->audits($lead->id, 'company.stage_changed')->filter(fn (AuditEntry $a): bool => $a->payload_json['to'] === Stage::CLOSED_NO_CONTACT));
+    }
+
+    public function test_a_lead_reopened_by_the_system_is_not_archived_again_either(): void
+    {
+        $lead = $this->lead(['stage' => Stage::CLOSED_NO_CONTACT]);
+        $contact = $this->contact($lead, ['email_status' => 'unknown']);
+        app(ContactService::class)->upsert(Actor::system(), ['company_id' => $lead->id, 'contact_id' => $contact->id, 'email_status' => 'verified']);
+        $this->assertSame(Stage::FOUND, $lead->fresh()->stage);
+        $contact->forceFill(['email_status' => 'invalid'])->save(); // the address bounced later
+        $this->travel(10)->days();
+        $this->fakeSites();
+
+        $this->tidy();
+
+        $this->assertSame(Stage::FOUND, $lead->fresh()->stage);
+        Http::assertNotSent(fn (Request $r): bool => str_contains($r->url(), $lead->domain));
     }
 
     public function test_a_lead_with_a_verified_email_is_untouched_one_with_unverified_emails_is_searched(): void

@@ -22,7 +22,8 @@ class ContactsTidyCommandTest extends OutreachTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        Company::query()->where('stage', Stage::FOUND)->update(['created_at' => (new Company)->fromDateTime(now())]);
+        $now = (new Company)->fromDateTime(now());
+        Company::query()->where('stage', Stage::FOUND)->update(['created_at' => $now, 'stage_changed_at' => $now]);
         $this->app->instance(HostResolver::class, new class extends HostResolver
         {
             public function resolve(string $host): array
@@ -36,7 +37,7 @@ class ContactsTidyCommandTest extends OutreachTestCase
     private function oldLead(): Company
     {
         $company = $this->company($this->viloyat(), ['domain' => 'cmd-'.Str::lower(Str::random(8)).'.test']);
-        $company->forceFill(['created_at' => now()->subDays(5)])->save();
+        $company->forceFill(['created_at' => now()->subDays(5), 'stage_changed_at' => now()->subDays(5)])->save();
 
         return $company;
     }

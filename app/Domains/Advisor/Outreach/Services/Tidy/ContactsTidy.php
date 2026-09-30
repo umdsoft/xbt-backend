@@ -22,9 +22,9 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * The nightly tidy of «Топилди» (owner decision 2026-09-30, command outreach:contacts-tidy): a lead added at least
- * MIN_AGE_DAYS ago that still has no active contact with a verified email gets one from its own website, or is
- * archived as closed_no_contact.
+ * The nightly tidy of «Топилди» (owner decision 2026-09-30, command outreach:contacts-tidy): a lead in «Топилди» for
+ * at least MIN_AGE_DAYS that still has no active contact with a verified email gets one from its own website, or is
+ * archived as closed_no_contact. A lead once reopened from closed_no_contact is never archived by the tidy again.
  *
  *  - An address found (ContactFinder) is recorded as a "<Mailbox> team" contact with a verified email; the lead stays
  *    found and the pipeline's verify step takes it on. The page it came from is in the audit (contact.found_on_site).
@@ -70,18 +70,30 @@ final class ContactsTidy
     ) {}
 
     /**
-     * «Топилди» leads old enough and without an active contact that has a verified, non-empty email.
+     * «Топилди» leads in that stage for MIN_AGE_DAYS, without an active contact that has a verified, non-empty
+     * email, and never moved out of closed_no_contact before (a reopen is a decision the tidy does not undo).
+     *
+     * The age is counted from stage_changed_at, or from created_at for rows without one. Each column is compared
+     * on its own, never coalesced: created_at is a naive UTC timestamp and stage_changed_at a timestamptz, and a
+     * coalesce would read created_at in the session zone (Asia/Tashkent), 5 hours early.
      *
      * @return Builder<Company>
      */
     public function eligible(Carbon $now): Builder
     {
-        $company = new Company;
+        $cutoff = (new Company)->fromDateTime($now->copy()->subDays(self::MIN_AGE_DAYS));
 
         return Company::query()
             ->where('stage', Stage::FOUND)
-            ->where('created_at', '<=', $company->fromDateTime($now->copy()->subDays(self::MIN_AGE_DAYS)))
-            ->whereDoesntHave('contacts', fn (Builder $c) => $c->active()->withVerifiedEmail());
+            ->where(fn (Builder $q) => $q->where('stage_changed_at', '<=', $cutoff)
+                ->orWhere(fn (Builder $q) => $q->whereNull('stage_changed_at')->where('created_at', '<=', $cutoff)))
+            ->whereDoesntHave('contacts', fn (Builder $c) => $c->active()->withVerifiedEmail())
+            ->whereNotExists(fn ($audit) => $audit->from('outreach_audit_log as reopened')
+                ->where('reopened.entity', 'company')
+                ->whereRaw('reopened.entity_id = outreach_companies.id::text')
+                ->where('reopened.action', 'company.stage_changed')
+                ->whereRaw("reopened.payload_json->>'from' = ?", [Stage::CLOSED_NO_CONTACT])
+                ->whereRaw("reopened.payload_json->>'to' = ?", [Stage::FOUND]));
     }
 
     /**
