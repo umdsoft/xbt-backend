@@ -230,23 +230,29 @@ class ContactsTidyTest extends OutreachTestCase
         Http::assertNothingSent();
     }
 
+    /** Moves the clock to 01:00 Tashkent time of $date (the scheduled run); leads are created after it, never before. */
+    private function night(string $date, string $time = '01:00'): void
+    {
+        $this->travelTo(Carbon::parse($date.' '.$time, 'Asia/Tashkent'));
+    }
+
     public function test_an_unreachable_site_is_archived_only_on_its_third_night(): void
     {
+        $this->night('2031-03-01');
         $lead = $this->lead(['domain' => 'dead-'.Str::lower(Str::random(8)).'.test']);
         $this->fakeSites();
-        $this->travelTo(Carbon::parse('2026-10-01 01:00', 'Asia/Tashkent'));
 
         $this->assertSame(1, $this->tidy()->unreachable);
         $this->assertSame(Stage::FOUND, $lead->fresh()->stage);
         $this->travel(2)->hours();
         $this->tidy(); // a second run the same night is the same night
-        $this->assertSame(['2026-10-01', '2026-10-01'], $this->audits($lead->id, 'company.tidy_unreachable')->map(fn (AuditEntry $a) => $a->payload_json['night'])->all());
+        $this->assertSame(['2031-03-01', '2031-03-01'], $this->audits($lead->id, 'company.tidy_unreachable')->map(fn (AuditEntry $a) => $a->payload_json['night'])->all());
 
-        $this->travelTo(Carbon::parse('2026-10-02 01:00', 'Asia/Tashkent'));
+        $this->night('2031-03-02');
         $this->tidy();
         $this->assertSame(Stage::FOUND, $lead->fresh()->stage);
 
-        $this->travelTo(Carbon::parse('2026-10-03 01:00', 'Asia/Tashkent'));
+        $this->night('2031-03-03');
         $summary = $this->tidy();
 
         $this->assertArchived($lead, 'site_unreachable');
@@ -254,21 +260,29 @@ class ContactsTidyTest extends OutreachTestCase
         $this->assertStringStartsWith('dns:', $this->audits($lead->id, 'company.tidy_unreachable')->last()->payload_json['error']);
     }
 
-    public function test_nights_before_a_reopen_do_not_count(): void
+    public function test_nights_before_a_stage_change_do_not_count(): void
     {
+        $this->night('2031-03-01');
         $lead = $this->lead(['domain' => 'dead-'.Str::lower(Str::random(8)).'.test']);
         $this->fakeSites();
-        foreach (['2026-10-01', '2026-10-02'] as $night) {
-            $this->travelTo(Carbon::parse($night.' 01:00', 'Asia/Tashkent'));
+        $this->tidy();
+        $this->night('2031-03-02');
+        $this->tidy();
+        $this->assertCount(2, $this->audits($lead->id, 'company.tidy_unreachable'));
+
+        $this->night('2031-03-02', '12:00');
+        $lead->forceFill(['stage_changed_at' => now()])->save(); // the lead moved (e.g. by a person) after those nights
+
+        foreach (['2031-03-06', '2031-03-07'] as $date) { // old enough again, but only 1 and 2 nights since the change
+            $this->night($date);
             $this->tidy();
         }
-        $this->travelTo(Carbon::parse('2026-10-02 12:00', 'Asia/Tashkent'));
-        $lead->forceFill(['stage_changed_at' => now()])->save(); // e.g. archived by hand and reopened
-
-        $this->travelTo(Carbon::parse('2026-10-03 01:00', 'Asia/Tashkent'));
-        $this->tidy();
-
+        $this->assertCount(4, $this->audits($lead->id, 'company.tidy_unreachable'));
         $this->assertSame(Stage::FOUND, $lead->fresh()->stage);
+
+        $this->night('2031-03-08');
+        $this->tidy();
+        $this->assertArchived($lead, 'site_unreachable');
     }
 
     /** @return Collection<int, Company> $count leads whose domain does not resolve, best ICP first */
