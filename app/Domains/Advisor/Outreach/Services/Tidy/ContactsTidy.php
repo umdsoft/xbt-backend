@@ -26,7 +26,8 @@ use Throwable;
 /**
  * The nightly tidy of «Топилди» (owner decision 2026-09-30, command outreach:contacts-tidy): a lead in «Топилди» for
  * at least MIN_AGE_DAYS that still has no active contact with a verified email gets one from its own website, or is
- * archived as closed_no_contact. A lead once reopened from closed_no_contact is never archived by the tidy again.
+ * archived as closed_no_contact. A lead reopened from closed_no_contact by a person or by a verified contact is never
+ * archived by the tidy again; one reopened by `--reopen-since` (a bulk undo) waits 3 days and is read again.
  *
  *  - An address found (ContactFinder) is recorded as a "<Mailbox> team" contact with a verified email; the lead stays
  *    found and the pipeline's verify step takes it on. The page it came from is in the audit (contact.found_on_site).
@@ -94,7 +95,8 @@ final class ContactsTidy
 
     /**
      * «Топилди» leads in that stage for MIN_AGE_DAYS, without an active contact that has a verified, non-empty
-     * email, and never moved out of closed_no_contact before (a reopen is a decision the tidy does not undo).
+     * email, and never moved out of closed_no_contact before except by `--reopen-since` (a reopen by a person or by a
+     * verified contact is a decision the tidy does not undo; a bulk undo of a bad night is not).
      *
      * The age is counted from stage_changed_at, or from created_at for rows without one. Each column is compared
      * on its own, never coalesced: created_at is a naive UTC timestamp and stage_changed_at a timestamptz, and a
@@ -116,7 +118,9 @@ final class ContactsTidy
                 ->whereRaw('reopened.entity_id = outreach_companies.id::text')
                 ->where('reopened.action', 'company.stage_changed')
                 ->whereRaw("reopened.payload_json->>'from' = ?", [Stage::CLOSED_NO_CONTACT])
-                ->whereRaw("reopened.payload_json->>'to' = ?", [Stage::FOUND]));
+                ->whereRaw("reopened.payload_json->>'to' = ?", [Stage::FOUND])
+                // A bulk undo of a bad night is no decision about the lead: it waits 3 days and is read again.
+                ->whereRaw("coalesce(reopened.payload_json->>'reason', '') <> ?", [TidyReopener::REASON]));
     }
 
     /**

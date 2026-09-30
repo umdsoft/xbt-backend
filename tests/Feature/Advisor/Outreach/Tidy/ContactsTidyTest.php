@@ -38,9 +38,10 @@ class ContactsTidyTest extends OutreachTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        // The dev database has leads of its own: make them too young for the tidy (rolled back after the test).
-        $now = (new Company)->fromDateTime(now());
-        Company::query()->where('stage', Stage::FOUND)->update(['created_at' => $now, 'stage_changed_at' => $now]);
+        // The dev database has leads of its own: park them in the far future, so no clock travel of a test makes
+        // them old enough for the tidy (rolled back after the test).
+        $future = (new Company)->fromDateTime(Carbon::parse('2100-01-01'));
+        Company::query()->where('stage', Stage::FOUND)->update(['created_at' => $future, 'stage_changed_at' => $future]);
         config(['outreach.pipeline.canary_domain' => 'canary.test']);
         // nodns-* domains do not resolve, a domain with "boom" breaks the lookup, every other host is public.
         $this->app->instance(HostResolver::class, new class extends HostResolver

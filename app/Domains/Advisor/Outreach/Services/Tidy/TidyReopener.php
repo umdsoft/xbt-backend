@@ -16,8 +16,8 @@ use Illuminate\Support\Facades\Log;
 /**
  * Undoes a bad night of the tidy (`outreach:contacts-tidy --reopen-since=...`): every lead the tidy archived since a
  * moment (audit company.tidy_archived, written by the system) and still in closed_no_contact goes back to found,
- * through StageMachine as the system, audited with reason tidy_reopened. Like any reopen, it is final for the tidy:
- * those leads are never archived by it again (ContactsTidy::eligible).
+ * through StageMachine as the system, audited with reason tidy_reopened. Unlike a person's reopen, this one is not
+ * final: the reopen resets stage_changed_at, so those leads wait 3 days and are read again (ContactsTidy::eligible).
  */
 final class TidyReopener
 {

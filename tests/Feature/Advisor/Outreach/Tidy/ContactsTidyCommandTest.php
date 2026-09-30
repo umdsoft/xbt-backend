@@ -27,8 +27,10 @@ class ContactsTidyCommandTest extends OutreachTestCase
     protected function setUp(): void
     {
         parent::setUp();
-        $now = (new Company)->fromDateTime(now());
-        Company::query()->where('stage', Stage::FOUND)->update(['created_at' => $now, 'stage_changed_at' => $now]);
+        // The dev database has leads of its own: park them in the far future, so no clock travel of a test makes
+        // them old enough for the tidy (rolled back after the test).
+        $future = (new Company)->fromDateTime(Carbon::parse('2100-01-01'));
+        Company::query()->where('stage', Stage::FOUND)->update(['created_at' => $future, 'stage_changed_at' => $future]);
         $this->app->instance(HostResolver::class, new class extends HostResolver
         {
             public function resolve(string $host): array
@@ -139,10 +141,21 @@ class ContactsTidyCommandTest extends OutreachTestCase
         $this->assertSame(Stage::CLOSED_NO_CONTACT, $before->fresh()->stage, 'archived before the given time');
         $this->assertSame(Stage::CLOSED_NO_CONTACT, $byPerson->fresh()->stage, 'archived by a person, not by the tidy');
 
-        // A reopen is final for the tidy: the next nights leave those leads alone.
-        $this->travel(5)->days();
+    }
+
+    public function test_leads_reopened_in_bulk_wait_three_days_and_are_read_again(): void
+    {
+        $lead = $this->archivedByTidyAt('2031-04-02 01:00');
+        $this->travelTo(Carbon::parse('2031-04-02 09:00', 'Asia/Tashkent'));
+        $this->artisan('outreach:contacts-tidy', ['--reopen-since' => '2031-04-02 00:00'])->assertSuccessful();
+
+        $this->travelTo(Carbon::parse('2031-04-05 01:00', 'Asia/Tashkent')); // 2 days 16 hours after the reopen
         app(ContactsTidy::class)->run(300, now()->addHour());
-        $this->assertSame(Stage::FOUND, $first->fresh()->stage);
+        $this->assertSame(Stage::FOUND, $lead->fresh()->stage);
+
+        $this->travelTo(Carbon::parse('2031-04-06 01:00', 'Asia/Tashkent')); // 3 days 16 hours after it
+        app(ContactsTidy::class)->run(300, now()->addHour());
+        $this->assertSame(Stage::CLOSED_NO_CONTACT, $lead->fresh()->stage, 'read again: the site still answers 404');
     }
 
     public function test_reopen_since_with_dry_run_only_lists_the_leads(): void
