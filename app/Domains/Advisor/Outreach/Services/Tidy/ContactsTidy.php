@@ -11,6 +11,7 @@ use App\Domains\Advisor\Outreach\Services\AuditLogger;
 use App\Domains\Advisor\Outreach\Services\ContactService;
 use App\Domains\Advisor\Outreach\Services\Pipeline\Canary;
 use App\Domains\Advisor\Outreach\Services\Pipeline\PageStatus;
+use App\Domains\Advisor\Outreach\Services\Pipeline\SiteRead;
 use App\Domains\Advisor\Outreach\Services\Pipeline\SiteUnreachable;
 use App\Domains\Advisor\Outreach\Services\StageMachine;
 use App\Domains\Advisor\Outreach\Support\Actor;
@@ -29,13 +30,17 @@ use Throwable;
  *
  *  - An address found (ContactFinder) is recorded as a "<Mailbox> team" contact with a verified email; the lead stays
  *    found and the pipeline's verify step takes it on. The page it came from is in the audit (contact.found_on_site).
- *  - No usable site, or no address the CRM may record: archived with reason no_site / no_email_on_site.
- *  - A site unreachable at the network level is not decided on the first night: the attempt is audited
- *    (company.tidy_unreachable, one per night) and the lead is archived with reason site_unreachable only on its
- *    UNREACHABLE_NIGHTS-th night. Nights before the lead's last stage change do not count.
- *  - UnreachableStreak guards against our own outage: 5 unreachable in a row and a silent canary stop the run.
- *  - A lead whose address cannot be recorded (the CRM knows every address shown, two active unverified contacts
- *    fill it, another lead has the address) or that changed during the run is skipped; a person decides.
+ *  - Only a site that was looked at can be "nothing found": a readable site without an address the CRM may record is
+ *    no_email_on_site; 404/410, not HTML, a thin page without an address, a rules refusal, or a name that does not
+ *    resolve is no_site; a home page redirecting to another domain is site_moved (target host audited).
+ *  - "Could not look" (unreachable, or blocked with 401/403/429/451) is not decided on one night: each night is
+ *    audited (company.tidy_unread) and the lead is archived only on its UNREAD_NIGHTS-th such night since its last
+ *    stage change, as site_unreachable or site_blocked after the cause of that night.
+ *  - UnreadStreak guards against a cause on our side (network, DNS, a CDN refusing us): it holds such leads and stops
+ *    the run before they are written.
+ *  - Every archive is audited twice: company.stage_changed (StageMachine, the reason) and company.tidy_archived (the
+ *    reason and its precise cause: status, HTTP status, target host, nights), which `--reopen-since` undoes by.
+ *  - A lead whose address cannot be recorded, or that changed during the run, is skipped; a person decides.
  *  - One lead's unexpected error is reported and the run goes on.
  * Every write is the system's, through ContactService and StageMachine, audited. Nothing is drafted, approved or sent.
  */
@@ -43,24 +48,41 @@ final class ContactsTidy
 {
     public const MIN_AGE_DAYS = 3;
 
-    public const UNREACHABLE_NIGHTS = 3;
+    /** Nights a site could not be looked at before the lead is archived. */
+    public const UNREAD_NIGHTS = 3;
 
     /** Nights are counted in the zone the command is scheduled in. */
     public const TIMEZONE = 'Asia/Tashkent';
 
-    /** Archive reason of a site unreachable on UNREACHABLE_NIGHTS nights. */
+    /** Archive reasons (TidySummary::ARCHIVE_REASONS). */
+    public const NO_EMAIL = 'no_email_on_site';
+
+    public const NO_SITE = 'no_site';
+
+    public const SITE_MOVED = 'site_moved';
+
     public const SITE_UNREACHABLE = 'site_unreachable';
 
-    /** Outcomes of one lead besides the archive reasons (TidySummary::ARCHIVE_REASONS). */
+    public const SITE_BLOCKED = 'site_blocked';
+
+    /** Outcomes of one lead besides the archive reasons. */
     public const EMAIL = 'email';
 
     public const UNREACHABLE = 'unreachable';
+
+    public const BLOCKED = 'blocked';
 
     public const SKIPPED = 'skipped';
 
     public const FAILED = 'failed';
 
-    private const UNREACHABLE_AUDIT = 'company.tidy_unreachable';
+    /** Audit action of every tidy archive, with its precise cause. */
+    public const ARCHIVED_AUDIT = 'company.tidy_archived';
+
+    private const UNREAD_AUDIT = 'company.tidy_unread';
+
+    /** Untrusted strings (page URLs, errors) are cut to this length in audits. */
+    private const AUDIT_TEXT = 300;
 
     public function __construct(
         private readonly ContactFinder $finder,
@@ -103,8 +125,9 @@ final class ContactsTidy
      */
     public function run(int $batch, Carbon $until): TidySummary
     {
-        $counts = array_fill_keys([self::EMAIL, ...TidySummary::ARCHIVE_REASONS, self::UNREACHABLE, self::SKIPPED, self::FAILED], 0);
-        $streak = new UnreachableStreak($this->recordUnreachable(...), $this->canary->answers(...));
+        $outcomes = [self::EMAIL, ...TidySummary::ARCHIVE_REASONS, self::UNREACHABLE, self::BLOCKED, self::SKIPPED, self::FAILED];
+        $counts = array_fill_keys($outcomes, 0);
+        $streak = new UnreadStreak($this->writeUnread(...), $this->canary->answers(...));
         $stopped = null;
         $leads = $this->eligible(Carbon::now())
             ->orderByRaw('icp_score desc nulls last')->orderBy('created_at')->orderBy('id')
@@ -119,59 +142,79 @@ final class ContactsTidy
             foreach ($this->tidyOne($company, $streak) as $outcome) {
                 $counts[$outcome]++;
             }
-            if ($streak->tripped()) {
-                $stopped = TidySummary::STOPPED_NETWORK;
-                Log::warning('outreach.tidy.network_down', [
-                    'note' => UnreachableStreak::LIMIT.' sites in a row were unreachable and the canary did not answer: no more leads touched',
-                ]);
-
+            if ($streak->stopped() !== null) {
                 break;
             }
         }
-        foreach ($streak->settle() as $outcome) {
-            $counts[$outcome]++; // no trip: the held leads were the leads' own
+        if ($streak->stopped() === null) {
+            foreach ($streak->finish() as $outcome) {
+                $counts[$outcome]++;
+            }
+        }
+        if ($streak->stopped() !== null) {
+            $stopped = $streak->stopped();
+            Log::warning('outreach.tidy.stopped', [
+                'cause' => $stopped,
+                'note' => 'sites in a row could not be read and the cause may be ours: the held leads were left as they are',
+            ]);
         }
 
         return new TidySummary(
             $counts[self::EMAIL],
             array_intersect_key($counts, array_flip(TidySummary::ARCHIVE_REASONS)),
             $counts[self::UNREACHABLE],
+            $counts[self::BLOCKED],
             $counts[self::SKIPPED],
             $counts[self::FAILED],
             $stopped,
         );
     }
 
-    /** @return array<int, string> the outcomes of this lead and of the held leads its site read settled */
-    private function tidyOne(Company $company, UnreachableStreak $streak): array
+    /** @return array<int, string> the outcomes of this lead and of the held leads its answer settled */
+    private function tidyOne(Company $company, UnreadStreak $streak): array
     {
         try {
             $outcome = $this->tidy($company);
         } catch (SiteUnreachable $e) {
-            return $streak->failed($company, $e->getMessage());
+            $outcome = new Unread(Unread::UNREACHABLE, ['error' => mb_substr($e->getMessage(), 0, self::AUDIT_TEXT)]);
         } catch (Throwable $e) {
             report($e); // one bad lead (a bug, a DB error) must not stop the run
 
             return [self::FAILED];
         }
+        if ($outcome instanceof Unread) {
+            return $streak->failed($company, $outcome);
+        }
 
-        return [$outcome, ...$streak->settle()]; // a site answered: the network works
+        return [$outcome, ...$streak->answered()]; // the site answered: the network works and does not refuse us
     }
 
     /**
-     * @return string EMAIL | NO_EMAIL | NO_SITE | SKIPPED
+     * @return string|Unread an outcome (EMAIL, SKIPPED or an archive reason), or a site not looked at tonight
      *
-     * @throws SiteUnreachable nothing is written
+     * @throws SiteUnreachable
      */
-    private function tidy(Company $company): string
+    private function tidy(Company $company): string|Unread
     {
         $result = $this->finder->find((string) $company->domain);
-        if ($result->site->status === PageStatus::NoDns) {
-            throw new SiteUnreachable('dns: '.$company->domain.' does not resolve'); // decided like before, for now
-        }
-        $missing = ! $result->site->readable() ? FinderResult::NO_SITE : ($result->emails === [] ? FinderResult::NO_EMAIL : null);
-        if ($missing !== null) {
-            return $this->archive($company, $missing) ? $missing : self::SKIPPED;
+        $site = $result->site;
+
+        return match (true) {
+            $site->status === PageStatus::NoDns => new Unread(Unread::NO_DNS, $site->details()),
+            $site->status === PageStatus::Blocked => new Unread(Unread::BLOCKED, $site->details()),
+            $site->status === PageStatus::MovedOffSite => $this->archive($company, self::SITE_MOVED, $site->details()),
+            ! $site->readable() => $this->archive($company, self::NO_SITE, $site->details()),
+            default => $this->decide($company, $result),
+        };
+    }
+
+    /** A site that was read: record its best new address, or archive the lead when it shows none. */
+    private function decide(Company $company, FinderResult $result): string
+    {
+        if ($result->emails === []) {
+            $details = $result->site->details() + ['pages' => $this->pageUrls($result->site)];
+
+            return $this->archive($company, $result->site->status === PageStatus::Thin ? self::NO_SITE : self::NO_EMAIL, $details);
         }
         $email = $this->firstUnknown($result->emails);
         if ($email === null) {
@@ -212,7 +255,8 @@ final class ContactsTidy
                     'language' => null,
                 ])['contact'];
                 $this->audit->log(Actor::system(), 'contact.found_on_site', 'contact', $contact->id, [
-                    'company_id' => $company->id, 'email' => $email->email, 'source_url' => $email->pageUrl,
+                    'company_id' => $company->id, 'email' => $email->email,
+                    'source_url' => mb_substr($email->pageUrl, 0, self::AUDIT_TEXT),
                 ]);
 
                 return true;
@@ -230,30 +274,44 @@ final class ContactsTidy
         return $recorded;
     }
 
-    /** Archive a lead that is still eligible under the lock; false (skipped) when it changed during the run. */
-    private function archive(Company $company, string $reason): bool
-    {
-        $archived = DB::connection('advisor')->transaction(function () use ($company, $reason): bool {
-            $locked = $this->lockEligible($company);
-            if ($locked === null) {
-                return false;
-            }
-            $this->stages->apply(Actor::system(), $locked, Stage::CLOSED_NO_CONTACT, $reason);
-
-            return true;
-        });
-        if (! $archived) {
-            $this->skipped($company, 'changed');
-        }
-
-        return $archived;
-    }
-
-    /** UnreachableStreak's recorder: never throws, so one failed write cannot stop the run. */
-    private function recordUnreachable(Company $company, string $error): string
+    /**
+     * Archive a lead that is still eligible under the lock.
+     *
+     * @param  array<string, mixed>  $details  the precise cause, for company.tidy_archived
+     * @return string the reason, or SKIPPED when the lead changed during the run
+     */
+    private function archive(Company $company, string $reason, array $details): string
     {
         try {
-            return $this->unreachable($company, $error);
+            return DB::connection('advisor')->transaction(function () use ($company, $reason, $details): string {
+                $locked = $this->lockEligible($company);
+                if ($locked === null) {
+                    return $this->skipped($company, 'changed');
+                }
+                $this->archiveLocked($locked, $reason, $details);
+
+                return $reason;
+            });
+        } catch (RuleViolation $e) {
+            // A verified contact committed while we waited for the lock: StageMachine refuses, the lead stays.
+            return $this->skipped($company, $e->reason);
+        }
+    }
+
+    /** @param  array<string, mixed>  $details */
+    private function archiveLocked(Company $locked, string $reason, array $details): void
+    {
+        $this->stages->apply(Actor::system(), $locked, Stage::CLOSED_NO_CONTACT, $reason);
+        $this->audit->log(Actor::system(), self::ARCHIVED_AUDIT, 'company', $locked->id, ['reason' => $reason] + $details);
+    }
+
+    /** UnreadStreak's writer: never throws, so one failed write cannot stop the run. */
+    private function writeUnread(Company $company, Unread $unread): string
+    {
+        try {
+            return $unread->kind === Unread::NO_DNS
+                ? $this->archive($company, self::NO_SITE, $unread->details)
+                : $this->night($company, $unread);
         } catch (Throwable $e) {
             report($e);
 
@@ -261,35 +319,51 @@ final class ContactsTidy
         }
     }
 
-    /** @return string UNREACHABLE (waits for another night) | SITE_UNREACHABLE (archived) | SKIPPED */
-    private function unreachable(Company $company, string $error): string
+    /**
+     * One night the site could not be looked at; the UNREAD_NIGHTS-th since the lead's last stage change archives it.
+     *
+     * @return string UNREACHABLE | BLOCKED (waits for another night) | SITE_UNREACHABLE | SITE_BLOCKED | SKIPPED
+     */
+    private function night(Company $company, Unread $unread): string
     {
-        return DB::connection('advisor')->transaction(function () use ($company, $error): string {
-            $locked = $this->lockEligible($company);
-            if ($locked === null) {
-                return $this->skipped($company, 'changed');
-            }
-            $this->audit->log(Actor::system(), self::UNREACHABLE_AUDIT, 'company', $locked->id, [
-                'night' => Carbon::now()->setTimezone(self::TIMEZONE)->toDateString(),
-                'error' => mb_substr($error, 0, 200),
-            ]);
-            if ($this->unreachableNights($locked) < self::UNREACHABLE_NIGHTS) {
-                return self::UNREACHABLE;
-            }
-            $this->stages->apply(Actor::system(), $locked, Stage::CLOSED_NO_CONTACT, self::SITE_UNREACHABLE);
+        try {
+            return DB::connection('advisor')->transaction(function () use ($company, $unread): string {
+                $locked = $this->lockEligible($company);
+                if ($locked === null) {
+                    return $this->skipped($company, 'changed');
+                }
+                $this->audit->log(Actor::system(), self::UNREAD_AUDIT, 'company', $locked->id, [
+                    'night' => Carbon::now()->setTimezone(self::TIMEZONE)->toDateString(), 'cause' => $unread->kind,
+                ] + $unread->details);
+                $blocked = $unread->kind === Unread::BLOCKED;
+                $nights = $this->unreadNights($locked);
+                if ($nights < self::UNREAD_NIGHTS) {
+                    return $blocked ? self::BLOCKED : self::UNREACHABLE;
+                }
+                $reason = $blocked ? self::SITE_BLOCKED : self::SITE_UNREACHABLE;
+                $this->archiveLocked($locked, $reason, ['nights' => $nights] + $unread->details);
 
-            return self::SITE_UNREACHABLE;
-        });
+                return $reason;
+            });
+        } catch (RuleViolation $e) {
+            return $this->skipped($company, $e->reason);
+        }
     }
 
-    /** Separate nights the lead's site was unreachable since its last stage change (the audit is append-only). */
-    private function unreachableNights(Company $company): int
+    /** Separate nights the lead's site could not be looked at since its last stage change (the audit is append-only). */
+    private function unreadNights(Company $company): int
     {
         return (int) AuditEntry::query()
-            ->where('entity', 'company')->where('entity_id', $company->id)->where('action', self::UNREACHABLE_AUDIT)
+            ->where('entity', 'company')->where('entity_id', $company->id)->where('action', self::UNREAD_AUDIT)
             ->when($company->stage_changed_at !== null, fn (Builder $q) => $q->where('created_at', '>=', $company->fromDateTime($company->stage_changed_at)))
             ->selectRaw("count(distinct payload_json->>'night') as nights")
             ->value('nights');
+    }
+
+    /** @return array<int, string> the URLs read, cut for the audit */
+    private function pageUrls(SiteRead $site): array
+    {
+        return array_map(static fn (array $page): string => mb_substr($page['url'], 0, self::AUDIT_TEXT), $site->pages);
     }
 
     /** The lead, locked, if it is still one the tidy may change (a person or the pipeline may have moved it). */

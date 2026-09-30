@@ -30,6 +30,11 @@ use Tests\Feature\Advisor\Outreach\OutreachTestCase;
 /** Brief 2026-09-30 §3: every night, «Топилди» leads without an email get one from their site or are archived. */
 class ContactsTidyTest extends OutreachTestCase
 {
+    /** Enough readable text for a page not to be thin. */
+    private const TEXT = '<p>Acme builds payment software for banks and retailers across Europe and Central Asia.</p>'
+        .'<p>It runs delivery teams in three countries and is growing its engineering office every year.</p>'
+        .'<p>Clients include regional banks, retail chains and logistics firms.</p>';
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -37,7 +42,7 @@ class ContactsTidyTest extends OutreachTestCase
         $now = (new Company)->fromDateTime(now());
         Company::query()->where('stage', Stage::FOUND)->update(['created_at' => $now, 'stage_changed_at' => $now]);
         config(['outreach.pipeline.canary_domain' => 'canary.test']);
-        // dead-* domains do not resolve, a domain with "boom" breaks the lookup, every other host is public.
+        // nodns-* domains do not resolve, a domain with "boom" breaks the lookup, every other host is public.
         $this->app->instance(HostResolver::class, new class extends HostResolver
         {
             public function resolve(string $host): array
@@ -46,7 +51,7 @@ class ContactsTidyTest extends OutreachTestCase
                     throw new RuntimeException('resolver exploded');
                 }
 
-                return str_contains($host, 'dead-') ? [] : ['93.184.216.34'];
+                return str_contains($host, 'nodns-') ? [] : ['93.184.216.34'];
             }
         });
         // Every domain takes mail except the "nomx" ones.
@@ -89,12 +94,31 @@ class ContactsTidyTest extends OutreachTestCase
         };
     }
 
-    /** Sites answer with the first route that knows the URL; anything else is 404; the canary answers. */
+    /** Whether the canary site answers with page text in fakeSites(). */
+    private bool $canaryAnswers = true;
+
+    /**
+     * The canary answers unless $canaryAnswers is false (then it cannot be reached); dead-* hosts cannot be reached,
+     * blocked-* hosts answer 403, moved-* hosts redirect to new-home.example; otherwise the first route that knows
+     * the URL answers, and anything else is 404.
+     */
     private function fakeSites(Closure ...$routes): void
     {
         Http::fake(function (Request $r) use ($routes) {
-            if (str_contains($r->url(), 'canary.test')) {
-                return Http::response('<html><body><p>Example Domain</p></body></html>', 200, ['Content-Type' => 'text/html']);
+            $host = (string) parse_url($r->url(), PHP_URL_HOST);
+            if (str_contains($host, 'canary.test')) {
+                return $this->canaryAnswers
+                    ? Http::response('<html><body><p>Example Domain</p></body></html>', 200, ['Content-Type' => 'text/html'])
+                    : Http::failedConnection('cURL error 7: Failed to connect');
+            }
+            if (str_contains($host, 'dead-')) {
+                return Http::failedConnection('cURL error 28: Operation timed out');
+            }
+            if (str_contains($host, 'blocked-')) {
+                return Http::response('Access denied', 403, ['Content-Type' => 'text/html']);
+            }
+            if (str_contains($host, 'moved-')) {
+                return Http::response('', 301, ['Location' => 'https://new-home.example/en/']);
             }
             foreach ($routes as $route) {
                 if (($answer = $route($r)) !== null) {
@@ -104,6 +128,17 @@ class ContactsTidyTest extends OutreachTestCase
 
             return Http::response('', 404);
         });
+    }
+
+    private function canaryReads(): int
+    {
+        return Http::recorded(fn (Request $r): bool => str_contains($r->url(), 'canary.test'))->count();
+    }
+
+    /** @return array<string, mixed> the payload of the lead's last company.tidy_unread audit */
+    private function lastUnread(Company $lead): array
+    {
+        return $this->audits($lead->id, 'company.tidy_unread')->last()->payload_json;
     }
 
     private function tidy(int $batch = 300, ?Carbon $until = null): TidySummary
@@ -117,12 +152,18 @@ class ContactsTidyTest extends OutreachTestCase
         return AuditEntry::query()->where('entity_id', $entityId)->where('action', $action)->orderBy('created_at')->get();
     }
 
-    private function assertArchived(Company $lead, string $reason): void
+    /** @return array<string, mixed> the company.tidy_archived payload, which carries the precise cause */
+    private function assertArchived(Company $lead, string $reason): array
     {
         $this->assertSame(Stage::CLOSED_NO_CONTACT, $lead->fresh()->stage);
         $audit = $this->audits($lead->id, 'company.stage_changed')->last();
         $this->assertEquals(['from' => Stage::FOUND, 'to' => Stage::CLOSED_NO_CONTACT, 'reason' => $reason], $audit->payload_json);
         $this->assertSame('system', $audit->actor);
+        $archived = $this->audits($lead->id, 'company.tidy_archived')->sole();
+        $this->assertSame('system', $archived->actor);
+        $this->assertSame($reason, $archived->payload_json['reason']);
+
+        return $archived->payload_json;
     }
 
     private function assertUntouched(Company $lead): void
@@ -162,7 +203,7 @@ class ContactsTidyTest extends OutreachTestCase
     public function test_a_site_without_a_usable_address_archives_the_lead(): void
     {
         $lead = $this->lead();
-        $this->fakeSites($this->site($lead, ['/' => '<p>careers@'.$lead->domain.' and someone@gmail.com</p>']));
+        $this->fakeSites($this->site($lead, ['/' => self::TEXT.'<p>careers@'.$lead->domain.' and someone@gmail.com</p>']));
 
         $summary = $this->tidy();
 
@@ -174,22 +215,84 @@ class ContactsTidyTest extends OutreachTestCase
     public function test_an_address_whose_domain_takes_no_mail_archives_the_lead(): void
     {
         $lead = $this->lead(['domain' => 'lead-nomx-'.Str::lower(Str::random(6)).'.test']);
-        $this->fakeSites($this->site($lead, ['/' => '<p>info@'.$lead->domain.'</p>']));
+        $this->fakeSites($this->site($lead, ['/' => self::TEXT.'<p>info@'.$lead->domain.'</p>']));
 
         $this->tidy();
 
         $this->assertArchived($lead, 'no_email_on_site');
     }
 
-    public function test_no_usable_site_archives_the_lead_as_no_site(): void
+    public function test_a_missing_home_page_archives_the_lead_as_no_site_naming_the_cause(): void
     {
         $lead = $this->lead();
         $this->fakeSites(); // 404 on the apex and on www
 
         $summary = $this->tidy();
 
-        $this->assertArchived($lead, 'no_site');
+        $this->assertEquals(['reason' => 'no_site', 'status' => 'not_found', 'http_status' => 404], $this->assertArchived($lead, 'no_site'));
         $this->assertSame(1, $summary->archived['no_site']);
+    }
+
+    public function test_a_page_that_is_not_html_or_has_no_text_and_no_address_is_no_site(): void
+    {
+        $pdf = $this->lead();
+        $thin = $this->lead();
+        $this->fakeSites(
+            fn (Request $r) => str_contains($r->url(), $pdf->domain) ? Http::response('%PDF', 200, ['Content-Type' => 'application/pdf']) : null,
+            $this->site($thin, ['/' => '<div id="app"></div>']),
+        );
+
+        $this->tidy();
+
+        $this->assertSame('not_html', $this->assertArchived($pdf, 'no_site')['status']);
+        $this->assertSame('thin', $this->assertArchived($thin, 'no_site')['status']);
+    }
+
+    public function test_a_thin_page_with_an_address_still_gives_the_address(): void
+    {
+        $lead = $this->lead();
+        $this->fakeSites($this->site($lead, ['/' => '<a href="mailto:info@'.$lead->domain.'"></a><div id="app"></div>']));
+
+        $this->assertSame(1, $this->tidy()->emails);
+        $this->assertSame(Stage::FOUND, $lead->fresh()->stage);
+    }
+
+    public function test_an_oversized_home_page_is_searched_not_archived(): void
+    {
+        $lead = $this->lead();
+        $body = '<html><body><a href="mailto:sales@'.$lead->domain.'">Sales</a><!--'.str_repeat('x', 900_000).'--></body></html>';
+        $this->fakeSites(fn (Request $r) => $r->url() === 'https://'.$lead->domain.'/'
+            ? Http::response($body, 200, ['Content-Type' => 'text/html', 'Content-Length' => (string) strlen($body)])
+            : null);
+
+        $this->assertSame(1, $this->tidy()->emails);
+        $this->assertSame('sales@'.$lead->domain, Contact::query()->where('company_id', $lead->id)->sole()->email);
+    }
+
+    public function test_a_site_that_moved_to_another_domain_is_archived_with_the_new_host(): void
+    {
+        $lead = $this->lead(['domain' => 'moved-'.Str::lower(Str::random(8)).'.test']);
+        $this->fakeSites();
+
+        $summary = $this->tidy();
+
+        $this->assertEquals(
+            ['reason' => 'site_moved', 'status' => 'moved_off_site', 'target_host' => 'new-home.example'],
+            $this->assertArchived($lead, 'site_moved'),
+        );
+        $this->assertSame(1, $summary->archived['site_moved']);
+        Http::assertNotSent(fn (Request $r): bool => str_contains($r->url(), 'new-home.example'));
+    }
+
+    public function test_a_domain_that_does_not_resolve_is_no_site_once_the_network_is_shown_to_work(): void
+    {
+        $lead = $this->lead(['domain' => 'nodns-'.Str::lower(Str::random(8)).'.test']);
+        $this->fakeSites();
+
+        $this->tidy();
+
+        $this->assertEquals(['reason' => 'no_site', 'status' => 'no_dns'], $this->assertArchived($lead, 'no_site'));
+        $this->assertSame(1, $this->canaryReads(), 'no other site answered, so the canary was asked first (https answered)');
     }
 
     public function test_a_lead_younger_than_three_days_is_untouched(): void
@@ -311,7 +414,9 @@ class ContactsTidyTest extends OutreachTestCase
         $this->assertSame(Stage::FOUND, $lead->fresh()->stage);
         $this->travel(2)->hours();
         $this->tidy(); // a second run the same night is the same night
-        $this->assertSame(['2031-03-01', '2031-03-01'], $this->audits($lead->id, 'company.tidy_unreachable')->map(fn (AuditEntry $a) => $a->payload_json['night'])->all());
+        $this->assertSame(['2031-03-01', '2031-03-01'], $this->audits($lead->id, 'company.tidy_unread')->map(fn (AuditEntry $a) => $a->payload_json['night'])->all());
+        $this->assertSame('unreachable', $this->lastUnread($lead)['cause']);
+        $this->assertStringStartsWith('connect:', $this->lastUnread($lead)['error']);
 
         $this->night('2031-03-02');
         $this->tidy();
@@ -320,9 +425,49 @@ class ContactsTidyTest extends OutreachTestCase
         $this->night('2031-03-03');
         $summary = $this->tidy();
 
-        $this->assertArchived($lead, 'site_unreachable');
+        $archived = $this->assertArchived($lead, 'site_unreachable');
+        $this->assertSame(3, $archived['nights']);
+        $this->assertStringStartsWith('connect:', $archived['error']);
         $this->assertSame(1, $summary->archived['site_unreachable']);
-        $this->assertStringStartsWith('dns:', $this->audits($lead->id, 'company.tidy_unreachable')->last()->payload_json['error']);
+    }
+
+    public function test_a_blocked_site_counts_nights_like_an_unreachable_one_and_is_archived_as_site_blocked(): void
+    {
+        $this->night('2031-03-01');
+        $lead = $this->lead(['domain' => 'blocked-'.Str::lower(Str::random(8)).'.test']);
+        $this->fakeSites();
+
+        $this->assertSame(1, $this->tidy()->blocked);
+        $this->assertEquals(['night' => '2031-03-01', 'cause' => 'blocked', 'status' => 'blocked', 'http_status' => 403], $this->lastUnread($lead));
+        $this->night('2031-03-02');
+        $this->tidy();
+        $this->assertSame(Stage::FOUND, $lead->fresh()->stage);
+
+        $this->night('2031-03-03');
+        $summary = $this->tidy();
+
+        $this->assertEquals(
+            ['reason' => 'site_blocked', 'nights' => 3, 'status' => 'blocked', 'http_status' => 403],
+            $this->assertArchived($lead, 'site_blocked'),
+        );
+        $this->assertSame(1, $summary->archived['site_blocked']);
+    }
+
+    public function test_unreachable_and_blocked_nights_add_up_and_the_last_cause_names_the_archive(): void
+    {
+        $this->night('2031-03-01');
+        $domain = 'dead-'.Str::lower(Str::random(8)).'.test';
+        $lead = $this->lead(['domain' => $domain]);
+        $this->fakeSites();
+        $this->tidy();
+        $this->night('2031-03-02');
+        $this->tidy();
+
+        $lead->forceFill(['domain' => str_replace('dead-', 'blocked-', $domain)])->save(); // the far side now refuses instead
+        $this->night('2031-03-03');
+        $this->tidy();
+
+        $this->assertArchived($lead, 'site_blocked');
     }
 
     public function test_nights_before_a_stage_change_do_not_count(): void
@@ -333,7 +478,7 @@ class ContactsTidyTest extends OutreachTestCase
         $this->tidy();
         $this->night('2031-03-02');
         $this->tidy();
-        $this->assertCount(2, $this->audits($lead->id, 'company.tidy_unreachable'));
+        $this->assertCount(2, $this->audits($lead->id, 'company.tidy_unread'));
 
         $this->night('2031-03-02', '12:00');
         $lead->forceFill(['stage_changed_at' => now()])->save(); // the lead moved (e.g. by a person) after those nights
@@ -342,7 +487,7 @@ class ContactsTidyTest extends OutreachTestCase
             $this->night($date);
             $this->tidy();
         }
-        $this->assertCount(4, $this->audits($lead->id, 'company.tidy_unreachable'));
+        $this->assertCount(4, $this->audits($lead->id, 'company.tidy_unread'));
         $this->assertSame(Stage::FOUND, $lead->fresh()->stage);
 
         $this->night('2031-03-08');
@@ -350,61 +495,111 @@ class ContactsTidyTest extends OutreachTestCase
         $this->assertArchived($lead, 'site_unreachable');
     }
 
-    /** @return Collection<int, Company> $count leads whose domain does not resolve, best ICP first */
-    private function deadLeads(int $count, int $firstIcp = 90): Collection
+    /** @return Collection<int, Company> $count leads whose $prefix-* site fails in its way, best ICP first */
+    private function failingLeads(int $count, int $firstIcp = 90, string $prefix = 'dead-'): Collection
     {
         return collect(range(0, $count - 1))->map(fn (int $i): Company => $this->lead([
-            'domain' => 'dead-'.$i.'-'.Str::lower(Str::random(6)).'.test', 'icp_score' => $firstIcp - $i,
+            'domain' => $prefix.$i.'-'.Str::lower(Str::random(6)).'.test', 'icp_score' => $firstIcp - $i,
         ]));
     }
 
-    public function test_five_unreachable_sites_and_a_silent_canary_stop_the_run_touching_no_lead(): void
+    /** @param  iterable<Company>  $leads */
+    private function assertNoneRecorded(iterable $leads): void
     {
-        $dead = $this->deadLeads(6);
+        foreach ($leads as $lead) {
+            $this->assertUntouched($lead);
+        }
+    }
+
+    public function test_ten_sites_we_could_not_read_and_a_silent_canary_stop_the_run_touching_no_lead(): void
+    {
+        $failing = $this->failingLeads(6)->merge($this->failingLeads(4, 80, 'blocked-'))->merge($this->failingLeads(2, 70, 'nodns-'));
         $healthy = $this->lead(['icp_score' => 10]);
-        Http::fake(fn (Request $r) => str_contains($r->url(), 'canary.test')
-            ? Http::failedConnection('cURL error 6: Could not resolve host')
-            : Http::response('', 404));
+        $this->canaryAnswers = false;
+        $this->fakeSites();
 
         $summary = $this->tidy();
 
         $this->assertSame(TidySummary::STOPPED_NETWORK, $summary->stopped);
-        $this->assertSame(5, $summary->unreachable);
-        foreach ([...$dead, $healthy] as $lead) {
-            $this->assertUntouched($lead);
-        }
+        $this->assertSame(10, $summary->unreachable + $summary->blocked);
+        $this->assertNoneRecorded([...$failing, $healthy]);
         Http::assertNotSent(fn (Request $r): bool => str_contains($r->url(), $healthy->domain));
-        $this->assertCount(2, Http::recorded(fn (Request $r): bool => str_contains($r->url(), 'canary.test'))); // https + www, once
+        $this->assertSame(2, $this->canaryReads(), 'https + www, once');
+    }
+
+    public function test_our_dns_being_down_archives_nothing(): void
+    {
+        // Every name fails to resolve on our side: that must never read as "these companies have no site".
+        $failing = $this->failingLeads(12, 90, 'nodns-');
+        $this->canaryAnswers = false;
+        $this->fakeSites();
+
+        $summary = $this->tidy();
+
+        $this->assertSame(TidySummary::STOPPED_NETWORK, $summary->stopped);
+        $this->assertSame(0, array_sum($summary->archived));
+        $this->assertNoneRecorded($failing);
     }
 
     public function test_when_the_canary_answers_the_unreachable_sites_are_theirs_and_the_run_goes_on(): void
     {
-        $dead = $this->deadLeads(7);
+        $dead = $this->failingLeads(12);
         $healthy = $this->lead(['icp_score' => 10]);
         $this->fakeSites($this->site($healthy, ['/' => '<p>hello@'.$healthy->domain.'</p>']));
 
         $summary = $this->tidy();
 
         $this->assertNull($summary->stopped);
-        $this->assertSame(7, $summary->unreachable);
-        $dead->each(fn (Company $l) => $this->assertCount(1, $this->audits($l->id, 'company.tidy_unreachable')));
+        $this->assertSame(12, $summary->unreachable);
+        $dead->each(fn (Company $l) => $this->assertCount(1, $this->audits($l->id, 'company.tidy_unread')));
         $this->assertSame(1, $summary->emails);
-        $this->assertCount(1, Http::recorded(fn (Request $r): bool => str_contains($r->url(), 'canary.test')), 'asked once per run: https answered');
+        $this->assertSame(1, $this->canaryReads(), 'asked once: https answered');
     }
 
-    public function test_a_readable_site_ends_the_unreachable_streak_without_asking_the_canary(): void
+    public function test_a_cdn_blocking_us_stops_the_run_even_while_the_canary_answers(): void
     {
-        $first = $this->deadLeads(4, 90);
+        $blocked = $this->failingLeads(21, 90, 'blocked-');
+        $healthy = $this->lead(['icp_score' => 10]);
+        $this->fakeSites($this->site($healthy, ['/' => '<p>hello@'.$healthy->domain.'</p>']));
+
+        $summary = $this->tidy();
+
+        // 10 blocked → the canary answers → 10 more blocked → stop: nobody gets a night, the rest is not read.
+        $this->assertSame(TidySummary::STOPPED_BLOCKED, $summary->stopped);
+        $this->assertSame(20, $summary->blocked);
+        $this->assertNoneRecorded([...$blocked, $healthy]);
+        Http::assertNotSent(fn (Request $r): bool => str_contains($r->url(), (string) $blocked->last()->domain));
+        $this->assertSame(1, $this->canaryReads());
+    }
+
+    public function test_a_readable_site_ends_the_streak_without_asking_the_canary(): void
+    {
+        $first = $this->failingLeads(9, 90);
         $this->lead(['icp_score' => 50]);
-        $second = $this->deadLeads(4, 40);
+        $second = $this->failingLeads(9, 40, 'blocked-');
+        $this->lead(['icp_score' => 10]);
         $this->fakeSites();
 
         $summary = $this->tidy();
 
-        $this->assertSame(8, $summary->unreachable);
-        $this->assertSame(1, $summary->archived['no_site']);
-        $first->merge($second)->each(fn (Company $l) => $this->assertCount(1, $this->audits($l->id, 'company.tidy_unreachable')));
-        Http::assertNotSent(fn (Request $r): bool => str_contains($r->url(), 'canary.test'));
+        $this->assertSame(9, $summary->unreachable);
+        $this->assertSame(9, $summary->blocked);
+        $this->assertSame(2, $summary->archived['no_site']);
+        $first->merge($second)->each(fn (Company $l) => $this->assertCount(1, $this->audits($l->id, 'company.tidy_unread')));
+        $this->assertSame(0, $this->canaryReads());
+    }
+
+    public function test_sites_we_could_not_read_at_the_end_of_a_run_ask_the_canary_first(): void
+    {
+        $dead = $this->failingLeads(3);
+        $this->canaryAnswers = false;
+        $this->fakeSites();
+
+        $summary = $this->tidy();
+
+        $this->assertSame(TidySummary::STOPPED_NETWORK, $summary->stopped);
+        $this->assertSame(3, $summary->unreachable);
+        $this->assertNoneRecorded($dead);
     }
 
     public function test_one_leads_unexpected_error_does_not_stop_the_run(): void
@@ -506,11 +701,32 @@ class ContactsTidyTest extends OutreachTestCase
 
     public function test_the_summary_line_names_every_count(): void
     {
-        $line = (new TidySummary(2, ['no_email_on_site' => 3, 'no_site' => 1, 'site_unreachable' => 0], 4, 1, 0, TidySummary::STOPPED_NETWORK))->line();
+        $archived = ['no_email_on_site' => 3, 'no_site' => 1, 'site_moved' => 1, 'site_unreachable' => 0, 'site_blocked' => 2];
+        $line = (new TidySummary(2, $archived, 4, 5, 1, 0, TidySummary::STOPPED_BLOCKED))->line();
 
         $this->assertSame(
-            'emails found 2; archived 4 (no_email_on_site 3, no_site 1, site_unreachable 0); unreachable 4; skipped 1; failed 0; stopped: network',
+            'emails found 2; archived 7 (no_email_on_site 3, no_site 1, site_moved 1, site_unreachable 0, site_blocked 2); '
+            .'unreachable 4; blocked 5; skipped 1; failed 0; stopped: blocked',
             $line,
         );
+    }
+
+    public function test_a_lead_that_got_an_email_while_its_night_was_held_is_not_counted(): void
+    {
+        $lead = $this->lead(['domain' => 'dead-'.Str::lower(Str::random(8)).'.test']);
+        Http::fake(function (Request $r) use ($lead) {
+            if (str_contains($r->url(), 'canary.test')) {
+                $this->contact($lead->fresh(), ['email_status' => 'verified']); // added by a person meanwhile
+
+                return Http::response('<html><body><p>Example</p></body></html>', 200, ['Content-Type' => 'text/html']);
+            }
+
+            return Http::failedConnection('cURL error 28: Operation timed out');
+        });
+
+        $summary = $this->tidy();
+
+        $this->assertSame(1, $summary->skipped);
+        $this->assertCount(0, $this->audits($lead->id, 'company.tidy_unread'));
     }
 }
