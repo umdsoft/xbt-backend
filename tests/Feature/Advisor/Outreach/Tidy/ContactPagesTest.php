@@ -100,6 +100,18 @@ class ContactPagesTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_links_of_other_schemes_never_take_a_contact_place(): void
+    {
+        $this->resolveTo('93.184.216.34');
+        Http::fake([
+            'https://acme.test/' => $this->page('<a href="skype:acme?call">Contact</a><a href="viber://chat?number=1">Contact</a>'
+                .'<a href="whatsapp://send">Contact</a><a href="ftp://acme.test/contact">Contact</a><a href="/contact">Contact</a><a href="/impressum">Legal</a>'),
+            '*' => $this->page('<p>page</p>'),
+        ]);
+
+        $this->assertSame(['https://acme.test/', 'https://acme.test/contact', 'https://acme.test/impressum'], $this->urls());
+    }
+
     public function test_a_readable_home_page_is_ok_and_its_raw_html_is_kept(): void
     {
         $this->resolveTo('93.184.216.34');

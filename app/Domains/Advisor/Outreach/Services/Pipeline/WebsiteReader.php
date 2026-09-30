@@ -532,7 +532,9 @@ final class WebsiteReader
                 continue;
             }
             $href = trim(html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8'));
-            if ($href === '' || str_starts_with($href, '#') || preg_match('~^(mailto|tel|javascript|data):~i', $href) === 1) {
+            // Only http(s) and relative links: mailto:, tel:, skype:, viber:, ftp: ... would become same-site junk URLs.
+            $otherScheme = preg_match('~^[a-z][a-z0-9+.\-]*:~i', $href) === 1 && preg_match('~^https?://~i', $href) !== 1;
+            if ($href === '' || str_starts_with($href, '#') || $otherScheme) {
                 continue;
             }
             $url = preg_replace('~#.*$~', '', $this->absolute($href, $base)) ?? '';

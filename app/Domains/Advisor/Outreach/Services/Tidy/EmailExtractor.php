@@ -87,7 +87,7 @@ final class EmailExtractor
         }
         preg_match_all(self::CLOUDFLARE, $html, $protected);
         array_push($out, ...array_map(self::cloudflare(...), $protected[1] ?? []));
-        $out = array_filter($out, static fn (string $a): bool => preg_match('/^'.self::ADDRESS.'$/i', $a) === 1);
+        $out = array_filter($out, static fn (string $a): bool => preg_match('/^'.self::ADDRESS.'$/iD', $a) === 1);
 
         preg_match_all(self::IN_TEXT, html_entity_decode($html, ENT_QUOTES | ENT_HTML5, 'UTF-8'), $text);
 
