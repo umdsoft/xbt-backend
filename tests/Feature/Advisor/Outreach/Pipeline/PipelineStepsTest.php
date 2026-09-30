@@ -1104,8 +1104,20 @@ class PipelineStepsTest extends OutreachTestCase
         $this->assertSame(['en'], $languages);
     }
 
+    public function test_a_tier_c_lead_is_drafted_with_the_default_tiers(): void
+    {
+        // Owner decision 2026-09-30: the pipeline also writes to tier C (all verified tier C leads were waiting).
+        $this->assertSame(['A', 'B', 'C'], config('outreach.letter_tiers'));
+        $lead = $this->withFacts($this->lead(['tier' => 'C']), 'no_site');
+        Http::fake();
+
+        $this->assertSame(1, app(DraftStep::class)->run(20, Carbon::now())['fallback']);
+        $this->assertNotCount(0, $this->seriesOf($lead));
+    }
+
     public function test_ineligible_leads_are_not_selected(): void
     {
+        config(['outreach.letter_tiers' => ['A', 'B']]); // a narrowed tier setting is respected
         $excluded = $this->isolatedCountry();
         $excluded->forceFill(['excluded' => true, 'excluded_reason' => 'Test exclusion'])->save();
         $parked = $this->withFacts($this->lead());

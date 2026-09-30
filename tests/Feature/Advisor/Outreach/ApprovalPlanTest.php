@@ -108,6 +108,7 @@ class ApprovalPlanTest extends OutreachTestCase
 
     public function test_letters_that_cannot_be_approved_are_blocked_with_the_reason(): void
     {
+        config(['outreach.letter_tiers' => ['A', 'B']]); // the low_tier rule itself (tier C is allowed by default since 2026-09-30)
         $lowTier = $this->draft($this->lead(['tier' => 'C', 'icp_score' => 30]));
         $optedOut = $this->draft($this->lead([], ['do_not_contact' => true]));
         $unchecked = $this->draft($this->lead(['sanctions_status' => 'unchecked']));
@@ -179,6 +180,7 @@ class ApprovalPlanTest extends OutreachTestCase
 
     public function test_plan_suggests_the_free_sending_capacity(): void
     {
+        config(['outreach.letter_tiers' => ['A', 'B']]); // the low_tier rule itself (tier C is allowed by default since 2026-09-30)
         $sender = Sender::query()->create([
             'email' => 'plan'.Str::random(5).'@invest.test', 'mailer' => 'outreach', 'display_name' => 'Plan',
             'warmup_started_on' => now()->subDays(60)->toDateString(), 'daily_cap_max' => 40, 'active' => true,

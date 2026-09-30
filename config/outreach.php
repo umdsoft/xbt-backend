@@ -140,6 +140,16 @@ return [
      * (docs/superpowers/specs/2026-09-29-outreach-local-ai-pipeline-design.md).
      * Drafts only; a person approves every letter.
      */
+    /*
+     * ICP tiers that may receive letters: drafted, approved and sent (Support\LetterTiers).
+     * Owner decision 2026-09-30: tier C too -- every verified tier C lead was waiting with
+     * nobody writing to it. Comma list; unknown letters are ignored.
+     */
+    'letter_tiers' => array_values(array_intersect(
+        ['A', 'B', 'C'],
+        array_map('trim', explode(',', strtoupper((string) env('OUTREACH_LETTER_TIERS', 'A,B,C')))),
+    )),
+
     'pipeline' => [
         // Off until the owner approves the letter texts and turns it on.
         'enabled' => (bool) env('OUTREACH_PIPELINE_ENABLED', false),

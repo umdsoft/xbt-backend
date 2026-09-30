@@ -122,6 +122,7 @@ class SeriesTest extends OutreachTestCase
 
     public function test_refusal_reasons(): void
     {
+        config(['outreach.letter_tiers' => ['A', 'B']]); // the low_tier rule itself (tier C is allowed by default since 2026-09-30)
         $this->assertSame('contact_inactive', $this->refusal(fn () => $this->service()->create($this->mcp(), $this->input($this->readyContact([], ['do_not_contact' => true])))));
         $this->assertSame('contact_inactive', $this->refusal(fn () => $this->service()->create($this->mcp(), $this->input($this->readyContact([], ['email_status' => 'invalid'])))));
         $this->assertSame('no_email', $this->refusal(fn () => $this->service()->create($this->mcp(), $this->input($this->readyContact([], ['email' => null])))));

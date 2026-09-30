@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\Advisor\Outreach\Services;
 
+use App\Domains\Advisor\Outreach\Support\LetterTiers;
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Models\Contact;
 use App\Domains\Advisor\Outreach\Models\Message;
@@ -46,8 +47,6 @@ final class SeriesService
 
     /** Lead stages in which a series can go out (SendGuard FIRST_LETTER/FOLLOW_UP + verified). */
     public const DRAFTABLE_STAGES = [Stage::VERIFIED, Stage::AWAITING_APPROVAL, Stage::SENT];
-
-    private const TIERS = ['A', 'B'];
 
     private const REVISABLE = [Message::DRAFT, Message::REJECTED];
 
@@ -200,7 +199,7 @@ final class SeriesService
             $company->sanctions_status === 'hit' || $company->stage === Stage::BLOCKED_SANCTIONS => ['sanctions_hit', 'Компания санкция рўйхатида.'],
             Stage::isClosed($company->stage) => ['lead_closed', 'Лид ёпилган.'],
             ! in_array($company->stage, self::DRAFTABLE_STAGES, true) => ['stage_not_ready', 'Лид бу босқичда хат қабул қилмайди.'],
-            ! in_array($company->tier, self::TIERS, true) => ['low_tier', 'Фақат A ва B тоифадаги лидларга хат юборилади.'],
+            ! LetterTiers::allows($company->tier) => ['low_tier', LetterTiers::refusal()],
             $company->country === null || $company->country->excluded => ['country_excluded', 'Давлат истисно қилинган.'],
             ! in_array($language, $allowed, true) => ['language_mismatch', 'Хат тили контакт ёки компания тилига мос эмас.'],
             default => null,

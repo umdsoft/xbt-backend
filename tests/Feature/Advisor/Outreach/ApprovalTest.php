@@ -81,8 +81,19 @@ class ApprovalTest extends OutreachTestCase
         $this->assertSame('text_changed', $this->reasonOf(fn () => $this->service()->approve(Actor::ui($this->viloyat()), $draft->id, $seen)));
     }
 
+    public function test_a_tier_c_draft_is_approvable_with_the_default_tiers(): void
+    {
+        // Owner decision 2026-09-30: letters go to tier C too (outreach.letter_tiers).
+        $draft = $this->approvableDraft(null, ['tier' => 'C']);
+
+        $this->service()->approve(Actor::ui($this->viloyat()), $draft->id, $draft->body_hash);
+
+        $this->assertSame(Message::APPROVED, $draft->fresh()->status);
+    }
+
     public function test_pre_approval_checks(): void
     {
+        config(['outreach.letter_tiers' => ['A', 'B']]); // the low_tier rule itself (tier C is allowed by default since 2026-09-30)
         $actor = Actor::ui($this->viloyat());
         $approve = fn (Message $m) => $this->reasonOf(fn () => $this->service()->approve($actor, $m->id, $m->body_hash));
 
@@ -128,6 +139,7 @@ class ApprovalTest extends OutreachTestCase
 
     public function test_bulk_approve_reports_per_item_failures(): void
     {
+        config(['outreach.letter_tiers' => ['A', 'B']]); // the low_tier rule itself (tier C is allowed by default since 2026-09-30)
         $actor = Actor::ui($this->viloyat());
         $good = $this->approvableDraft();
         $lowTier = $this->approvableDraft(null, ['tier' => 'C']);

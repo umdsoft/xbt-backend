@@ -119,6 +119,7 @@ class OutreachApiTest extends OutreachTestCase
 
     public function test_approvals_are_viloyat_only_and_bulk_reports_failures(): void
     {
+        config(['outreach.letter_tiers' => ['A', 'B']]); // the low_tier rule itself (tier C is allowed by default since 2026-09-30)
         $owner = $this->tuman();
         $good = $this->draft($this->contact($this->company($owner, ['tier' => 'A', 'stage' => Stage::AWAITING_APPROVAL, 'sanctions_status' => 'clear'])));
         $low = $this->draft($this->contact($this->company($owner, ['tier' => 'C'])));

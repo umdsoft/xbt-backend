@@ -54,6 +54,12 @@ class SendGuardTest extends OutreachTestCase
         $this->assertDecision(GuardDecision::SEND, null, $this->sendable());
     }
 
+    public function test_a_tier_c_letter_may_be_sent_with_the_default_tiers(): void
+    {
+        // Owner decision 2026-09-30: letters go to tier C too (outreach.letter_tiers).
+        $this->assertDecision(GuardDecision::SEND, null, $this->sendable(['tier' => 'C']));
+    }
+
     public function test_unapproved_letter_is_skipped(): void
     {
         $draft = $this->draft($this->contact($this->company($this->tuman(), ['tier' => 'A', 'sanctions_status' => 'clear'])));
@@ -95,6 +101,7 @@ class SendGuardTest extends OutreachTestCase
 
     public function test_closed_lead_low_tier_and_excluded_country_are_cancelled(): void
     {
+        config(['outreach.letter_tiers' => ['A', 'B']]); // the low_tier rule itself (tier C is allowed by default since 2026-09-30)
         $this->assertDecision(GuardDecision::CANCEL, 'lead_closed', $this->sendable(['stage' => Stage::CLOSED_DECLINED]));
         $this->assertDecision(GuardDecision::CANCEL, 'low_tier', $this->sendable(['tier' => 'C']));
 

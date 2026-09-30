@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\Advisor\Outreach\Services;
 
+use App\Domains\Advisor\Outreach\Support\LetterTiers;
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Models\Sender;
@@ -188,7 +189,7 @@ final class ApprovalPlanner
             ." when coalesce(ct.do_not_contact, false) or ct.unsubscribed_at is not null or ct.email_status = 'invalid' then 'contact_inactive'"
             ." when c.sanctions_status = 'hit' or c.stage = '".Stage::BLOCKED_SANCTIONS."' then 'sanctions'"
             .' when c.stage in ('.$in(Stage::CLOSED).") then 'lead_closed'"
-            .' when c.tier is null or c.tier not in ('.$in(ApprovalService::APPROVABLE_TIERS).") then 'low_tier'"
+            .' when c.tier is null or c.tier not in ('.$in(LetterTiers::all()).") then 'low_tier'"
             ." when k.code is null or k.excluded then 'country_excluded'"
             ." when c.sanctions_status is distinct from 'clear' then 'sanctions_unchecked'"
             .' when c.stage in ('.$in(self::NOT_READY_STAGES).") then 'stage_not_ready'"

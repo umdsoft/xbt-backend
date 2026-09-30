@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\Advisor\Outreach\Services\Pipeline;
 
+use App\Domains\Advisor\Outreach\Support\LetterTiers;
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Services\Letters\LetterTemplates;
 use App\Domains\Advisor\Outreach\Support\Stage;
@@ -138,12 +139,12 @@ final class PipelineQueries
         return $query->whereNotNull('facts')->whereRaw('not ('.self::STALE_FACTS.')');
     }
 
-    /** @return Builder<Company> verified A/B leads in an allowed country that nobody parked */
+    /** @return Builder<Company> verified leads of a letter tier, in an allowed country, that nobody parked */
     private function ready(): Builder
     {
         return Company::query()
             ->where('stage', Stage::VERIFIED)
-            ->whereIn('tier', ['A', 'B'])
+            ->whereIn('tier', LetterTiers::all())
             ->whereNull('pipeline_parked_at')
             ->whereHas('country', fn (Builder $k) => $k->where('excluded', false));
     }

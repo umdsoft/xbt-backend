@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\Advisor\Outreach\Services\Sending;
 
+use App\Domains\Advisor\Outreach\Support\LetterTiers;
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Models\Contact;
 use App\Domains\Advisor\Outreach\Models\Message;
@@ -24,7 +25,6 @@ use App\Domains\Advisor\Outreach\Support\Stage;
  */
 final class SendGuard
 {
-    private const SENDABLE_TIERS = ['A', 'B'];
 
     /** Company stages in which the first letter of a series may go out. */
     private const FIRST_LETTER_STAGES = [Stage::AWAITING_APPROVAL];
@@ -91,7 +91,7 @@ final class SendGuard
             $company->sanctions_status === 'hit' || $company->stage === Stage::BLOCKED_SANCTIONS => GuardDecision::cancel('sanctions_hit'),
             Stage::isClosed($company->stage) => GuardDecision::cancel('lead_closed'),
             $company->country === null || $company->country->excluded => GuardDecision::cancel('country_excluded'),
-            ! in_array($company->tier, self::SENDABLE_TIERS, true) => GuardDecision::cancel('low_tier'),
+            ! LetterTiers::allows($company->tier) => GuardDecision::cancel('low_tier'),
             // Owner decision 2026-09-27: only companies checked as clear are mailed; unchecked ones wait.
             $company->sanctions_status !== 'clear' => GuardDecision::hold('sanctions_unchecked'),
             default => null,

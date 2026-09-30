@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\Advisor\Outreach\Services;
 
+use App\Domains\Advisor\Outreach\Support\LetterTiers;
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Support\Actor;
@@ -22,8 +23,6 @@ use Illuminate\Support\Str;
 final class ApprovalService
 {
     public const BULK_MAX = 200;
-
-    public const APPROVABLE_TIERS = ['A', 'B'];
 
     public function __construct(
         private readonly OutreachGate $gate,
@@ -176,7 +175,7 @@ final class ApprovalService
             ! $contact->isActive() => ['contact_inactive', 'Контакт фаол эмас (боғланилмасин/обунадан чиққан/email нотўғри).'],
             $company->sanctions_status === 'hit' || $company->stage === Stage::BLOCKED_SANCTIONS => ['sanctions', 'Компания санкция рўйхатида.'],
             Stage::isClosed($company->stage) => ['lead_closed', 'Лид ёпилган.'],
-            ! in_array($company->tier, self::APPROVABLE_TIERS, true) => ['low_tier', 'Фақат A ва B тоифадаги лидларга хат юборилади.'],
+            ! LetterTiers::allows($company->tier) => ['low_tier', LetterTiers::refusal()],
             $company->country === null || $company->country->excluded => ['country_excluded', 'Давлат истисно қилинган.'],
             default => null,
         };
