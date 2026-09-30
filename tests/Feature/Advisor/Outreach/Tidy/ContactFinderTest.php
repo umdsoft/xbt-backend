@@ -5,9 +5,9 @@ declare(strict_types=1);
 namespace Tests\Feature\Advisor\Outreach\Tidy;
 
 use App\Domains\Advisor\Outreach\Services\Pipeline\HostResolver;
+use App\Domains\Advisor\Outreach\Services\Pipeline\PageStatus;
 use App\Domains\Advisor\Outreach\Services\Pipeline\SiteUnreachable;
 use App\Domains\Advisor\Outreach\Services\Tidy\ContactFinder;
-use App\Domains\Advisor\Outreach\Services\Tidy\FinderResult;
 use App\Domains\Advisor\Outreach\Services\Tidy\MailHost;
 use App\Domains\Advisor\Outreach\Services\Tidy\SiteEmail;
 use Illuminate\Support\Facades\Http;
@@ -67,7 +67,7 @@ class ContactFinderTest extends TestCase
 
         $result = app(ContactFinder::class)->find('acme.test');
 
-        $this->assertNull($result->missing);
+        $this->assertTrue($result->site->readable());
         $this->assertSame(['sales@acme.test', 'anna@acme.test'], array_map(static fn (SiteEmail $e): string => $e->email, $result->emails));
         $this->assertSame('https://acme.test/contact', $result->emails[0]->pageUrl);
         $this->assertSame(['acme.test'], $this->mail->asked, 'one lookup per domain');
@@ -81,7 +81,7 @@ class ContactFinderTest extends TestCase
         $result = app(ContactFinder::class)->find('acme.test');
 
         $this->assertSame([], $result->emails);
-        $this->assertSame(FinderResult::NO_EMAIL, $result->missing);
+        $this->assertTrue($result->site->readable());
     }
 
     public function test_each_domain_is_checked_on_its_own(): void
@@ -99,16 +99,20 @@ class ContactFinderTest extends TestCase
         $this->mailDomains(['acme.test']);
         $this->site('<p>careers@acme.test, founder@gmail.com</p>');
 
-        $this->assertSame(FinderResult::NO_EMAIL, app(ContactFinder::class)->find('acme.test')->missing);
+        $result = app(ContactFinder::class)->find('acme.test');
+        $this->assertTrue($result->site->readable());
+        $this->assertSame([], $result->emails);
         $this->assertSame([], $this->mail->asked);
     }
 
-    public function test_no_usable_site_is_no_site(): void
+    public function test_no_usable_site_is_named_and_not_searched(): void
     {
         $this->mailDomains(['acme.test']);
         Http::fake(['*' => Http::response('', 404)]);
 
-        $this->assertSame(FinderResult::NO_SITE, app(ContactFinder::class)->find('acme.test')->missing);
+        $result = app(ContactFinder::class)->find('acme.test');
+        $this->assertSame(PageStatus::NotFound, $result->site->status);
+        $this->assertSame([], $result->emails);
     }
 
     public function test_an_unreachable_site_is_not_decided(): void

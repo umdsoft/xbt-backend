@@ -10,6 +10,7 @@ use App\Domains\Advisor\Outreach\Models\Contact;
 use App\Domains\Advisor\Outreach\Services\AuditLogger;
 use App\Domains\Advisor\Outreach\Services\ContactService;
 use App\Domains\Advisor\Outreach\Services\Pipeline\Canary;
+use App\Domains\Advisor\Outreach\Services\Pipeline\PageStatus;
 use App\Domains\Advisor\Outreach\Services\Pipeline\SiteUnreachable;
 use App\Domains\Advisor\Outreach\Services\StageMachine;
 use App\Domains\Advisor\Outreach\Support\Actor;
@@ -165,8 +166,12 @@ final class ContactsTidy
     private function tidy(Company $company): string
     {
         $result = $this->finder->find((string) $company->domain);
-        if ($result->missing !== null) {
-            return $this->archive($company, $result->missing) ? $result->missing : self::SKIPPED;
+        if ($result->site->status === PageStatus::NoDns) {
+            throw new SiteUnreachable('dns: '.$company->domain.' does not resolve'); // decided like before, for now
+        }
+        $missing = ! $result->site->readable() ? FinderResult::NO_SITE : ($result->emails === [] ? FinderResult::NO_EMAIL : null);
+        if ($missing !== null) {
+            return $this->archive($company, $missing) ? $missing : self::SKIPPED;
         }
         $email = $this->firstUnknown($result->emails);
         if ($email === null) {

@@ -5,11 +5,17 @@ declare(strict_types=1);
 namespace Tests\Feature\Advisor\Outreach\Tidy;
 
 use App\Domains\Advisor\Outreach\Services\Pipeline\HostResolver;
+use App\Domains\Advisor\Outreach\Services\Pipeline\PageStatus;
+use App\Domains\Advisor\Outreach\Services\Pipeline\SiteRead;
 use App\Domains\Advisor\Outreach\Services\Pipeline\SiteUnreachable;
 use App\Domains\Advisor\Outreach\Services\Pipeline\WebsiteReader;
+use GuzzleHttp\Exception\RequestException as TransferFailed;
+use GuzzleHttp\Promise\Create;
 use GuzzleHttp\Promise\PromiseInterface;
+use GuzzleHttp\Psr7\Response as PsrResponse;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Psr\Http\Message\RequestInterface;
 use Tests\TestCase;
 
 /** Brief 2026-09-30 §2: the home page and up to two contact pages, raw, under the same read rules. */
@@ -34,12 +40,15 @@ class ContactPagesTest extends TestCase
         return Http::response('<html><body>'.$body.'</body></html>', 200, ['Content-Type' => 'text/html']);
     }
 
-    /** @return array<int, string>|null the URLs read */
-    private function urls(string $domain = 'acme.test'): ?array
+    private function read(string $domain = 'acme.test'): SiteRead
     {
-        $pages = app(WebsiteReader::class)->contactPages($domain);
+        return app(WebsiteReader::class)->contactPages($domain);
+    }
 
-        return $pages === null ? null : array_column($pages, 'url');
+    /** @return array<int, string> the URLs read */
+    private function urls(string $domain = 'acme.test'): array
+    {
+        return array_column($this->read($domain)->pages, 'url');
     }
 
     public function test_contact_like_links_come_first_then_about_at_most_two(): void
@@ -91,15 +100,143 @@ class ContactPagesTest extends TestCase
         Http::assertSentCount(1);
     }
 
-    public function test_the_raw_html_is_kept_and_a_page_without_text_still_counts(): void
+    public function test_a_readable_home_page_is_ok_and_its_raw_html_is_kept(): void
     {
         $this->resolveTo('93.184.216.34');
-        $home = '<html><body><script>var mail="info@acme.test";</script><a href="mailto:info@acme.test"></a></body></html>';
+        $home = '<html><body><script>var mail="info@acme.test";</script><p>'.str_repeat('Acme builds payment apps. ', 12).'</p></body></html>';
         Http::fake(['https://acme.test/' => Http::response($home, 200, ['Content-Type' => 'text/html'])]);
 
-        $pages = app(WebsiteReader::class)->contactPages('acme.test');
+        $read = $this->read();
 
-        $this->assertSame([['url' => 'https://acme.test/', 'html' => $home]], $pages);
+        $this->assertSame(PageStatus::Ok, $read->status);
+        $this->assertSame([['url' => 'https://acme.test/', 'html' => $home]], $read->pages);
+    }
+
+    public function test_a_home_page_with_little_text_is_thin_but_still_searched(): void
+    {
+        $this->resolveTo('93.184.216.34');
+        $home = '<html><body><a href="mailto:info@acme.test"></a><div id="app"></div></body></html>';
+        Http::fake(['https://acme.test/' => Http::response($home, 200, ['Content-Type' => 'text/html'])]);
+
+        $read = $this->read();
+
+        $this->assertSame(PageStatus::Thin, $read->status);
+        $this->assertSame($home, $read->pages[0]['html']);
+    }
+
+    public function test_an_oversized_home_page_is_read_up_to_the_cap(): void
+    {
+        $this->resolveTo('93.184.216.34');
+        $body = '<html><body><a href="mailto:info@acme.test">Mail</a><p>'.str_repeat('Acme builds payment apps. ', 12).'</p><!--'
+            .str_repeat('x', WebsiteReader::MAX_BYTES).'--><p>LATE</p></body></html>';
+        Http::fake(['https://acme.test/' => Http::response($body, 200, ['Content-Type' => 'text/html', 'Content-Length' => (string) strlen($body)])]);
+
+        $read = $this->read();
+
+        $this->assertSame(PageStatus::TooLarge, $read->status);
+        $this->assertSame(WebsiteReader::MAX_BYTES, strlen($read->pages[0]['html']));
+        $this->assertStringContainsString('mailto:info@acme.test', $read->pages[0]['html']);
+        $this->assertStringNotContainsString('LATE', $read->pages[0]['html']);
+        // The pipeline's text read still refuses it: the cap is not weakened there.
+        $this->assertNull(app(WebsiteReader::class)->read('acme.test'));
+    }
+
+    public function test_an_oversized_download_stops_at_the_cap_on_the_real_transport(): void
+    {
+        $this->resolveTo('93.184.216.34');
+        $chunks = 0;
+        $body = '<p>'.str_repeat('Acme builds payment apps. ', 12).'</p><!--'.str_repeat('x', 3_000_000).'-->';
+        $curl = function (RequestInterface $request, array $options) use ($body, &$chunks): PromiseInterface {
+            $response = new PsrResponse(200, ['Content-Type' => 'text/html', 'Content-Length' => (string) strlen($body)], $options['sink']);
+            $options['on_headers']($response); // throws ResponseTooLarge if the declared size were refused
+            foreach (str_split($body, 65536) as $chunk) {
+                $chunks++;
+                if ($options['sink']->write($chunk) !== strlen($chunk)) {
+                    return Create::rejectionFor(new TransferFailed('cURL error 23', $request, $response, null, ['errno' => CURLE_WRITE_ERROR]));
+                }
+            }
+
+            return Create::promiseFor($response);
+        };
+
+        $read = (new WebsiteReader(app(HostResolver::class), $curl))->contactPages('acme.test');
+
+        $this->assertSame(PageStatus::TooLarge, $read->status);
+        $this->assertSame((int) ceil(WebsiteReader::MAX_BYTES / 65536), $chunks, 'the download stops at 800 KB');
+    }
+
+    public function test_refusals_by_the_far_side_are_named(): void
+    {
+        $this->resolveTo('93.184.216.34');
+        $cases = [
+            401 => PageStatus::Blocked, 403 => PageStatus::Blocked, 429 => PageStatus::Blocked, 451 => PageStatus::Blocked,
+            404 => PageStatus::NotFound, 410 => PageStatus::NotFound, 400 => PageStatus::Refused,
+        ];
+        // codeNNN.test answers HTTP NNN, on the apex and on www.
+        Http::fake(fn (Request $r) => Http::response('', (int) preg_replace('~\D~', '', (string) parse_url($r->url(), PHP_URL_HOST))));
+        foreach ($cases as $code => $status) {
+            $read = $this->read('code'.$code.'.test');
+
+            $this->assertSame($status, $read->status, (string) $code);
+            $this->assertSame($code, $read->httpStatus, (string) $code);
+            $this->assertSame([], $read->pages);
+        }
+    }
+
+    public function test_a_page_that_is_not_html_is_named(): void
+    {
+        $this->resolveTo('93.184.216.34');
+        Http::fake(['*' => Http::response('%PDF', 200, ['Content-Type' => 'application/pdf'])]);
+
+        $this->assertSame(PageStatus::NotHtml, $this->read()->status);
+    }
+
+    public function test_a_home_page_that_moved_to_another_domain_names_the_new_host(): void
+    {
+        $this->resolveTo('93.184.216.34');
+        Http::fake([
+            'https://acme.test/' => Http::response('', 301, ['Location' => 'https://acme-group.example/en/']),
+            'https://www.acme.test/' => Http::response('', 301, ['Location' => 'https://acme-group.example/']),
+        ]);
+
+        $read = $this->read();
+
+        $this->assertSame(PageStatus::MovedOffSite, $read->status);
+        $this->assertSame('acme-group.example', $read->movedTo);
+        Http::assertNotSent(fn (Request $r): bool => str_contains($r->url(), 'acme-group.example'));
+    }
+
+    public function test_a_domain_that_does_not_resolve_is_no_dns_not_unreachable(): void
+    {
+        $this->resolveTo();
+        Http::fake();
+
+        $this->assertSame(PageStatus::NoDns, $this->read()->status);
+        Http::assertNothingSent();
+    }
+
+    public function test_the_far_side_answering_on_either_start_wins_over_a_missing_www(): void
+    {
+        $this->app->instance(HostResolver::class, new class extends HostResolver
+        {
+            public function resolve(string $host): array
+            {
+                return str_starts_with($host, 'www.') ? [] : ['93.184.216.34'];
+            }
+        });
+        Http::fake(['*' => Http::response('', 403)]);
+
+        $this->assertSame(PageStatus::Blocked, $this->read()->status);
+    }
+
+    public function test_our_own_rules_refusing_a_site_is_refused(): void
+    {
+        $this->resolveTo('10.0.0.5');
+        Http::fake();
+
+        $this->assertSame(PageStatus::Refused, $this->read()->status);
+        $this->assertSame(PageStatus::Refused, $this->read('https://acme.test/')->status);
+        Http::assertNothingSent();
     }
 
     public function test_a_contact_page_that_fails_is_left_out(): void
@@ -108,7 +245,7 @@ class ContactPagesTest extends TestCase
         Http::fake([
             'https://acme.test/' => $this->page('<a href="/contact">Contact</a><a href="/impressum">Impressum</a>'),
             'https://acme.test/contact' => Http::failedConnection('cURL error 28: Operation timed out'),
-            'https://acme.test/impressum' => Http::response('', 503),
+            'https://acme.test/impressum' => Http::response('', 403),
         ]);
 
         $this->assertSame(['https://acme.test/'], $this->urls());
@@ -131,25 +268,12 @@ class ContactPagesTest extends TestCase
         Http::assertSentCount(1);
     }
 
-    public function test_private_addresses_invalid_domains_and_dead_sites_give_null(): void
-    {
-        $this->resolveTo('10.0.0.5');
-        Http::fake(['*' => Http::response('', 404)]);
-        $this->assertNull($this->urls());
-        Http::assertNothingSent();
-
-        $this->assertNull($this->urls('https://acme.test/'));
-
-        $this->resolveTo('93.184.216.34');
-        $this->assertNull($this->urls()); // 404 on the apex and on www: the site has no page for us
-    }
-
     public function test_a_network_failure_on_both_starts_is_unreachable(): void
     {
         $this->resolveTo('93.184.216.34');
         Http::fake(['*' => Http::failedConnection('cURL error 7: Failed to connect')]);
 
         $this->expectException(SiteUnreachable::class);
-        app(WebsiteReader::class)->contactPages('acme.test');
+        $this->read();
     }
 }

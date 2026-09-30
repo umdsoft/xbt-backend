@@ -103,8 +103,8 @@ final class WebsiteReader
             return null;
         }
         $deadline = Carbon::now()->getTimestampMs() + self::DEADLINE * 1000;
-        $home = $this->home($domain, $deadline);
-        if ($home === null) {
+        $home = $this->home($domain, $deadline, forContacts: false);
+        if ($home instanceof SiteRead) {
             return null;
         }
         $text = $this->text($home['html']);
@@ -119,66 +119,82 @@ final class WebsiteReader
 
     /**
      * The raw HTML of the home page and of up to CONTACT_PAGES contact pages it links to, for the email search
-     * (ContactFinder). Contact-like links (CONTACT_LINK, in the path or the link text) come first, about links
-     * (ABOUT_LINK) fill the rest. Same rules and one DEADLINE as read(); a contact page that cannot be read is
-     * left out. A home page without text still counts: an address may be all it has.
-     *
-     * @return array<int, array{url: string, html: string}>|null null = no usable website (a content outcome)
+     * (ContactFinder), and why the site could not be read when it could not. Contact-like links (CONTACT_LINK, in
+     * the path or the link text) come first, about links (ABOUT_LINK) fill the rest. Same rules and one DEADLINE
+     * as read(), with one difference: a page larger than MAX_BYTES is not refused but read up to MAX_BYTES (the
+     * download still stops at the cap), since an address is usually near the top. A contact page that cannot be
+     * read is left out. A home page without text still comes back (Thin): an address may be all it has.
      *
      * @throws SiteUnreachable a network failure on both starts
      */
-    public function contactPages(string $domain): ?array
+    public function contactPages(string $domain): SiteRead
     {
         $domain = strtolower(trim($domain));
         if (! self::isDomain($domain)) {
-            return null;
+            return SiteRead::refused(PageStatus::Refused);
         }
         $deadline = Carbon::now()->getTimestampMs() + self::DEADLINE * 1000;
-        $home = $this->home($domain, $deadline);
-        if ($home === null) {
-            return null;
+        $home = $this->home($domain, $deadline, forContacts: true);
+        if ($home instanceof SiteRead) {
+            return $home;
         }
-        $pages = [$home];
+        $pages = [['url' => $home['url'], 'html' => $home['html']]];
         foreach ($this->contactUrls($home['html'], $home['url'], $domain) as $url) {
-            if (($page = $this->optionalPage($url, $domain, $deadline)) !== null) {
+            if (($page = $this->optionalPage($url, $domain, $deadline, keepCapped: true)) !== null) {
                 $pages[] = $page;
             }
         }
+        $status = match (true) {
+            $home['capped'] => PageStatus::TooLarge,
+            mb_strlen($this->text($home['html'])) < self::MIN_TEXT => PageStatus::Thin,
+            default => PageStatus::Ok,
+        };
 
-        return $pages;
+        return SiteRead::pages($status, $pages);
     }
 
     /**
-     * The home page: https on the domain, then on www. A network failure on both is SiteUnreachable; an answer
-     * on either that is no page (4xx, not HTML, refused by the rules) is null.
+     * The home page: https on the domain, then on www. A page on either wins. Otherwise an answer of the far side
+     * (4xx, not HTML, an off-site redirect, a rules refusal; the apex's first) is the outcome; then a network failure
+     * on both is SiteUnreachable. For the contact search, a host that resolves on neither start is NoDns; for
+     * read() it stays a SiteUnreachable, as before.
      *
-     * @return array{url: string, html: string}|null
+     * @return array{url: string, html: string, capped: bool}|SiteRead
      *
      * @throws SiteUnreachable
      */
-    private function home(string $domain, int $deadline): ?array
+    private function home(string $domain, int $deadline, bool $forContacts): array|SiteRead
     {
+        $refusal = null;
         $unreachable = null;
-        $answered = false;
         foreach (["https://{$domain}/", "https://www.{$domain}/"] as $start) {
             try {
-                $home = $this->fetch($start, $domain, $deadline);
+                $home = $this->fetch($start, $domain, $deadline, keepCapped: $forContacts);
+            } catch (HostNotFound $e) {
+                if (! $forContacts) {
+                    $unreachable ??= $e;
+                }
+
+                continue;
             } catch (SiteUnreachable $e) {
                 $unreachable ??= $e; // the apex failure is the reason; many sites have no www record at all
 
                 continue;
             }
-            if ($home !== null) {
+            if (is_array($home)) {
                 return $home;
             }
-            $answered = true;
+            $refusal ??= $home;
         }
 
-        if ($unreachable !== null && ! $answered) {
+        if ($refusal !== null) {
+            return $refusal;
+        }
+        if ($unreachable !== null) {
             throw $unreachable;
         }
 
-        return null;
+        return SiteRead::refused(PageStatus::NoDns); // only for the contact search: neither host resolves
     }
 
     /** A bare lowercase hostname: no scheme, path, port or userinfo. */
@@ -235,64 +251,74 @@ final class WebsiteReader
      *
      * @return array{url: string, html: string}|null
      */
-    private function optionalPage(string $url, string $domain, int $deadline): ?array
+    private function optionalPage(string $url, string $domain, int $deadline, bool $keepCapped = false): ?array
     {
         try {
-            return $this->fetch($url, $domain, $deadline);
+            $page = $this->fetch($url, $domain, $deadline, $keepCapped);
         } catch (SiteUnreachable) {
             return null;
         }
+
+        return is_array($page) ? ['url' => $page['url'], 'html' => $page['html']] : null;
     }
 
     /**
-     * @return array{url: string, html: string}|null
+     * @param  bool  $keepCapped  read a page larger than MAX_BYTES up to MAX_BYTES instead of refusing it
+     * @return array{url: string, html: string, capped: bool}|SiteRead a page, or why there is none
      *
      * @throws SiteUnreachable
      */
-    private function fetch(string $url, string $domain, int $deadline): ?array
+    private function fetch(string $url, string $domain, int $deadline, bool $keepCapped = false): array|SiteRead
     {
         for ($hop = 0; $hop <= self::MAX_REDIRECTS; $hop++) {
             $target = $this->target($url, $domain);
-            $response = $target === null ? null : $this->request($target, $deadline);
-            if ($response === null) {
-                return null;
+            if ($target instanceof SiteRead) {
+                return $target;
+            }
+            $response = $this->request($target, $deadline, $keepCapped);
+            if ($response instanceof SiteRead) {
+                return $response;
             }
             if ($response->serverError()) {
                 throw new SiteUnreachable("HTTP {$response->status()} from {$target['host']}");
             }
             if (! $response->redirect()) {
-                return $this->page($response, $target['url']);
+                return $this->page($response, $target['url'], $keepCapped);
             }
             $location = trim((string) $response->header('Location'));
             if ($location === '') {
-                return null;
+                return SiteRead::refused(PageStatus::Refused, $response->status());
             }
             $url = $this->absolute($location, $target['url']);
         }
 
-        return null;
+        return SiteRead::refused(PageStatus::Refused); // more redirects than MAX_REDIRECTS
     }
 
     /**
      * What to request: the URL rebuilt from its checked parts (so the request
-     * goes exactly where the checks looked) and the public IP to pin.
+     * goes exactly where the checks looked) and the public IP to pin. A valid
+     * host outside the site is MovedOffSite (named, never requested).
      *
-     * @return array{url: string, host: string, port: int, ip: string}|null
+     * @return array{url: string, host: string, port: int, ip: string}|SiteRead
      *
-     * @throws SiteUnreachable the host does not resolve
+     * @throws HostNotFound the host does not resolve
      */
-    private function target(string $url, string $domain): ?array
+    private function target(string $url, string $domain): array|SiteRead
     {
         $parts = parse_url($url) ?: [];
         $scheme = strtolower((string) ($parts['scheme'] ?? ''));
         $host = strtolower((string) ($parts['host'] ?? ''));
         $port = self::DEFAULT_PORTS[$scheme] ?? null;
-        if ($port === null || ! $this->sameSite($host, $domain) || (int) ($parts['port'] ?? $port) !== $port) {
-            return null;
+        if ($port === null || (int) ($parts['port'] ?? $port) !== $port || ! self::isDomain($host)) {
+            return SiteRead::refused(PageStatus::Refused);
+        }
+        if (! $this->sameSite($host, $domain)) {
+            return SiteRead::refused(PageStatus::MovedOffSite, movedTo: $host);
         }
         $ip = $this->publicIp($host);
         if ($ip === null) {
-            return null;
+            return SiteRead::refused(PageStatus::Refused);
         }
         $query = isset($parts['query']) ? '?'.$parts['query'] : '';
 
@@ -301,11 +327,12 @@ final class WebsiteReader
 
     /**
      * @param  array{url: string, host: string, port: int, ip: string}  $target
-     * @return Response|null null = refused by the rules (size cap, pin, malformed URL)
+     * @param  bool  $keepCapped  a declared length above MAX_BYTES is downloaded up to the cap instead of refused
+     * @return Response|SiteRead a SiteRead = refused (size cap, a 4xx the client raised, pin, malformed URL)
      *
      * @throws SiteUnreachable
      */
-    private function request(array $target, int $deadline): ?Response
+    private function request(array $target, int $deadline, bool $keepCapped = false): Response|SiteRead
     {
         $left = ($deadline - Carbon::now()->getTimestampMs()) / 1000;
         if ($left <= 0) {
@@ -320,8 +347,9 @@ final class WebsiteReader
                     'allow_redirects' => false,
                     'proxy' => '',
                     'curl' => [CURLOPT_RESOLVE => ["{$target['host']}:{$target['port']}:{$pin}"]],
-                    'on_headers' => static function (MessageInterface $headers): void {
-                        if (self::declaredTooLarge($headers)) {
+                    'on_headers' => static function (MessageInterface $headers) use ($keepCapped): void {
+                        // Kept or not, the CappedSink never takes more than MAX_BYTES.
+                        if (! $keepCapped && self::declaredTooLarge($headers)) {
                             throw new ResponseTooLarge('response too large');
                         }
                     },
@@ -336,16 +364,18 @@ final class WebsiteReader
                 ->get($target['url']);
         } catch (ConnectionException|RequestException $e) {
             // cURL and the client wrap our own size refusal as a transfer error: that one is not the network.
-            if (self::causedBy($e, ResponseTooLarge::class)
-                || ($e instanceof RequestException && ! $e->response->serverError())) {
-                return null;
+            if (self::causedBy($e, ResponseTooLarge::class)) {
+                return SiteRead::refused(PageStatus::TooLarge);
+            }
+            if ($e instanceof RequestException && ! $e->response->serverError()) {
+                return SiteRead::refused(PageStatus::forHttp($e->response->status()), $e->response->status());
             }
             throw new SiteUnreachable('connect: '.mb_substr($e->getMessage(), 0, 150), previous: $e);
         } catch (RuntimeException|MalformedUriException) {
-            return null;
+            return SiteRead::refused(PageStatus::Refused);
         }
 
-        return self::pinHeld($connected, $target['ip']) ? $response : null;
+        return self::pinHeld($connected, $target['ip']) ? $response : SiteRead::refused(PageStatus::Refused);
     }
 
     /** @param  class-string<Throwable>  $class */
@@ -360,19 +390,27 @@ final class WebsiteReader
         return false;
     }
 
-    /** @return array{url: string, html: string}|null */
-    private function page(Response $response, string $url): ?array
+    /**
+     * @param  bool  $keepCapped  a page above MAX_BYTES is kept (its first MAX_BYTES) instead of refused
+     * @return array{url: string, html: string, capped: bool}|SiteRead capped = only the first MAX_BYTES were read
+     */
+    private function page(Response $response, string $url, bool $keepCapped = false): array|SiteRead
     {
         $message = $response->toPsrResponse();
-        if (! $response->successful() || self::declaredTooLarge($message)) {
-            return null;
+        if (! $response->successful()) {
+            return SiteRead::refused(PageStatus::forHttp($response->status()), $response->status());
+        }
+        $declaredTooLarge = self::declaredTooLarge($message);
+        if ($declaredTooLarge && ! $keepCapped) {
+            return SiteRead::refused(PageStatus::TooLarge);
         }
         $type = strtolower($message->getHeaderLine('Content-Type'));
         if ($type !== '' && ! str_contains($type, 'html')) {
-            return null;
+            return SiteRead::refused(PageStatus::NotHtml);
         }
+        $html = self::readCapped($message->getBody());
 
-        return ['url' => $url, 'html' => self::readCapped($message->getBody())];
+        return ['url' => $url, 'html' => $html, 'capped' => $declaredTooLarge || strlen($html) >= self::MAX_BYTES];
     }
 
     /** Checked on the headers (before any body) and again on the response. */
@@ -434,12 +472,12 @@ final class WebsiteReader
         return $host === $domain || str_ends_with($host, '.'.$domain);
     }
 
-    /** @throws SiteUnreachable the host does not resolve (a DNS failure may pass) */
+    /** @throws HostNotFound the host does not resolve (a DNS failure reads the same) */
     private function publicIp(string $host): ?string
     {
         $ips = $this->resolver->resolve($host);
         if ($ips === []) {
-            throw new SiteUnreachable("dns: {$host} does not resolve");
+            throw new HostNotFound("dns: {$host} does not resolve");
         }
         foreach ($ips as $ip) {
             if (! self::isPublic($ip)) {
