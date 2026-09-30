@@ -32,13 +32,14 @@ use Throwable;
  *  - An address found (ContactFinder) is recorded as a "<Mailbox> team" contact with a verified email; the lead stays
  *    found and the pipeline's verify step takes it on. The page it came from is in the audit (contact.found_on_site).
  *  - Only a site that was looked at can be "nothing found": a readable site without an address the CRM may record is
- *    no_email_on_site; 404/410, not HTML, a thin page without an address, a rules refusal, or a name that does not
- *    resolve is no_site; a home page redirecting to another domain is site_moved (target host audited).
- *  - "Could not look" (unreachable, or blocked with 401/403/429/451) is not decided on one night: each night is
- *    audited (company.tidy_unread) and the lead is archived only on its UNREAD_NIGHTS-th such night since its last
- *    stage change, as site_unreachable or site_blocked after the cause of that night.
- *  - UnreadStreak guards against a cause on our side (network, DNS, a CDN refusing us): it holds such leads and stops
- *    the run before they are written.
+ *    no_email_on_site; 404/410, not HTML, a thin page without an address or a rules refusal is no_site; a home page
+ *    redirecting to another domain is site_moved (target host audited).
+ *  - "Could not look" (unreachable, blocked with 401/403/429/451, a name that does not resolve, a host on non-public
+ *    addresses only) is not decided on one night: each night is audited (company.tidy_unread) and the lead is
+ *    archived only on its UNREAD_NIGHTS-th such night since its last stage change, as site_unreachable, site_blocked
+ *    or no_dns after the cause of that night.
+ *  - UnreadStreak guards against a cause on our side (network, DNS, a CDN refusing us): it holds such leads, writes
+ *    them only on evidence that came after them, and stops the run before a streak is written.
  *  - Every archive is audited twice: company.stage_changed (StageMachine, the reason) and company.tidy_archived (the
  *    reason and its precise cause: status, HTTP status, target host, nights), which `--reopen-since` undoes by.
  *  - A lead whose address cannot be recorded, or that changed during the run, is skipped; a person decides.
@@ -66,12 +67,16 @@ final class ContactsTidy
 
     public const SITE_BLOCKED = 'site_blocked';
 
+    public const NO_DNS = 'no_dns';
+
     /** Outcomes of one lead besides the archive reasons. */
     public const EMAIL = 'email';
 
     public const UNREACHABLE = 'unreachable';
 
     public const BLOCKED = 'blocked';
+
+    public const NO_DNS_WAITING = 'no_dns_waiting';
 
     public const SKIPPED = 'skipped';
 
@@ -129,7 +134,9 @@ final class ContactsTidy
      */
     public function run(int $batch, Carbon $until): TidySummary
     {
-        $outcomes = [self::EMAIL, ...TidySummary::ARCHIVE_REASONS, self::UNREACHABLE, self::BLOCKED, self::SKIPPED, self::FAILED];
+        $outcomes = [
+            self::EMAIL, ...TidySummary::ARCHIVE_REASONS, self::UNREACHABLE, self::BLOCKED, self::NO_DNS_WAITING, self::SKIPPED, self::FAILED,
+        ];
         $counts = array_fill_keys($outcomes, 0);
         $streak = new UnreadStreak($this->writeUnread(...), $this->canary->answers(...));
         $stopped = null;
@@ -168,6 +175,7 @@ final class ContactsTidy
             array_intersect_key($counts, array_flip(TidySummary::ARCHIVE_REASONS)),
             $counts[self::UNREACHABLE],
             $counts[self::BLOCKED],
+            $counts[self::NO_DNS_WAITING],
             $counts[self::SKIPPED],
             $counts[self::FAILED],
             $stopped,
@@ -178,9 +186,9 @@ final class ContactsTidy
     private function tidyOne(Company $company, UnreadStreak $streak): array
     {
         try {
-            $outcome = $this->tidy($company);
+            [$outcome, $answered] = $this->tidy($company);
         } catch (SiteUnreachable $e) {
-            $outcome = new Unread(Unread::UNREACHABLE, ['error' => mb_substr($e->getMessage(), 0, self::AUDIT_TEXT)]);
+            [$outcome, $answered] = [new Unread(Unread::UNREACHABLE, ['error' => mb_substr($e->getMessage(), 0, self::AUDIT_TEXT)]), false];
         } catch (Throwable $e) {
             report($e); // one bad lead (a bug, a DB error) must not stop the run
 
@@ -190,26 +198,29 @@ final class ContactsTidy
             return $streak->failed($company, $outcome);
         }
 
-        return [$outcome, ...$streak->answered()]; // the site answered: the network works and does not refuse us
+        // Only a site whose server answered us shows our network and DNS work (not a refusal that made no request).
+        return $answered ? [$outcome, ...$streak->answered()] : [$outcome];
     }
 
     /**
-     * @return string|Unread an outcome (EMAIL, SKIPPED or an archive reason), or a site not looked at tonight
+     * @return array{0: string|Unread, 1: bool} an outcome (EMAIL, SKIPPED or an archive reason) or a site not looked
+     *                                          at tonight, and whether the site's server answered us over HTTP
      *
      * @throws SiteUnreachable
      */
-    private function tidy(Company $company): string|Unread
+    private function tidy(Company $company): array
     {
         $result = $this->finder->find((string) $company->domain);
         $site = $result->site;
 
-        return match (true) {
+        return [match (true) {
             $site->status === PageStatus::NoDns => new Unread(Unread::NO_DNS, $site->details()),
+            $site->status === PageStatus::NonPublic => new Unread(Unread::NON_PUBLIC, $site->details()),
             $site->status === PageStatus::Blocked => new Unread(Unread::BLOCKED, $site->details()),
             $site->status === PageStatus::MovedOffSite => $this->archive($company, self::SITE_MOVED, $site->details()),
             ! $site->readable() => $this->archive($company, self::NO_SITE, $site->details()),
             default => $this->decide($company, $result),
-        };
+        }, $site->answered()];
     }
 
     /** A site that was read: record its best new address, or archive the lead when it shows none. */
@@ -313,9 +324,7 @@ final class ContactsTidy
     private function writeUnread(Company $company, Unread $unread): string
     {
         try {
-            return $unread->kind === Unread::NO_DNS
-                ? $this->archive($company, self::NO_SITE, $unread->details)
-                : $this->night($company, $unread);
+            return $this->night($company, $unread);
         } catch (Throwable $e) {
             report($e);
 
@@ -326,7 +335,8 @@ final class ContactsTidy
     /**
      * One night the site could not be looked at; the UNREAD_NIGHTS-th since the lead's last stage change archives it.
      *
-     * @return string UNREACHABLE | BLOCKED (waits for another night) | SITE_UNREACHABLE | SITE_BLOCKED | SKIPPED
+     * @return string the waiting outcome (Unread::waiting()), an archive reason (SITE_UNREACHABLE, SITE_BLOCKED, NO_DNS)
+     *                or SKIPPED
      */
     private function night(Company $company, Unread $unread): string
     {
@@ -339,12 +349,15 @@ final class ContactsTidy
                 $this->audit->log(Actor::system(), self::UNREAD_AUDIT, 'company', $locked->id, [
                     'night' => Carbon::now()->setTimezone(self::TIMEZONE)->toDateString(), 'cause' => $unread->kind,
                 ] + $unread->details);
-                $blocked = $unread->kind === Unread::BLOCKED;
                 $nights = $this->unreadNights($locked);
                 if ($nights < self::UNREAD_NIGHTS) {
-                    return $blocked ? self::BLOCKED : self::UNREACHABLE;
+                    return $unread->waiting();
                 }
-                $reason = $blocked ? self::SITE_BLOCKED : self::SITE_UNREACHABLE;
+                $reason = match ($unread->kind) {
+                    Unread::BLOCKED => self::SITE_BLOCKED,
+                    Unread::NO_DNS => self::NO_DNS,
+                    default => self::SITE_UNREACHABLE, // unreachable, or a non-public address
+                };
                 $this->archiveLocked($locked, $reason, ['nights' => $nights] + $unread->details);
 
                 return $reason;

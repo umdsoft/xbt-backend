@@ -79,7 +79,7 @@ class ContactsTidyCommandTest extends OutreachTestCase
         Log::spy();
 
         $this->artisan('outreach:contacts-tidy')
-            ->expectsOutputToContain('emails found 0; archived 1 (no_email_on_site 0, no_site 1, site_moved 0, site_unreachable 0, site_blocked 0); unreachable 0; blocked 0; skipped 0; failed 0; stopped: no')
+            ->expectsOutputToContain('emails found 0; archived 1 (no_email_on_site 0, no_site 1, site_moved 0, site_unreachable 0, site_blocked 0, no_dns 0); unreachable 0; blocked 0; no dns 0; skipped 0; failed 0; stopped: no')
             ->assertSuccessful();
 
         $this->assertSame(Stage::CLOSED_NO_CONTACT, $lead->fresh()->stage);
