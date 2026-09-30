@@ -63,6 +63,19 @@ final class WebsiteReader
 
     private const ABOUT = '~/(about|about-us|company|uber-uns|ueber-uns|o-nas|o-kompanii|hakkimizda|haqqimizda)(/|\.|$)~iu';
 
+    /** Contact pages read for the email search, besides the home page. */
+    public const CONTACT_PAGES = 2;
+
+    /**
+     * Contact-like links for contactPages(), matched on linkSlug() of the path and query or of the link text
+     * (contact, contacts, contact-us, kontakt, kontakte, kontakty, iletisim, iletişim, bize-ulasin, impressum,
+     * imprint, legal-notice).
+     */
+    private const CONTACT_LINK = '~(?:^|[^a-z0-9])(?:contacts?|kontakt[ey]?|iletisim|bize-ulasin|impressum|imprint|legal-notice)(?:[^a-z0-9]|$)~';
+
+    /** About links (about, about-us): read when fewer contact-like links are found. */
+    private const ABOUT_LINK = '~(?:^|[^a-z0-9])about(?:[^a-z0-9]|$)~';
+
     /** IPv4 ranges refused on top of filter_var's flags (multicast included). */
     private const EXTRA_BLOCKED_V4 = ['100.64.0.0/10', '198.18.0.0/15', '192.0.0.0/24', '224.0.0.0/4'];
 
@@ -90,9 +103,63 @@ final class WebsiteReader
             return null;
         }
         $deadline = Carbon::now()->getTimestampMs() + self::DEADLINE * 1000;
+        $home = $this->home($domain, $deadline);
+        if ($home === null) {
+            return null;
+        }
+        $text = $this->text($home['html']);
+        $about = $this->aboutUrl($home['html'], $home['url'], $domain);
+        if ($about !== null && ($page = $this->optionalPage($about, $domain, $deadline)) !== null) {
+            $text = trim($text.' '.$this->text($page['html']));
+        }
+        $text = mb_substr($text, 0, self::TEXT_CHARS);
+
+        return $text !== '' && mb_strlen($text) >= $minText ? ['url' => $home['url'], 'text' => $text] : null;
+    }
+
+    /**
+     * The raw HTML of the home page and of up to CONTACT_PAGES contact pages it links to, for the email search
+     * (ContactFinder). Contact-like links (CONTACT_LINK, in the path or the link text) come first, about links
+     * (ABOUT_LINK) fill the rest. Same rules and one DEADLINE as read(); a contact page that cannot be read is
+     * left out. A home page without text still counts: an address may be all it has.
+     *
+     * @return array<int, array{url: string, html: string}>|null null = no usable website (a content outcome)
+     *
+     * @throws SiteUnreachable a network failure on both starts
+     */
+    public function contactPages(string $domain): ?array
+    {
+        $domain = strtolower(trim($domain));
+        if (! self::isDomain($domain)) {
+            return null;
+        }
+        $deadline = Carbon::now()->getTimestampMs() + self::DEADLINE * 1000;
+        $home = $this->home($domain, $deadline);
+        if ($home === null) {
+            return null;
+        }
+        $pages = [$home];
+        foreach ($this->contactUrls($home['html'], $home['url'], $domain) as $url) {
+            if (($page = $this->optionalPage($url, $domain, $deadline)) !== null) {
+                $pages[] = $page;
+            }
+        }
+
+        return $pages;
+    }
+
+    /**
+     * The home page: https on the domain, then on www. A network failure on both is SiteUnreachable; an answer
+     * on either that is no page (4xx, not HTML, refused by the rules) is null.
+     *
+     * @return array{url: string, html: string}|null
+     *
+     * @throws SiteUnreachable
+     */
+    private function home(string $domain, int $deadline): ?array
+    {
         $unreachable = null;
         $answered = false;
-
         foreach (["https://{$domain}/", "https://www.{$domain}/"] as $start) {
             try {
                 $home = $this->fetch($start, $domain, $deadline);
@@ -101,19 +168,10 @@ final class WebsiteReader
 
                 continue;
             }
-            if ($home === null) {
-                $answered = true;
-
-                continue;
+            if ($home !== null) {
+                return $home;
             }
-            $text = $this->text($home['html']);
-            $about = $this->aboutUrl($home['html'], $home['url'], $domain);
-            if ($about !== null && ($page = $this->aboutPage($about, $domain, $deadline)) !== null) {
-                $text = trim($text.' '.$this->text($page['html']));
-            }
-            $text = mb_substr($text, 0, self::TEXT_CHARS);
-
-            return $text !== '' && mb_strlen($text) >= $minText ? ['url' => $home['url'], 'text' => $text] : null;
+            $answered = true;
         }
 
         if ($unreachable !== null && ! $answered) {
@@ -173,11 +231,11 @@ final class WebsiteReader
     }
 
     /**
-     * The about page only adds text: when it cannot be reached, the home page alone is read.
+     * An about or contact page only adds to the home page: when it cannot be reached, it is left out.
      *
      * @return array{url: string, html: string}|null
      */
-    private function aboutPage(string $url, string $domain, int $deadline): ?array
+    private function optionalPage(string $url, string $domain, int $deadline): ?array
     {
         try {
             return $this->fetch($url, $domain, $deadline);
@@ -417,6 +475,53 @@ final class WebsiteReader
         }
 
         return null;
+    }
+
+    /**
+     * Same-site links of the home page to read for the email search: contact-like first, then about, in page
+     * order, at most CONTACT_PAGES, never the home page itself.
+     *
+     * @return array<int, string>
+     */
+    private function contactUrls(string $html, string $base, string $domain): array
+    {
+        if (preg_match_all('~<a\b([^>]*)>(.*?)</a\s*>~is', $html, $links, PREG_SET_ORDER) === false) {
+            return []; // a PCRE limit: the home page alone is searched
+        }
+        $found = [self::CONTACT_LINK => [], self::ABOUT_LINK => []];
+        foreach ($links as [, $attributes, $label]) {
+            if (preg_match('~\bhref\s*=\s*["\']([^"\']*)["\']~i', $attributes, $m) !== 1) {
+                continue;
+            }
+            $href = trim(html_entity_decode($m[1], ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+            if ($href === '' || str_starts_with($href, '#') || preg_match('~^(mailto|tel|javascript|data):~i', $href) === 1) {
+                continue;
+            }
+            $url = preg_replace('~#.*$~', '', $this->absolute($href, $base)) ?? '';
+            $parts = parse_url($url) ?: [];
+            if (rtrim($url, '/') === rtrim($base, '/') || ! $this->sameSite(strtolower((string) ($parts['host'] ?? '')), $domain)) {
+                continue;
+            }
+            $where = self::linkSlug(rawurldecode(($parts['path'] ?? '').'?'.($parts['query'] ?? ''))).' '.self::linkSlug(strip_tags($label));
+            foreach (array_keys($found) as $pattern) {
+                if (preg_match($pattern, $where) === 1) {
+                    $found[$pattern][$url] = true;
+
+                    break;
+                }
+            }
+        }
+
+        return array_slice(array_keys($found[self::CONTACT_LINK] + $found[self::ABOUT_LINK]), 0, self::CONTACT_PAGES);
+    }
+
+    /** "İletişim & Bize Ulaşın" → "iletisim-&-bize-ulasin": lowercase, Turkish letters in ASCII, spaces as dashes. */
+    private static function linkSlug(string $text): string
+    {
+        $text = mb_strtolower(html_entity_decode($text, ENT_QUOTES | ENT_HTML5, 'UTF-8'));
+        $text = strtr($text, ["\u{0307}" => '', 'ş' => 's', 'ı' => 'i', 'ç' => 'c', 'ğ' => 'g', 'ö' => 'o', 'ü' => 'u']);
+
+        return preg_replace('~[\s_]+~u', '-', trim($text)) ?? $text;
     }
 
     private function absolute(string $href, string $base): string
