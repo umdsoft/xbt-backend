@@ -36,6 +36,7 @@ final class FactsStep
         private readonly AuditLogger $audit,
         private readonly PipelineHealth $health,
         private readonly LeadFailures $failures,
+        private readonly Canary $canary,
     ) {}
 
     /**
@@ -49,7 +50,7 @@ final class FactsStep
         $outages ??= new NodeOutageCheck($this->node);
         $counts = ['ok' => 0, 'thin' => 0, 'no_site' => 0, 'unreachable' => 0, 'failed' => 0, 'parked' => 0];
         $rejections = new RejectionStreak($this->health);
-        $sites = FailureStreak::sites($this->failures, $this->health, fn (): bool => $this->canaryAnswers());
+        $sites = FailureStreak::sites($this->failures, $this->health, fn (): bool => $this->canary->answers());
         $errors = FailureStreak::errors($this->failures, $this->health, 'facts');
         $leads = $this->queries->inTurn($this->queries->toFacts())->limit($batch)->get();
 
@@ -92,31 +93,6 @@ final class FactsStep
         }
 
         return $counts;
-    }
-
-    /**
-     * Whether the canary site (config outreach.pipeline.canary_domain) answers, through the same reader and rules.
-     * Only a read that returns page text counts (any length: example.com's page is shorter than a company page must
-     * be). A network failure, a content refusal (4xx, not HTML, no text, an SSRF rule) or a malformed setting that
-     * makes no request is not answering: the step then stops and touches no lead. Asked at most once per run.
-     */
-    private function canaryAnswers(): bool
-    {
-        $domain = strtolower(trim((string) config('outreach.pipeline.canary_domain')));
-        if (! WebsiteReader::isDomain($domain)) {
-            Log::warning('outreach.pipeline.canary_invalid', ['canary_domain' => $domain]);
-
-            return false;
-        }
-        try {
-            return $this->reader->read($domain, minText: 1) !== null;
-        } catch (SiteUnreachable) {
-            return false;
-        } catch (Throwable $e) {
-            report($e);
-
-            return false; // unknown: treat it as a common cause and touch no lead
-        }
     }
 
     /**
