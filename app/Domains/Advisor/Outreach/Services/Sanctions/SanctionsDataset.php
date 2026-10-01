@@ -17,11 +17,13 @@ use Throwable;
  *   targets.simple.csv  the last downloaded file,
  *   index.json          the SanctionsIndex built from it,
  *   state.json          version, date and counts of that data and the outcome of the last refresh (for the panel).
- * Files are written as *.part and renamed, so a failed download never replaces good data.
+ * Files are written under unique *.part names and renamed, so a failed download never replaces good data.
  *
- * refresh(): index.json of the collection first (small); the CSV only when its version differs from ours, at most
- * once in MIN_HOURS_BETWEEN_DOWNLOADS, within the size cap, and only if its SHA-1 matches the index's checksum.
- * usable(): the index while its data is at most max_age_days old; none at all is downloaded on demand.
+ * refresh(): index.json of the collection first (small, SanctionsRelease). The index in use of the same version →
+ * `unchanged`. The same version held as CSV but its index missing, unreadable or of an older FORMAT → `rebuilt` from
+ * that CSV. Otherwise the CSV is downloaded, at most once in MIN_HOURS_BETWEEN_DOWNLOADS (`recent`), and used only
+ * when SanctionsRelease's checks pass (size, checksum, row count, share of companies, no drop of more than 10%).
+ * usable(): the index while its data is at most max_age_days old; none at all is downloaded on demand (console only).
  */
 final class SanctionsDataset
 {
@@ -43,23 +45,32 @@ final class SanctionsDataset
 
     private const MEMORY_LIMIT_MB = 512;
 
+    /** @var list<string> temp files of the refresh in progress, removed when it fails */
+    private array $parts = [];
+
     public function __construct(private readonly SanctionsDownloader $downloader) {}
 
-    /** @return array{outcome: string, detail: string} outcome: updated | unchanged | recent | busy | failed */
-    public function refresh(Carbon $now): array
+    /**
+     * @param  bool  $acceptDrop  a person checked a drop of more than 10% and accepts it for this run
+     * @return array{outcome: string, detail: string} outcome: updated | rebuilt | unchanged | recent | busy | failed
+     */
+    public function refresh(Carbon $now, bool $acceptDrop = false): array
     {
         self::ensureMemory();
         $lock = Cache::lock(self::LOCK, self::LOCK_SECONDS);
         if (! $lock->get()) {
             return ['outcome' => 'busy', 'detail' => 'another refresh is running'];
         }
+        $this->parts = [];
         try {
-            $result = $this->download($now);
+            $result = $this->update($now, $acceptDrop);
         } catch (SanctionsDataUnavailable|JsonException $e) {
-            $this->removeParts();
             $result = ['outcome' => 'failed', 'detail' => mb_substr($e->getMessage(), 0, 300)];
             Log::warning('outreach.sanctions.refresh_failed', ['error' => $e->getMessage()]);
         } finally {
+            foreach ($this->parts as $part) {
+                @unlink($part); // renamed ones are gone already
+            }
             $lock->release();
         }
         $this->writeState(['last_refresh' => ['at' => $now->toIso8601String()] + $result]);
@@ -69,13 +80,14 @@ final class SanctionsDataset
 
     /**
      * The index to screen with, or why there is none: `missing` (never downloaded, or the download failed) or
-     * `stale` (its data is older than max_age_days). A missing index is downloaded first when $refreshIfMissing.
+     * `stale` (its data is older than max_age_days). A missing index is downloaded first when $refreshIfMissing,
+     * only from the console (a web request never starts a 74 MB download).
      */
     public function usable(Carbon $now, bool $refreshIfMissing = true): SanctionsIndex|string
     {
         self::ensureMemory();
         $index = SanctionsIndex::load($this->path(self::INDEX));
-        if ($index === null && $refreshIfMissing) {
+        if ($index === null && $refreshIfMissing && app()->runningInConsole()) {
             $this->refresh($now);
             $index = SanctionsIndex::load($this->path(self::INDEX));
         }
@@ -104,24 +116,6 @@ final class SanctionsDataset
     }
 
     /**
-     * The index takes about 100 MB once its lookup maps are built (October 2026, growing with the lists); a CLI
-     * memory_limit below MEMORY_LIMIT_MB (PHP's default is 128M) is raised for this process. Never lowered.
-     */
-    private static function ensureMemory(): void
-    {
-        $limit = trim((string) ini_get('memory_limit'));
-        if ($limit === '' || $limit === '-1') {
-            return;
-        }
-        $bytes = (int) $limit * match (strtoupper(substr($limit, -1))) {
-            'G' => 1024 ** 3, 'M' => 1024 ** 2, 'K' => 1024, default => 1,
-        };
-        if ($bytes < self::MEMORY_LIMIT_MB * 1024 ** 2) {
-            ini_set('memory_limit', self::MEMORY_LIMIT_MB.'M');
-        }
-    }
-
-    /**
      * @return array{version?: string, updated_at?: string, format?: int, downloaded_at?: string, entities?: int, names?: int, bytes?: int, last_refresh?: array{at: string, outcome: string, detail: string}}
      */
     public function state(): array
@@ -142,78 +136,87 @@ final class SanctionsDataset
     }
 
     /**
+     * The index takes about 100 MB once its lookup maps are built (October 2026, growing with the lists); a CLI
+     * memory_limit below MEMORY_LIMIT_MB (PHP's default is 128M) is raised for this process. Never lowered, never
+     * in a web request.
+     */
+    private static function ensureMemory(): void
+    {
+        $limit = trim((string) ini_get('memory_limit'));
+        if (! app()->runningInConsole() || $limit === '' || $limit === '-1') {
+            return;
+        }
+        $bytes = (int) $limit * match (strtoupper(substr($limit, -1))) {
+            'G' => 1024 ** 3, 'M' => 1024 ** 2, 'K' => 1024, default => 1,
+        };
+        if ($bytes < self::MEMORY_LIMIT_MB * 1024 ** 2) {
+            ini_set('memory_limit', self::MEMORY_LIMIT_MB.'M');
+        }
+    }
+
+    /**
      * @return array{outcome: string, detail: string}
      *
      * @throws SanctionsDataUnavailable|JsonException
      */
-    private function download(Carbon $now): array
+    private function update(Carbon $now, bool $acceptDrop): array
     {
-        $meta = $this->meta($this->downloader->json(self::indexUrl((string) config('outreach.sanctions.url', self::DEFAULT_URL))));
+        $fallback = (string) config('outreach.sanctions.url', self::DEFAULT_URL);
+        $release = SanctionsRelease::fromIndexJson($this->downloader->json(self::indexUrl($fallback)), $fallback);
         $state = $this->state();
-        if ($this->hasIndex() && $state['version'] === $meta['version']) {
-            return ['outcome' => 'unchanged', 'detail' => "version {$meta['version']} is the current one"];
+        $held = SanctionsIndex::load($this->path(self::INDEX));
+        if ($held !== null && $held->version() === $release->version) {
+            return ['outcome' => 'unchanged', 'detail' => "version {$release->version} is the current one"];
+        }
+        if (($state['version'] ?? null) === $release->version && is_file($this->path(self::CSV))) {
+            // Same data, its index missing, unreadable or of an older FORMAT: rebuilt from the CSV we hold.
+            $release->verifyFile($this->path(self::CSV));
+            $index = $this->install($release, $this->path(self::CSV), $state, $acceptDrop, $now, (string) ($state['downloaded_at'] ?? $now->toIso8601String()));
+
+            return ['outcome' => 'rebuilt', 'detail' => "version {$release->version}: {$index->entityCount()} entities, {$index->nameCount()} names"];
         }
         $last = isset($state['downloaded_at']) ? Carbon::parse($state['downloaded_at']) : null;
-        if ($this->hasIndex() && $last !== null && $last->gt($now->copy()->subHours(self::MIN_HOURS_BETWEEN_DOWNLOADS))) {
-            return ['outcome' => 'recent', 'detail' => "version {$meta['version']} waits: the last download was at {$state['downloaded_at']}"];
+        if ($held !== null && $last !== null && $last->gt($now->copy()->subHours(self::MIN_HOURS_BETWEEN_DOWNLOADS))) {
+            return ['outcome' => 'recent', 'detail' => "version {$release->version} waits: the last download was at {$state['downloaded_at']}"];
         }
 
         $maxBytes = max(1, (int) config('outreach.sanctions.max_bytes'));
-        if ($meta['size'] !== null && $meta['size'] > $maxBytes) {
-            throw new SanctionsDataUnavailable("the declared size of {$meta['size']} bytes is over the cap of {$maxBytes} bytes");
+        if ($release->size > $maxBytes) {
+            throw new SanctionsDataUnavailable("the declared size of {$release->size} bytes is over the cap of {$maxBytes} bytes");
         }
-        File::ensureDirectoryExists($this->dir());
-        $csvPart = $this->path(self::CSV.'.part');
-        $bytes = $this->downloader->toFile($meta['csv_url'], $csvPart, $maxBytes, max(1, (int) config('outreach.sanctions.timeout')));
-        if ($meta['checksum'] !== null && ! hash_equals($meta['checksum'], (string) sha1_file($csvPart))) {
-            throw new SanctionsDataUnavailable('checksum mismatch: the file is not the one index.json describes');
-        }
-        $index = SanctionsIndex::fromCsv($csvPart, $meta['version'], $meta['updated_at']);
-        if ($index->entityCount() === 0) {
-            throw new SanctionsDataUnavailable('the CSV holds no company or organisation');
-        }
-        $index->save($this->path(self::INDEX.'.part'));
-        // index.json first: it is what screening reads and it carries its own version and date. Should the CSV
-        // rename fail after it, the state keeps the old version and the next refresh downloads again.
-        $this->move(self::INDEX.'.part', self::INDEX);
-        $this->move(self::CSV.'.part', self::CSV);
-        $this->writeState([
-            'version' => $meta['version'], 'updated_at' => $meta['updated_at'], 'format' => SanctionsIndex::FORMAT,
-            'downloaded_at' => $now->toIso8601String(), 'entities' => $index->entityCount(), 'names' => $index->nameCount(),
-            'bytes' => $bytes,
-        ]);
+        $csvPart = $this->part(self::CSV);
+        $this->downloader->toFile($release->csvUrl, $csvPart, $maxBytes, max(1, (int) config('outreach.sanctions.timeout')));
+        $release->verifyFile($csvPart);
+        $index = $this->install($release, $csvPart, $state, $acceptDrop, $now, $now->toIso8601String());
 
-        return ['outcome' => 'updated', 'detail' => "version {$meta['version']}: {$index->entityCount()} entities, {$index->nameCount()} names"];
+        return ['outcome' => 'updated', 'detail' => "version {$release->version}: {$index->entityCount()} entities, {$index->nameCount()} names"];
     }
 
     /**
-     * @param  array<string, mixed>  $json  the collection's index.json
-     * @return array{version: string, updated_at: string, csv_url: string, checksum: ?string, size: ?int}
+     * Builds and checks the index from a verified CSV, then puts both in place: index.json first (it is what
+     * screening reads and carries its own version and date), then the CSV, then the state.
      *
-     * @throws SanctionsDataUnavailable
+     * @param  array<string, mixed>  $state
+     *
+     * @throws SanctionsDataUnavailable|JsonException
      */
-    private function meta(array $json): array
+    private function install(SanctionsRelease $release, string $csv, array $state, bool $acceptDrop, Carbon $now, string $downloadedAt): SanctionsIndex
     {
-        $updatedAt = $json['updated_at'] ?? null;
-        if (! is_string($updatedAt) || preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/', $updatedAt) !== 1) {
-            throw new SanctionsDataUnavailable('index.json has no valid updated_at');
+        $index = SanctionsIndex::fromCsv($csv, $release->version, $release->updatedAt);
+        $release->verifyIndex($index, $state, $acceptDrop);
+        $indexPart = $this->part(self::INDEX);
+        $index->save($indexPart);
+        $this->move($indexPart, self::INDEX);
+        if ($csv !== $this->path(self::CSV)) {
+            $this->move($csv, self::CSV);
         }
-        $version = is_string($json['version'] ?? null) && preg_match('/^[A-Za-z0-9._-]{1,64}$/', $json['version']) === 1
-            ? $json['version'] : $updatedAt;
-        $resource = collect(is_array($json['resources'] ?? null) ? $json['resources'] : [])
-            ->first(fn ($r): bool => is_array($r) && ($r['name'] ?? null) === self::CSV);
-        $url = is_array($resource) && is_string($resource['url'] ?? null) ? $resource['url'] : (string) config('outreach.sanctions.url', self::DEFAULT_URL);
-        if (! SanctionsDownloader::allowed($url)) {
-            throw new SanctionsDataUnavailable("refused CSV URL {$url}: only https://".SanctionsDownloader::HOST.' is fetched');
-        }
-        $checksum = is_array($resource) && is_string($resource['checksum'] ?? null) ? strtolower($resource['checksum']) : null;
-        $size = is_array($resource) && is_int($resource['size'] ?? null) ? $resource['size'] : null;
+        $this->writeState([
+            'version' => $release->version, 'updated_at' => $release->updatedAt, 'format' => SanctionsIndex::FORMAT,
+            'downloaded_at' => $downloadedAt, 'entities' => $index->entityCount(), 'names' => $index->nameCount(),
+            'bytes' => $release->size, 'built_at' => $now->toIso8601String(),
+        ]);
 
-        return [
-            'version' => $version, 'updated_at' => $updatedAt, 'csv_url' => $url,
-            'checksum' => $checksum !== null && preg_match('/^[0-9a-f]{40}$/', $checksum) === 1 ? $checksum : null,
-            'size' => $size,
-        ];
+        return $index;
     }
 
     /** index.json sits next to the CSV: .../datasets/latest/sanctions/index.json. */
@@ -225,25 +228,25 @@ final class SanctionsDataset
     /** @param  array<string, mixed>  $changes */
     private function writeState(array $changes): void
     {
-        File::ensureDirectoryExists($this->dir());
-        $part = $this->path(self::STATE.'.part');
+        $part = $this->part(self::STATE);
         if (@file_put_contents($part, json_encode(array_merge($this->state(), $changes), JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)) === false) {
             throw new SanctionsDataUnavailable('cannot write '.self::STATE);
         }
-        $this->move(self::STATE.'.part', self::STATE);
+        $this->move($part, self::STATE);
+    }
+
+    /** A temp file name of its own, so two refreshes can never write or delete each other's files. */
+    private function part(string $file): string
+    {
+        File::ensureDirectoryExists($this->dir());
+
+        return $this->parts[] = $this->path($file.'.'.bin2hex(random_bytes(6)).'.part');
     }
 
     private function move(string $from, string $to): void
     {
-        if (! @rename($this->path($from), $this->path($to))) {
+        if (! @rename($from, $this->path($to))) {
             throw new SanctionsDataUnavailable("cannot replace {$to}");
-        }
-    }
-
-    private function removeParts(): void
-    {
-        foreach (glob($this->path('*.part')) ?: [] as $part) {
-            @unlink($part);
         }
     }
 

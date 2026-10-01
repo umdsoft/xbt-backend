@@ -85,7 +85,7 @@ class SanctionsRefreshTest extends TestCase
     {
         $this->fakeOpenSanctions($this->sanctionsCsv($this->sanctionedRows()));
         $this->dataset()->refresh($this->now);
-        $newer = $this->sanctionsCsv([['id' => 'NK-new', 'name' => 'Newly Listed Corp']]);
+        $newer = $this->sanctionsCsv([...$this->sanctionedRows(), ['id' => 'NK-new', 'name' => 'Newly Listed Corp']]);
         $this->fakeOpenSanctions($newer, '20261002060000-abc', '2026-10-02T06:00:00');
 
         $this->assertSame('recent', $this->dataset()->refresh($this->now->copy()->addHours(6))['outcome']);
@@ -156,6 +156,108 @@ class SanctionsRefreshTest extends TestCase
         $this->assertSame([], glob($this->sanctionsDir.'/*.part'));
         $this->assertFileDoesNotExist($this->sanctionsDir.'/index.json');
         $this->assertFileDoesNotExist($this->sanctionsDir.'/targets.simple.csv');
+    }
+
+    /** Review I1: a file that cannot be verified is never used. */
+    public function test_a_missing_or_unverifiable_checksum_is_refused_before_downloading(): void
+    {
+        $csv = $this->sanctionsCsv($this->sanctionedRows());
+
+        $this->fakeOpenSanctions($csv, resource: ['checksum' => null]);
+        $result = $this->dataset()->refresh($this->now);
+        $this->assertSame('failed', $result['outcome']);
+        $this->assertStringContainsString('checksum', $result['detail']);
+
+        $this->fakeOpenSanctions($csv, resource: ['checksum' => 'md5:abc']);
+        $this->assertSame('failed', $this->dataset()->refresh($this->now)['outcome']);
+
+        $this->assertSame(0, $this->csvRequests());
+        $this->assertFileDoesNotExist($this->sanctionsDir.'/index.json');
+    }
+
+    public function test_a_sha256_checksum_is_verified_too(): void
+    {
+        $csv = $this->sanctionsCsv($this->sanctionedRows());
+        $this->fakeOpenSanctions($csv, resource: ['checksum' => hash('sha256', $csv)]);
+
+        $this->assertSame('updated', $this->dataset()->refresh($this->now)['outcome']);
+    }
+
+    public function test_bytes_must_equal_the_declared_size(): void
+    {
+        $csv = $this->sanctionsCsv($this->sanctionedRows());
+
+        $this->fakeOpenSanctions($csv, resource: ['size' => strlen($csv) + 5]);
+        $result = $this->dataset()->refresh($this->now);
+        $this->assertSame('failed', $result['outcome']);
+        $this->assertStringContainsString('declared', $result['detail']);
+
+        $this->fakeOpenSanctions($csv, resource: ['size' => null]);
+        $this->assertSame('failed', $this->dataset()->refresh($this->now)['outcome']);
+        $this->assertFileDoesNotExist($this->sanctionsDir.'/index.json');
+    }
+
+    public function test_the_parsed_rows_must_match_the_target_count(): void
+    {
+        $csv = $this->sanctionsCsv($this->sanctionedRows()); // 10 rows, 8 of them companies or organisations
+
+        $this->fakeOpenSanctions($csv, meta: ['target_count' => 50]);
+        $result = $this->dataset()->refresh($this->now);
+        $this->assertSame('failed', $result['outcome']);
+        $this->assertStringContainsString('target_count', $result['detail']);
+
+        $this->fakeOpenSanctions($csv, meta: ['target_count' => null]);
+        $this->assertSame('failed', $this->dataset()->refresh($this->now)['outcome']);
+        $this->assertFileDoesNotExist($this->sanctionsDir.'/index.json');
+    }
+
+    public function test_a_file_with_too_few_companies_for_its_targets_is_refused(): void
+    {
+        // A schema renamed in the export would leave almost only persons: 1 company in 10 targets.
+        $rows = [['id' => 'NK-c', 'name' => 'Only Company']];
+        foreach (range(1, 9) as $i) {
+            $rows[] = ['id' => "NK-p{$i}", 'name' => "Person {$i}", 'schema' => 'Person'];
+        }
+        $this->fakeOpenSanctions($this->sanctionsCsv($rows));
+
+        $result = $this->dataset()->refresh($this->now);
+
+        $this->assertSame('failed', $result['outcome']);
+        $this->assertStringContainsString('companies', $result['detail']);
+    }
+
+    public function test_a_new_index_more_than_ten_percent_smaller_is_refused_and_the_previous_one_kept(): void
+    {
+        $this->fakeOpenSanctions($this->sanctionsCsv([...$this->sanctionedRows(), ...$this->realStyleRows()])); // 24 kept
+        $this->dataset()->refresh($this->now);
+        $smaller = $this->sanctionsCsv($this->realStyleRows()); // 16 kept: a third fewer
+        $this->fakeOpenSanctions($smaller, '20261002060000-abc', '2026-10-02T06:00:00');
+
+        $result = $this->dataset()->refresh($this->now->copy()->addDay());
+
+        $this->assertSame('failed', $result['outcome']);
+        $this->assertStringContainsString('10%', $result['detail']);
+        $this->assertSame(self::VERSION, $this->dataset()->state()['version']);
+        $this->assertSame(self::VERSION, SanctionsIndex::load($this->sanctionsDir.'/index.json')?->version());
+        $this->assertTrue($this->dataset()->usable($this->now->copy()->addDay()) instanceof SanctionsIndex);
+
+        // A person who checked the drop accepts it once.
+        $this->travelTo($this->now->copy()->addDay());
+        $this->artisan('outreach:sanctions-refresh', ['--accept-drop' => true])->expectsOutputToContain('updated')->assertSuccessful();
+        $this->assertSame('20261002060000-abc', $this->dataset()->state()['version']);
+    }
+
+    public function test_an_unreadable_index_of_the_current_version_is_rebuilt_from_the_held_csv(): void
+    {
+        $this->fakeOpenSanctions($this->sanctionsCsv($this->sanctionedRows()));
+        $this->dataset()->refresh($this->now);
+        file_put_contents($this->sanctionsDir.'/index.json', '{broken');
+
+        $result = $this->dataset()->refresh($this->now->copy()->addHour());
+
+        $this->assertSame('rebuilt', $result['outcome']);
+        $this->assertSame(1, $this->csvRequests()); // no second download
+        $this->assertNotNull(SanctionsIndex::load($this->sanctionsDir.'/index.json'));
     }
 
     public function test_a_file_without_the_expected_columns_is_refused(): void

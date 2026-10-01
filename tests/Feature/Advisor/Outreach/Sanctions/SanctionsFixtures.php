@@ -79,17 +79,19 @@ trait SanctionsFixtures
      * the downloader reads and closes every body as with a real server.
      *
      * @param  array<string, mixed>  $resource  overrides of the targets.simple.csv resource entry in index.json
+     * @param  array<string, mixed>  $meta  overrides of index.json's top-level fields (null removes one)
      */
-    protected function fakeOpenSanctions(string $csv, string $version = self::VERSION, string $updatedAt = self::UPDATED_AT, array $resource = []): void
+    protected function fakeOpenSanctions(string $csv, string $version = self::VERSION, string $updatedAt = self::UPDATED_AT, array $resource = [], array $meta = []): void
     {
         $base = self::ARTIFACTS.$version.'/';
-        $index = [
+        $index = array_filter(array_merge([
             'name' => 'sanctions', 'updated_at' => $updatedAt, 'version' => $version, 'type' => 'collection',
-            'resources' => [array_merge([
+            'target_count' => max(0, substr_count(rtrim($csv, "\n"), "\n")), // one row per line in these fixtures
+            'resources' => [array_filter(array_merge([
                 'name' => 'targets.simple.csv', 'checksum' => sha1($csv), 'size' => strlen($csv),
                 'mime_type' => 'text/csv', 'path' => 'targets.simple.csv', 'url' => $base.'targets.simple.csv',
-            ], $resource)],
-        ];
+            ], $resource), fn ($v) => $v !== null)],
+        ], $meta), fn ($v) => $v !== null);
         $this->served = [
             self::LATEST.'index.json' => fn () => Http::response('', 307, ['Location' => $base.'index.json']),
             $base.'index.json' => fn () => Http::response($index, 200),

@@ -37,7 +37,7 @@ final class SanctionsIndex
     private ?array $maps = null;
 
     /**
-     * @param  array{format: int, version: string, updated_at: string}  $meta
+     * @param  array{format: int, version: string, updated_at: string, rows?: int}  $meta
      * @param  array{ids: list<string>, captions: list<string>, countries: list<string>, datasets: list<string>}  $entities  multi-values joined with ";"
      * @param  list<string>  $names  normalised names and aliases
      * @param  list<int>  $nameEntity  name index => entity index
@@ -67,12 +67,12 @@ final class SanctionsIndex
             if ($missing !== []) {
                 throw new SanctionsDataUnavailable('the CSV lacks the column(s) '.implode(', ', $missing));
             }
-            [$entities, $names, $nameEntity] = self::rows($handle, $columns);
+            [$entities, $names, $nameEntity, $rows] = self::rows($handle, $columns);
         } finally {
             fclose($handle);
         }
 
-        return new self(['format' => self::FORMAT, 'version' => $version, 'updated_at' => $updatedAt], $entities, $names, $nameEntity);
+        return new self(['format' => self::FORMAT, 'version' => $version, 'updated_at' => $updatedAt, 'rows' => $rows], $entities, $names, $nameEntity);
     }
 
     /** The stored index, or null when it is missing, unreadable or of another FORMAT. */
@@ -121,6 +121,12 @@ final class SanctionsIndex
     public function entityCount(): int
     {
         return count($this->entities['ids']);
+    }
+
+    /** Data rows of the CSV it was built from, every schema (persons included): compared with index.json target_count. */
+    public function rowCount(): int
+    {
+        return (int) ($this->meta['rows'] ?? 0);
     }
 
     public function nameCount(): int
@@ -205,15 +211,16 @@ final class SanctionsIndex
     /**
      * @param  resource  $handle
      * @param  array<string, int>  $col
-     * @return array{0: array{ids: list<string>, captions: list<string>, countries: list<string>, datasets: list<string>}, 1: list<string>, 2: list<int>}
+     * @return array{0: array{ids: list<string>, captions: list<string>, countries: list<string>, datasets: list<string>}, 1: list<string>, 2: list<int>, 3: int}
      */
     private static function rows($handle, array $col): array
     {
         $entities = ['ids' => [], 'captions' => [], 'countries' => [], 'datasets' => []];
-        [$names, $nameEntity] = [[], []];
+        [$names, $nameEntity, $rows] = [[], [], 0];
         $schemas = array_flip(self::SCHEMAS);
         while (($row = fgetcsv($handle, null, ',', '"', '')) !== false) {
             $id = trim((string) ($row[$col['id']] ?? ''));
+            $rows += $id !== '' ? 1 : 0;
             if ($id === '' || ! isset($schemas[(string) ($row[$col['schema']] ?? '')])) {
                 continue;
             }
@@ -239,7 +246,7 @@ final class SanctionsIndex
             }
         }
 
-        return [$entities, $names, $nameEntity];
+        return [$entities, $names, $nameEntity, $rows];
     }
 
     /** @return array{exact: array<string, int|list<int>>, postings: array<string, int|list<int>>, joined: array<string, int|list<int>>, counts: list<int>} */
