@@ -9,6 +9,7 @@ use App\Domains\Advisor\Outreach\Services\Pipeline\DraftStep;
 use App\Domains\Advisor\Outreach\Services\Pipeline\FactsStep;
 use App\Domains\Advisor\Outreach\Services\Pipeline\NodeOutageCheck;
 use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineHealth;
+use App\Domains\Advisor\Outreach\Services\Pipeline\SanctionsStep;
 use App\Domains\Advisor\Outreach\Services\Pipeline\VerifyStep;
 use Illuminate\Console\Command;
 use Illuminate\Support\Carbon;
@@ -17,9 +18,10 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * One pass of the local-AI pipeline (spec 2026-09-29): verify leads, read
- * company facts, draft letter series. Scheduled every five minutes; inert
- * until OUTREACH_PIPELINE_ENABLED=true. Never approves or sends.
+ * One pass of the local-AI pipeline (spec 2026-09-29): verify leads, screen
+ * sanctions (owner decision 2026-10-01: clear only, never hit), read company
+ * facts, draft letter series. Scheduled every 2 hours (PipelineSchedule);
+ * inert until OUTREACH_PIPELINE_ENABLED=true. Never approves or sends.
  *
  * Only one run at a time, also when started by hand next to the scheduler:
  * the cache lock outlives the longest realistic run, so a killed run blocks
@@ -35,9 +37,9 @@ final class RunPipelineCommand extends Command
 
     protected $signature = 'outreach:pipeline';
 
-    protected $description = 'Outreach local-AI pipeline: verify leads, read company facts, draft letter series (drafts only).';
+    protected $description = 'Outreach local-AI pipeline: verify leads, screen sanctions, read company facts, draft letter series (drafts only).';
 
-    public function handle(VerifyStep $verify, FactsStep $facts, DraftStep $draft, PipelineHealth $health, NodeOutageCheck $outages): int
+    public function handle(VerifyStep $verify, SanctionsStep $sanctions, FactsStep $facts, DraftStep $draft, PipelineHealth $health, NodeOutageCheck $outages): int
     {
         if (! (bool) config('outreach.pipeline.enabled')) {
             $this->line('Pipeline is off (OUTREACH_PIPELINE_ENABLED).');
@@ -56,7 +58,7 @@ final class RunPipelineCommand extends Command
         $this->record(fn () => $health->runStarted(Carbon::now()));
         $outcome = 'error'; // an exception escaped the steps
         try {
-            $outcome = $this->runSteps($verify, $facts, $draft, $outages);
+            $outcome = $this->runSteps($verify, $sanctions, $facts, $draft, $outages);
         } finally {
             $this->record(fn () => $health->runFinished($outcome, Carbon::now()));
             $lock->release();
@@ -66,11 +68,12 @@ final class RunPipelineCommand extends Command
     }
 
     /** @return string the outcome: ok | node_down */
-    private function runSteps(VerifyStep $verify, FactsStep $facts, DraftStep $draft, NodeOutageCheck $outages): string
+    private function runSteps(VerifyStep $verify, SanctionsStep $sanctions, FactsStep $facts, DraftStep $draft, NodeOutageCheck $outages): string
     {
         $now = Carbon::now();
 
         $this->line('verified: '.$verify->run($this->batch('verify', 200)));
+        $this->screenSanctions($sanctions, $now);
         try {
             $this->line('facts: '.json_encode($facts->run($this->batch('facts', 20), $now, $outages)));
             $this->line('draft: '.json_encode($draft->run($this->batch('draft', 20), $now, $outages)));
@@ -82,6 +85,20 @@ final class RunPipelineCommand extends Command
         }
 
         return 'ok';
+    }
+
+    /**
+     * Needs no AI-node, so it runs before the node steps. Its own failure (a bug, an unwritable data directory) is
+     * reported and the run goes on: unscreened leads simply stay `unchecked`, which blocks nothing but their letters.
+     */
+    private function screenSanctions(SanctionsStep $sanctions, Carbon $now): void
+    {
+        try {
+            $this->line('sanctions: '.json_encode($sanctions->run(max(1, (int) config('outreach.sanctions.batch', 500)), $now), JSON_UNESCAPED_UNICODE));
+        } catch (Throwable $e) {
+            report($e);
+            $this->warn('sanctions: failed: '.$e->getMessage());
+        }
     }
 
     /** The run record is a side record: failing to write it must not stop or mask the run. */

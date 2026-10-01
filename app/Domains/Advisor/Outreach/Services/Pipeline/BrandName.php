@@ -36,12 +36,15 @@ final class BrandName
     /**
      * Legal forms dropped from the (lowercased) brand and CRM name before the CRM comparison, as whole words with an
      * optional final dot: LLC, Ltd, Limited, GmbH, Inc, Corp, LLP, Pvt, JSC, OOO/ООО, ОАО, ЗАО, ПАО, АО, ТОО,
-     * A.Ş./AŞ, Sp. z o.o.
+     * A.Ş./AŞ, Sp. z o.o. Also used by the sanctions screening (Sanctions\SanctionsNames).
      */
-    private const LEGAL_FORMS = '~(?<![\p{L}\p{N}])(?:l\.?l\.?c|ltd|limited|gmbh|inc|corp|llp|pvt|jsc|ooo|ооо|оао|зао|пао|ао|тоо|a\.?ş|sp\.?\s*z\s*o\.?\s*o)\.?(?![\p{L}\p{N}])~u';
+    public const LEGAL_FORMS = '~(?<![\p{L}\p{N}])(?:l\.?l\.?c|ltd|limited|gmbh|inc|corp|llp|pvt|jsc|ooo|ооо|оао|зао|пао|ао|тоо|a\.?ş|sp\.?\s*z\s*o\.?\s*o)\.?(?![\p{L}\p{N}])~u';
 
-    /** Words that name no company on their own: a brand made only of them is a heading or a navigation item. */
-    private const GENERIC = [
+    /**
+     * Words that name no company on their own: a brand made only of them is a heading or a navigation item. The
+     * sanctions screening treats them as not distinctive (Sanctions\SanctionsNames).
+     */
+    public const GENERIC = [
         'solutions', 'solution', 'systems', 'system', 'technologies', 'technology', 'tech', 'group', 'software', 'soft',
         'services', 'service', 'digital', 'global', 'consulting', 'consultancy', 'international', 'company', 'holding',
         'holdings', 'labs', 'lab', 'studio', 'studios', 'it', 'data', 'cloud', 'smart', 'development', 'engineering',

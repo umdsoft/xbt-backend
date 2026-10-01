@@ -42,5 +42,7 @@
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
+        <!-- No test downloads the OpenSanctions data: the sanctions tests turn it on with a faked host. -->
+        <env name="OUTREACH_SANCTIONS_ENABLED" value="false"/>
     </php>
 </phpunit>

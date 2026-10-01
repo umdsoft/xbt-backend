@@ -6,6 +6,8 @@ use App\Domains\Advisor\Outreach\Console\ContactsTidyCommand;
 use App\Domains\Advisor\Outreach\Console\PollInboxCommand;
 use App\Domains\Advisor\Outreach\Console\PreviewLettersCommand;
 use App\Domains\Advisor\Outreach\Console\RunPipelineCommand;
+use App\Domains\Advisor\Outreach\Console\SanctionsPreviewCommand;
+use App\Domains\Advisor\Outreach\Console\SanctionsRefreshCommand;
 use App\Domains\Advisor\Outreach\Console\SendDueLettersCommand;
 use App\Domains\Advisor\Outreach\Console\SendPreflightCommand;
 use App\Console\Commands\ReanalyzeStuckObservations;
@@ -74,6 +76,8 @@ ConsoleApplication::starting(function ($artisan) {
     $artisan->resolve(RunPipelineCommand::class);
     $artisan->resolve(PreviewLettersCommand::class);
     $artisan->resolve(ContactsTidyCommand::class);
+    $artisan->resolve(SanctionsRefreshCommand::class);
+    $artisan->resolve(SanctionsPreviewCommand::class);
 });
 
 /*
@@ -131,3 +135,10 @@ Schedule::command('outreach:contacts-tidy')
     ->dailyAt('01:00')
     ->timezone('Asia/Tashkent')
     ->withoutOverlapping(ContactsTidyCommand::overlapMinutes());
+
+// Outreach: daily refresh of the OpenSanctions sanctions data the pipeline screens verified leads against (only a
+// new version, at most once a day). Inert when OUTREACH_SANCTIONS_ENABLED=false.
+Schedule::command('outreach:sanctions-refresh')
+    ->dailyAt('03:00')
+    ->timezone('Asia/Tashkent')
+    ->withoutOverlapping(60);

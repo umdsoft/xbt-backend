@@ -8,6 +8,7 @@ use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Services\AuditLogger;
 use App\Domains\Advisor\Outreach\Services\Letters\LetterTemplates;
+use App\Domains\Advisor\Outreach\Services\Sanctions\SanctionsStatus;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\RuleViolation;
 use Illuminate\Support\Carbon;
@@ -22,6 +23,7 @@ final class PipelineStatus
         private readonly PipelineQueries $queries,
         private readonly PipelineHealth $health,
         private readonly AuditLogger $audit,
+        private readonly SanctionsStatus $sanctions,
     ) {}
 
     /** @return array<string, mixed> */
@@ -64,6 +66,9 @@ final class PipelineStatus
                 ])->all(),
             // the list above stops at PARKED_LIST; this is how many there are
             'parked_total' => $this->queries->parked()->count(),
+            // automatic sanctions screening: data date, possible matches waiting for a person (SanctionsStep)
+            'sanctions' => $this->sanctions->summary($now),
+            'sanctions_today' => $this->sanctions->today($now),
         ];
     }
 

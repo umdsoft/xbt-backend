@@ -196,6 +196,26 @@ return [
     ],
 
     /*
+     * Automatic sanctions screening (owner decision 2026-10-01): a pipeline step screens verified leads against the
+     * OpenSanctions "sanctions" collection (OFAC, EU, UN, UK and others; CC BY-NC 4.0, government non-commercial use)
+     * and marks `clear` only those no sanctioned company plausibly matches. Never `hit`: possible matches stay
+     * `unchecked` for a person. The data is refreshed daily at 03:00 Asia/Tashkent (outreach:sanctions-refresh).
+     */
+    'sanctions' => [
+        'enabled' => (bool) env('OUTREACH_SANCTIONS_ENABLED', true),
+        // Leads screened per pipeline run.
+        'batch' => (int) env('OUTREACH_SANCTIONS_BATCH', 500),
+        // Data older than this (OpenSanctions' own updated_at) screens nothing.
+        'max_age_days' => (int) env('OUTREACH_SANCTIONS_MAX_AGE_DAYS', 3),
+        // https://data.opensanctions.org only; its index.json is read from the same directory.
+        'url' => env('OUTREACH_SANCTIONS_URL', 'https://data.opensanctions.org/datasets/latest/sanctions/targets.simple.csv'),
+        'path' => env('OUTREACH_SANCTIONS_PATH', storage_path('app/outreach/sanctions')),
+        // Download cap and overall download time (the CSV is about 74 MB).
+        'max_bytes' => (int) env('OUTREACH_SANCTIONS_MAX_BYTES', 300 * 1024 * 1024),
+        'timeout' => (int) env('OUTREACH_SANCTIONS_TIMEOUT', 900),
+    ],
+
+    /*
      * Nightly tidy of «Топилди» (owner decision 2026-09-30, outreach:contacts-tidy, daily 01:00 Asia/Tashkent):
      * leads in «Топилди» for 3 or more days without a verified email get one from their own website, or are archived
      * as closed_no_contact. Leftovers of a night wait for the next one.

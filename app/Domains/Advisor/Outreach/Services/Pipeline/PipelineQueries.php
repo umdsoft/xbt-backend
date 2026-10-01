@@ -88,6 +88,24 @@ final class PipelineQueries
             ->orderByRaw('icp_score desc nulls last')->orderBy('created_at')->orderBy('id');
     }
 
+    /**
+     * Leads for the automatic sanctions screening (SanctionsStep): ready, `unchecked`, with facts in (so a brand
+     * name the site gave is screened too) and no possible match recorded against this dataset version (a possible
+     * match waits for a person; it is screened again once, against the next version).
+     *
+     * @return Builder<Company>
+     */
+    public function toScreen(string $datasetVersion): Builder
+    {
+        return $this->withFacts($this->ready())
+            ->where('sanctions_status', 'unchecked')
+            ->whereNotExists(fn ($audit) => $audit->from('outreach_audit_log as screened')
+                ->where('screened.entity', 'company')
+                ->whereRaw('screened.entity_id = outreach_companies.id::text')
+                ->where('screened.action', SanctionsStep::POSSIBLE_MATCH)
+                ->whereRaw("screened.payload_json->>'dataset' = ?", [$datasetVersion]));
+    }
+
     /** @return Builder<Company> ready and with facts, but the sanctions check is not `clear` yet */
     public function waitingSanctions(): Builder
     {

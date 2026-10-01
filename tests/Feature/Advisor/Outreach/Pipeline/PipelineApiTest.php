@@ -41,7 +41,8 @@ class PipelineApiTest extends OutreachTestCase
 
         $api->getJson(self::BASE)->assertOk()
             ->assertJsonStructure(['enabled', 'node', 'queue' => ['to_verify', 'to_facts', 'waiting_sanctions', 'waiting_template', 'to_draft'],
-                'facts_today' => ['ok', 'thin', 'no_site'], 'drafted_today', 'drafted_total', 'draft_limit', 'templates' => ['available', 'approved', 'waiting'], 'parked', 'parked_total', 'canary_invalid'])
+                'facts_today' => ['ok', 'thin', 'no_site'], 'drafted_today', 'drafted_total', 'draft_limit', 'templates' => ['available', 'approved', 'waiting'], 'parked', 'parked_total', 'canary_invalid',
+                'sanctions' => ['enabled', 'dataset_updated_at', 'stale', 'refresh_error', 'possible', 'possible_total'], 'sanctions_today' => ['clear', 'possible']])
             ->assertJsonPath('templates.approved', ['en'])
             // The list stops at 50; the total says how many there are (the panel shows "N дан 50 таси").
             ->assertJsonPath('parked_total', Company::query()->whereNotNull('pipeline_parked_at')->count())
