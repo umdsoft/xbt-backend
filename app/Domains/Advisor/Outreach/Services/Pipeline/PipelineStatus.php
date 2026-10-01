@@ -104,8 +104,14 @@ final class PipelineStatus
             return null;
         }
         $at = static fn (string $key): ?Carbon => is_string($run[$key] ?? null) ? Carbon::parse($run[$key]) : null;
-        $since = $now->copy()->subSeconds(PipelineHealth::STUCK_AFTER_SECONDS);
-        $last = $at('finished_at') ?? $at('started_at');
+        // A started run that never finished died after STUCK_AFTER_SECONDS; a quiet pipeline is stuck only after
+        // its own interval plus that margin (owner decision 2026-10-01: a run every 2 hours).
+        $finished = $at('finished_at');
+        $started = $at('started_at');
+        $diedBefore = $now->copy()->subSeconds(PipelineHealth::STUCK_AFTER_SECONDS);
+        $quietBefore = $now->copy()->subSeconds(PipelineSchedule::minutes() * 60 + PipelineHealth::STUCK_AFTER_SECONDS);
+        $died = $started !== null && ($finished === null || $finished->lt($started)) && $started->lt($diedBefore);
+        $quiet = ($finished ?? $started) !== null && ($finished ?? $started)->lt($quietBefore);
 
         return [
             'started_at' => $run['started_at'] ?? null,
@@ -114,7 +120,7 @@ final class PipelineStatus
             'sites_unreachable' => $run['sites_unreachable'] ?? null,
             'systemic_error' => $run['systemic_error'] ?? null,
             'skipped_at' => $run['skipped_at'] ?? null,
-            'stuck' => $enabled && $last !== null && $last->lt($since),
+            'stuck' => $enabled && ($died || $quiet),
         ];
     }
 

@@ -11,6 +11,8 @@ use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Services\Letters\LetterTemplates;
 use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineHealth;
+use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineSchedule;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Tests\Feature\Advisor\Outreach\OutreachTestCase;
@@ -125,9 +127,43 @@ class PipelineApiTest extends OutreachTestCase
         $this->assertSame(['ok' => $baseline['ok'] + 1, 'thin' => $baseline['thin'] + 1, 'no_site' => $baseline['no_site'] + 2], $today);
     }
 
+    public function test_with_a_two_hour_cadence_a_finished_run_is_stuck_only_after_the_interval_and_45_minutes(): void
+    {
+        // Owner decision 2026-10-01: the pipeline runs every 2 hours.
+        config(['outreach.pipeline.enabled' => true, 'outreach.pipeline.every_minutes' => 120]);
+        $health = app(PipelineHealth::class);
+        $api = $this->actingAs($this->viloyat(), 'sanctum');
+        $now = Carbon::create(2026, 10, 1, 6, 0, 0, 'UTC');
+        $this->travelTo($now);
+
+        $health->runFinished('ok', $now->copy()->subMinutes(164));
+        $api->getJson(self::BASE)->assertOk()->assertJsonPath('run.stuck', false);
+
+        $health->runFinished('ok', $now->copy()->subMinutes(166));
+        $api->getJson(self::BASE)->assertOk()->assertJsonPath('run.stuck', true);
+
+        // a run that started and never finished is still flagged after 45 minutes, whatever the cadence
+        $health->runStarted($now->copy()->subMinutes(46));
+        $api->getJson(self::BASE)->assertOk()->assertJsonPath('run.stuck', true);
+    }
+
+    public function test_the_pipeline_is_scheduled_every_two_hours_by_default(): void
+    {
+        $this->assertSame(120, config('outreach.pipeline.every_minutes'));
+        $this->assertSame('0 */2 * * *', PipelineSchedule::cron(120));
+        $this->assertSame('*/5 * * * *', PipelineSchedule::cron(5));
+        $this->assertSame('0 * * * *', PipelineSchedule::cron(60));
+        $this->assertSame('*/5 * * * *', PipelineSchedule::cron(0)); // never more often than every 5 minutes
+
+        $event = collect(app(Schedule::class)->events())
+            ->first(fn ($e) => str_contains((string) $e->command, 'outreach:pipeline'));
+        $this->assertNotNull($event);
+        $this->assertSame('0 */2 * * *', $event->expression);
+    }
+
     public function test_a_pipeline_that_stopped_running_is_flagged_while_enabled(): void
     {
-        config(['outreach.pipeline.enabled' => true]);
+        config(['outreach.pipeline.enabled' => true, 'outreach.pipeline.every_minutes' => 0]); // the 45-minute floor
         $health = app(PipelineHealth::class);
         $api = $this->actingAs($this->viloyat(), 'sanctum');
         $now = Carbon::create(2026, 10, 1, 6, 0, 0, 'UTC');
@@ -146,8 +182,12 @@ class PipelineApiTest extends OutreachTestCase
         $health->runFinished('ok', $now->copy()->subMinutes(44));
         $api->getJson(self::BASE)->assertOk()->assertJsonPath('run.stuck', false)->assertJsonPath('run.outcome', 'ok');
 
-        // Nothing has run for over 45 minutes (the scheduler or the lock is stuck).
-        $health->runFinished('ok', $now->copy()->subMinutes(46));
+        // Nothing has run for the interval (5 minutes at the floor) plus 45 minutes: the scheduler or the lock is stuck.
+        $health->runStarted($now->copy()->subMinutes(50));
+        $health->runFinished('ok', $now->copy()->subMinutes(49));
+        $api->getJson(self::BASE)->assertOk()->assertJsonPath('run.stuck', false);
+        $health->runStarted($now->copy()->subMinutes(52));
+        $health->runFinished('ok', $now->copy()->subMinutes(51));
         $api->getJson(self::BASE)->assertOk()->assertJsonPath('run.stuck', true);
 
         config(['outreach.pipeline.enabled' => false]);

@@ -160,10 +160,14 @@ return [
         // puts on each request (it answers ok=false instead of running on), so a slow but healthy node is not
         // recorded as down. Keep this above the node's deadline if either changes.
         'timeout' => (int) env('OUTREACH_AI_NODE_TIMEOUT', 120),
+        // How often outreach:pipeline runs, minutes (owner decision 2026-10-01: every 2 hours; at least 5).
+        // The Sending page calls the pipeline stuck when no run finished for this long plus 45 minutes.
+        'every_minutes' => (int) env('OUTREACH_PIPELINE_EVERY_MINUTES', 120),
+        // Leads per run. With a run every 2 hours a run takes the whole queue; the run lock (2 h) still bounds it.
         'batch' => [
             'verify' => (int) env('OUTREACH_PIPELINE_BATCH_VERIFY', 200),
-            'facts' => (int) env('OUTREACH_PIPELINE_BATCH_FACTS', 20),
-            'draft' => (int) env('OUTREACH_PIPELINE_BATCH_DRAFT', 20),
+            'facts' => (int) env('OUTREACH_PIPELINE_BATCH_FACTS', 100),
+            'draft' => (int) env('OUTREACH_PIPELINE_BATCH_DRAFT', 100),
         ],
         // Failed hook attempts before the deterministic no-facts sentence is used.
         'max_hook_attempts' => 3,

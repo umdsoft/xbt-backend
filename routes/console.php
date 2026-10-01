@@ -1,5 +1,6 @@
 <?php
 
+use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineSchedule;
 use App\Console\Commands\PruneInteriorPhotos;
 use App\Domains\Advisor\Outreach\Console\ContactsTidyCommand;
 use App\Domains\Advisor\Outreach\Console\PollInboxCommand;
@@ -121,7 +122,7 @@ Schedule::command('outreach:poll-inbox')
 
 // Outreach: local-AI pipeline — found → verified → facts → drafted series. Inert until OUTREACH_PIPELINE_ENABLED=true.
 Schedule::command('outreach:pipeline')
-    ->everyFiveMinutes()
+    ->cron(PipelineSchedule::cron(PipelineSchedule::minutes()))   // every 2 hours by default (owner, 2026-10-01)
     ->withoutOverlapping(30);
 
 // Outreach: nightly tidy of «Топилди» — a lead there 3+ days without a verified email gets one from its own site,
