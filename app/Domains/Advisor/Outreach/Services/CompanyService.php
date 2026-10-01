@@ -6,6 +6,7 @@ namespace App\Domains\Advisor\Outreach\Services;
 
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Models\Country;
+use App\Domains\Advisor\Outreach\Services\Sanctions\SanctionsReopener;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\Normalize;
 use App\Domains\Advisor\Outreach\Support\RuleViolation;
@@ -48,6 +49,7 @@ final class CompanyService
         private readonly DedupeService $dedupe,
         private readonly AuditLogger $audit,
         private readonly AdvisorAccess $access,
+        private readonly SanctionsReopener $sanctionsReopener,
     ) {}
 
     /**
@@ -187,6 +189,9 @@ final class CompanyService
 
         if (! $wasHit && $company->sanctions_status === 'hit') {
             $this->stages->apply($actor, $company, Stage::BLOCKED_SANCTIONS, 'sanctions_hit');
+        }
+        if (in_array('name', $changes, true)) {
+            $this->sanctionsReopener->recheck($actor, $company); // a system clear held only for the old name
         }
 
         return ['company' => $this->rescore($company), 'created' => $created];

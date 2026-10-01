@@ -41,7 +41,11 @@ final class SanctionsService
         ];
     }
 
-    public function mark(Actor $actor, string $companyId, string $status, string $source): Company
+    /**
+     * @param  array<string, mixed>  $auditContext  extra audit fields, e.g. the names the automatic screening compared
+     *                                              (SanctionsStep; SanctionsReopener reads them back)
+     */
+    public function mark(Actor $actor, string $companyId, string $status, string $source, array $auditContext = []): Company
     {
         $this->gate->require($actor, OutreachGate::MANAGE);
         if (! $this->gate->actorSeesAll($actor)) {
@@ -51,7 +55,7 @@ final class SanctionsService
             throw new RuleViolation(RuleViolation::INVALID_INPUT, 'Санкция ҳолати нотўғри.', ['allowed' => self::STATUSES]);
         }
 
-        return DB::connection('advisor')->transaction(function () use ($actor, $companyId, $status, $source): Company {
+        return DB::connection('advisor')->transaction(function () use ($actor, $companyId, $status, $source, $auditContext): Company {
             $company = $this->gate->company($actor, $companyId, lock: true);
             $previous = $company->sanctions_status;
 
@@ -72,7 +76,7 @@ final class SanctionsService
                 'from' => $previous,
                 'to' => $status,
                 'source' => $company->sanctions_source,
-            ]);
+            ] + $auditContext);
 
             return $company;
         });

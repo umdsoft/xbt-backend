@@ -100,9 +100,8 @@ trait SanctionsFixtures
         ];
         if (! $this->faking) {
             $this->faking = true;
-            Http::fake(fn (Request $request) => isset($this->served[$request->url()])
-                ? ($this->served[$request->url()])()
-                : Http::response('not found', 404));
+            // Other URLs fall through to later fakes (or to preventStrayRequests).
+            Http::fake(fn (Request $request) => isset($this->served[$request->url()]) ? ($this->served[$request->url()])() : null);
         }
     }
 

@@ -6,6 +6,7 @@ namespace App\Domains\Advisor\Outreach\Services\Pipeline;
 
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Services\AuditLogger;
+use App\Domains\Advisor\Outreach\Services\Sanctions\SanctionsReopener;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -37,6 +38,7 @@ final class FactsStep
         private readonly PipelineHealth $health,
         private readonly LeadFailures $failures,
         private readonly Canary $canary,
+        private readonly SanctionsReopener $sanctionsReopener,
     ) {}
 
     /**
@@ -142,6 +144,8 @@ final class FactsStep
                 'status' => $facts['status'], 'source_url' => $facts['source_url'], 'rejected' => $error !== null,
                 'brand_name' => $facts['brand_name'],
             ]);
+            // A system sanctions clear held only for the names it compared: a new brand name is screened again.
+            $this->sanctionsReopener->recheck(Actor::system(), $company);
         });
 
         return $facts['status'];

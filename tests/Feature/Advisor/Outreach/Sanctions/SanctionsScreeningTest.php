@@ -7,8 +7,6 @@ namespace Tests\Feature\Advisor\Outreach\Sanctions;
 use App\Domains\Advisor\Outreach\Models\AuditEntry;
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Services\Pipeline\SanctionsStep;
-use App\Domains\Advisor\Outreach\Services\Sanctions\SanctionsDataset;
-use App\Domains\Advisor\Outreach\Support\Stage;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Tests\Feature\Advisor\Outreach\OutreachTestCase;
@@ -20,6 +18,7 @@ use Tests\Feature\Advisor\Outreach\OutreachTestCase;
 class SanctionsScreeningTest extends OutreachTestCase
 {
     use SanctionsFixtures;
+    use ScreensLeads;
 
     private Carbon $now;
 
@@ -38,33 +37,6 @@ class SanctionsScreeningTest extends OutreachTestCase
         $this->travelBack();
         $this->dropSanctionsDir();
         parent::tearDown();
-    }
-
-    private function installDataset(): void
-    {
-        $this->fakeOpenSanctions($this->sanctionsCsv($this->sanctionedRows()));
-        $this->assertSame('updated', app(SanctionsDataset::class)->refresh($this->now)['outcome']);
-    }
-
-    /** @param  array<string, mixed>  $attrs */
-    private function lead(string $name, array $attrs = [], ?string $brand = null): Company
-    {
-        $lead = $this->company($this->viloyat(), array_merge([
-            'name' => $name, 'stage' => Stage::VERIFIED, 'tier' => 'B', 'domain' => 'lead-'.uniqid().'.test',
-        ], $attrs));
-        $lead->forceFill(['facts' => [
-            'status' => 'ok', 'brand_name' => $brand ?? '', 'domain' => $lead->domain, 'what_they_do' => 'Software.',
-            'facts' => [], 'source_url' => null, 'fetched_at' => $this->now->toIso8601String(), 'model' => null,
-        ]])->save();
-        $this->contact($lead);
-
-        return $lead->fresh();
-    }
-
-    /** @return array<string, mixed> */
-    private function screen(int $batch = 500): array
-    {
-        return app(SanctionsStep::class)->run($batch, Carbon::now());
     }
 
     public function test_a_lead_without_a_plausible_match_is_marked_clear_by_the_system(): void

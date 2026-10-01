@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace App\Domains\Advisor\Outreach\Services\Pipeline;
 
+use App\Domains\Advisor\Outreach\Models\AuditEntry;
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Services\AuditLogger;
 use App\Domains\Advisor\Outreach\Services\Sanctions\SanctionsDataset;
 use App\Domains\Advisor\Outreach\Services\Sanctions\SanctionsIndex;
 use App\Domains\Advisor\Outreach\Services\Sanctions\SanctionsMatcher;
+use App\Domains\Advisor\Outreach\Services\Sanctions\SanctionsNames;
 use App\Domains\Advisor\Outreach\Services\SanctionsService;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\RuleViolation;
@@ -48,22 +50,25 @@ final class SanctionsStep
         if (! (bool) config('outreach.sanctions.enabled')) {
             return ['stopped' => 'disabled'] + $result;
         }
-        $index = $this->dataset->usable($now);
+        $index = SanctionsNames::available() ? $this->dataset->usable($now) : 'unavailable';
         if (! $index instanceof SanctionsIndex) {
-            $stopped = $index === 'stale'
-                ? 'stale: data of '.($this->dataset->state()['updated_at'] ?? '?').' is older than '.SanctionsDataset::maxAgeDays().' days'
-                : 'missing: '.($this->dataset->state()['last_refresh']['detail'] ?? 'no data downloaded yet');
+            $stopped = match ($index) {
+                'stale' => 'stale: data of '.($this->dataset->state()['updated_at'] ?? '?').' is older than '.SanctionsDataset::maxAgeDays().' days',
+                'unavailable' => 'unavailable: the PHP intl extension (Normalizer) is missing, names cannot be folded',
+                default => 'missing: '.($this->dataset->state()['last_refresh']['detail'] ?? 'no data downloaded yet'),
+            };
             Log::warning('outreach.sanctions.not_screened', ['reason' => $stopped]);
 
             return ['stopped' => $stopped] + $result;
         }
         $result['dataset'] = $index->updatedAt();
 
-        $leads = $this->queries->toScreen($index->version())
+        // Ids only: each lead is read and decided under its row lock (screen()).
+        $ids = $this->queries->toScreen($index->version())
             ->orderByRaw('icp_score desc nulls last')->orderBy('created_at')->orderBy('id')
-            ->limit($batch)->get();
-        foreach ($leads as $company) {
-            $result[$this->screen($company, $index)]++;
+            ->limit($batch)->pluck('id');
+        foreach ($ids as $id) {
+            $result[$this->screen((string) $id, $index)]++;
         }
 
         return $result;
@@ -82,38 +87,54 @@ final class SanctionsStep
         return $this->matcher->screen($index, (string) $company->name, $brand, (string) $company->domain);
     }
 
-    /** @return string clear | possible | skipped */
-    private function screen(Company $company, SanctionsIndex $index): string
+    /** A possible match was ever recorded for the lead: it is never cleared automatically again (review I2). */
+    public static function everFlagged(string $companyId): bool
     {
-        $outcome = $this->match($company, $index);
-        if ($outcome['screened'] === []) {
-            return 'skipped'; // nothing to compare (no letters or digits in the names): never cleared unseen
-        }
+        return AuditEntry::query()->where('entity', 'company')->where('entity_id', $companyId)
+            ->where('action', self::POSSIBLE_MATCH)->exists();
+    }
 
+    /**
+     * Read, matched and decided under the lead's row lock, so a name, brand or decision changed since the selection
+     * counts (review I3). A lead ever flagged gets a new possible-match record for this version, with the
+     * candidates found now (none: `held`), and is never cleared.
+     *
+     * @return string clear | possible | skipped
+     */
+    private function screen(string $id, SanctionsIndex $index): string
+    {
         try {
-            return DB::connection('advisor')->transaction(function () use ($company, $index, $outcome): string {
-                // A person may have decided since the query: only a lead still `unchecked` is touched.
-                $status = Company::query()->whereKey($company->id)->lockForUpdate()->value('sanctions_status');
-                if ($status !== 'unchecked') {
-                    return 'skipped';
+            return DB::connection('advisor')->transaction(function () use ($id, $index): string {
+                $company = Company::query()->whereKey($id)->lockForUpdate()->first();
+                if ($company === null || $company->sanctions_status !== 'unchecked') {
+                    return 'skipped'; // a person decided meanwhile
                 }
-                if ($outcome['candidates'] !== []) {
-                    $this->audit->log(Actor::system(), self::POSSIBLE_MATCH, 'company', $company->id, [
+                $outcome = $this->match($company, $index);
+                if ($outcome['screened'] === []) {
+                    Log::warning('outreach.sanctions.skipped', ['company' => $id, 'reason' => 'no letters or digits in its names']);
+
+                    return 'skipped'; // nothing to compare: never cleared unseen
+                }
+                if ($outcome['candidates'] !== [] || self::everFlagged($id)) {
+                    $this->audit->log(Actor::system(), self::POSSIBLE_MATCH, 'company', $id, [
                         'dataset' => $index->version(),
                         'dataset_updated_at' => $index->updatedAt(),
                         'screened' => $outcome['screened'],
                         'candidates' => array_slice($outcome['candidates'], 0, self::AUDITED_CANDIDATES),
                         'candidates_total' => count($outcome['candidates']),
+                        'held' => $outcome['candidates'] === [] ? 'an earlier possible match: never cleared automatically, a person decides' : null,
                     ]);
 
                     return 'possible';
                 }
-                $this->sanctions->mark(Actor::system(), $company->id, 'clear', self::source($index, $outcome['screened']));
+                $this->sanctions->mark(Actor::system(), $id, 'clear', self::source($index, $outcome['screened']), [
+                    'screened' => $outcome['screened'], 'dataset' => $index->version(),
+                ]);
 
                 return 'clear';
             });
         } catch (RuleViolation $e) {
-            Log::info('outreach.sanctions.skipped', ['company' => $company->id, 'reason' => $e->getMessage()]);
+            Log::warning('outreach.sanctions.skipped', ['company' => $id, 'reason' => $e->getMessage()]);
 
             return 'skipped';
         }
