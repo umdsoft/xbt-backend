@@ -26,7 +26,7 @@ class SanctionsMatcherTest extends TestCase
         $this->useSanctionsDir();
         File::ensureDirectoryExists($this->sanctionsDir);
         $csv = $this->sanctionsDir.'/targets.simple.csv';
-        file_put_contents($csv, $this->sanctionsCsv($this->sanctionedRows()));
+        file_put_contents($csv, $this->sanctionsCsv([...$this->sanctionedRows(), ...$this->realStyleRows()]));
         $this->index = SanctionsIndex::fromCsv($csv, self::VERSION, self::UPDATED_AT);
     }
 
@@ -140,6 +140,61 @@ class SanctionsMatcherTest extends TestCase
         $screened = (new SanctionsMatcher)->screen($this->index, 'Exadel, Inc.', 'Exadel', 'www.exadel.co.uk')['screened'];
 
         $this->assertSame([['kind' => 'crm', 'name' => 'exadel'], ['kind' => 'brand', 'name' => 'exadel'], ['kind' => 'domain', 'name' => 'exadel']], $screened);
+    }
+
+    /** Review C1: the sanctioned name inside our name ("<listed name> + other words") is a possible match. */
+    public function test_a_sanctioned_name_inside_the_lead_name_is_a_possible_match(): void
+    {
+        $this->assertSame(['NK-hik'], $this->entityIds('Hikvision Europe'));
+        $this->assertSame(['NK-roso'], $this->entityIds('Rosoboronexport Innovations'));
+        $this->assertSame(['NK-kasp'], $this->entityIds('Kaspersky Innovation Hub'));
+        $this->assertSame(['NK-kalash'], $this->entityIds('Kalashnikov Group Innovations'));
+        $this->assertSame(['NK-rostec'], $this->entityIds('Ростех Цифра'));
+        $this->assertSame(['NK-kasp'], $this->entityIds('KI Hub', '', 'kaspersky-innovations.com'));
+        $this->assertSame('contained', $this->candidates('Hikvision Europe')[0]['rule']);
+    }
+
+    public function test_our_name_may_have_at_most_two_more_distinctive_tokens_than_the_sanctioned_one(): void
+    {
+        $this->assertSame(['NK-hik'], $this->entityIds('Hikvision Security Europe'));
+        $this->assertSame([], $this->entityIds('Hikvision Security Europe Middle'));
+    }
+
+    /** Review C2: diacritics are folded on both sides, Turkish dotless i included. */
+    public function test_diacritics_are_folded_on_both_sides(): void
+    {
+        $this->assertSame(['NK-ozkaya'], $this->entityIds('Özkaya Otomotiv'));
+        $this->assertSame(['NK-ozkaya'], $this->entityIds('ÖZKAYA OTOMOTİV'));
+        $this->assertSame(['NK-ucar'], $this->entityIds('UÇAR GIDA İNŞAAT'));
+        $this->assertSame(['NK-atadoruk'], $this->entityIds('Atadoruk Havacılık'));
+        $this->assertSame(['NK-sinerji'], $this->entityIds('Sinerji Endüstriyel Ekipman'));
+        $this->assertSame(['NK-demirci'], $this->entityIds('Demirci Bilişim Danışmanlık'));
+    }
+
+    public function test_folding_maps_letters_without_a_decomposition(): void
+    {
+        $this->assertSame('ozkaya otomotiv', SanctionsNames::normalise('ÖZKAYA OTOMOTİV'));
+        $this->assertSame('havacilik', SanctionsNames::normalise('Havacılık'));
+        $this->assertSame('azercell telecom', SanctionsNames::normalise('Azərcell Telecom'));
+        $this->assertSame('елка', SanctionsNames::normalise('Ёлка'));
+        $this->assertSame('strasse', SanctionsNames::normalise('Straße'));
+    }
+
+    /** Review C3: acronyms and joined spellings are compared through the joined-name map for every screened name. */
+    public function test_short_and_joined_names_match_through_the_joined_map(): void
+    {
+        $this->assertSame(['NK-vtb'], $this->entityIds('VTB Software'));
+        $this->assertSame(['NK-gaz'], $this->entityIds('GAZ Systems'));
+        $this->assertSame(['NK-mts'], $this->entityIds('MTS Digital'));
+        $this->assertSame(['NK-tmtech'], $this->entityIds('TM Tech Solutions'));
+        $this->assertSame(['NK-7tv'], $this->entityIds('7TV Media Group'));
+        $this->assertSame(['NK-eds'], $this->entityIds('EDS Digital Solutions'));
+        $this->assertSame(['NK-rsb'], $this->entityIds('RSB Group Holding'));
+        $this->assertSame(['NK-sd'], $this->entityIds('S and D Solutions'));
+        $this->assertSame(['NK-kasp'], $this->entityIds('KasperskyLab'));
+        $this->assertSame(['NK-almaz'], $this->entityIds('AlmazAntey Software'));
+        $this->assertSame(['NK-roso'], $this->entityIds('Rosoboron Export'));
+        $this->assertSame('joined', $this->candidates('VTB Software')[0]['rule']);
     }
 
     public function test_the_registrable_label_skips_www_subdomains_and_second_level_suffixes(): void

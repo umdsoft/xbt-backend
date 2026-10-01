@@ -21,7 +21,7 @@ use JsonException;
 final class SanctionsIndex
 {
     /** Raise when the stored layout or SanctionsNames::normalise() changes: an older index is then rebuilt. */
-    public const FORMAT = 1;
+    public const FORMAT = 2; // 2: diacritics folded, connector words generic (review fix round 1)
 
     public const SCHEMAS = ['Company', 'Organization', 'LegalEntity', 'PublicBody'];
 
@@ -157,6 +157,26 @@ final class SanctionsIndex
         return array_values(count($lists) === 1 ? $lists[0] : array_intersect(...$lists));
     }
 
+    /**
+     * Names whose distinctive tokens (at least one) all appear among $tokens, with the number of them: the sanctioned
+     * name inside ours.
+     *
+     * @param  list<string>  $tokens  distinctive tokens
+     * @return array<int, int> name index => its number of distinctive tokens
+     */
+    public function containedIn(array $tokens): array
+    {
+        $maps = $this->maps();
+        $hits = [];
+        foreach ($tokens as $token) {
+            foreach (self::hits($maps['postings'], $token) as $name) {
+                $hits[$name] = ($hits[$name] ?? 0) + 1;
+            }
+        }
+
+        return array_filter($hits, fn (int $count, int $name): bool => $count === ($maps['counts'][$name] ?? -1), ARRAY_FILTER_USE_BOTH);
+    }
+
     /** @return list<int> names whose tokens, joined without spaces, equal the key */
     public function joined(string $key): array
     {
@@ -239,7 +259,7 @@ final class SanctionsIndex
             }
             $all = implode('', $tokens);
             self::add($maps['joined'], $all, $i);
-            $specific = implode('', array_filter($tokens, static fn (string $t): bool => ! SanctionsNames::isGeneric($t)));
+            $specific = SanctionsNames::specificJoin($tokens);
             if ($specific !== '' && $specific !== $all) {
                 self::add($maps['joined'], $specific, $i);
             }

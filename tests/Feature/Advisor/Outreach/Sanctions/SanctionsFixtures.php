@@ -120,4 +120,32 @@ trait SanctionsFixtures
             ['id' => 'NK-abc', 'name' => 'ABC', 'schema' => 'Company'],
         ];
     }
+
+    /**
+     * Listings as the real index spells them (review 2026-10-01, C1–C3): short aliases, ASCII Turkish names,
+     * spelled-out legal forms, 2–3 letter acronyms.
+     *
+     * @return list<array{id: string, name: string, schema?: string, aliases?: list<string>, countries?: string, dataset?: string}>
+     */
+    protected function realStyleRows(): array
+    {
+        return [
+            ['id' => 'NK-hik', 'name' => 'Hangzhou Hikvision Digital Technology Co., Ltd.', 'aliases' => ['Hikvision'], 'countries' => 'cn'],
+            ['id' => 'NK-kasp', 'name' => 'KASPERSKY', 'aliases' => ['Kaspersky Lab']],
+            ['id' => 'NK-kalash', 'name' => 'JSC Kalashnikov Concern', 'aliases' => ['Kalashnikov', 'Concern Kalashnikov']],
+            ['id' => 'NK-ozkaya', 'name' => 'OZKAYA OTOMOTIV MAMULLERI PAZARLAMA SANAYI VE TICARET ANONIM SIRKETI', 'aliases' => ['OZKAYA OTOMOTIV'], 'countries' => 'tr'],
+            ['id' => 'NK-ucar', 'name' => 'Own Ucar Gida Insaat Sanayi ve Ticaret Limited Sirketi', 'countries' => 'tr'],
+            ['id' => 'NK-atadoruk', 'name' => 'Atadoruk Havacilik Savunma Sanayi Ticaret Limited Sirketi', 'aliases' => ['Atadoruk Aviation'], 'countries' => 'tr'],
+            ['id' => 'NK-sinerji', 'name' => 'SINERJI ENDUSTRIYEL EKIPMAN VE INSAAT MALZEMELERI DIS TICARET LIMITED SIRKETI', 'countries' => 'tr'],
+            ['id' => 'NK-demirci', 'name' => 'DEMIRCI BILISIM TICARET SANAYI LIMITED SIRKETI', 'countries' => 'tr'],
+            ['id' => 'NK-vtb', 'name' => 'VTB Bank', 'aliases' => ['VTB']],
+            ['id' => 'NK-gaz', 'name' => 'Gaz Group', 'aliases' => ['Gaz PAO']],
+            ['id' => 'NK-mts', 'name' => 'Публічне акціонерне товариство "Мобільні телесистеми"', 'aliases' => ['MTS']],
+            ['id' => 'NK-tmtech', 'name' => 'LIMITED LIABILITY COMPANY TM TECH'],
+            ['id' => 'NK-7tv', 'name' => 'LIMITED LIABILITY COMPANY 7TV MEDIA GROUP', 'aliases' => ['7TV MEDIA GRUPPA']],
+            ['id' => 'NK-eds', 'name' => 'JSC Emergency Digital Solutions (EDS)', 'aliases' => ['EDS', 'Joint Stock Company Emergency Digital Solutions']],
+            ['id' => 'NK-rsb', 'name' => 'RSB Group', 'aliases' => ['RSB Grupp']],
+            ['id' => 'NK-sd', 'name' => 'S&D SOLUTIONS LIMITED LIABILITY COMPANY'],
+        ];
+    }
 }
