@@ -8,6 +8,7 @@ use App\Domains\Advisor\Outreach\Models\AuditEntry;
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Services\CompanyService;
 use App\Domains\Advisor\Outreach\Services\DedupeService;
+use App\Domains\Advisor\Outreach\Services\SanctionsService;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\RuleViolation;
 use App\Domains\Advisor\Outreach\Support\Stage;
@@ -155,14 +156,41 @@ class CompanyRulesTest extends OutreachTestCase
     {
         $actor = Actor::ui($this->viloyat());
         $this->country('XA');
-        $this->upsert($actor, ['name' => 'Acme', 'domain' => 'sanction.test', 'country_code' => 'XA']);
+        $created = $this->upsert($actor, ['name' => 'Acme', 'domain' => 'sanction.test', 'country_code' => 'XA'])['company'];
 
-        $company = $this->upsert($actor, ['domain' => 'sanction.test', 'sanctions_status' => 'hit'])['company'];
+        $company = app(SanctionsService::class)->mark($actor, $created->id, 'hit', 'EU list entry EU.1');
         $this->assertSame(Stage::BLOCKED_SANCTIONS, $company->stage);
+        $this->assertSame(0, $company->icp_score);
 
-        $this->assertViolation(RuleViolation::IRREVERSIBLE, fn () => $this->upsert(
-            $actor, ['domain' => 'sanction.test', 'sanctions_status' => 'clear'],
+        $this->assertViolation(RuleViolation::IRREVERSIBLE, fn () => app(SanctionsService::class)->mark(
+            $actor, $created->id, 'clear', 'recheck',
         ));
+    }
+
+    /** Review I4: sanctions_status changes only through SanctionsService (mark_sanctions, the card control). */
+    public function test_the_sanctions_status_is_never_written_through_a_company_upsert(): void
+    {
+        $actor = Actor::ui($this->viloyat());
+        $this->country('XA');
+        $existing = $this->upsert($actor, ['name' => 'Acme', 'domain' => 'side-door.test', 'country_code' => 'XA'])['company'];
+        app(SanctionsService::class)->mark($actor, $existing->id, 'clear', 'Checked by hand');
+
+        foreach (['hit', 'clear', 'unchecked', null] as $status) {
+            $this->assertViolation(RuleViolation::SANCTIONS_READ_ONLY, fn () => $this->upsert(
+                $actor, ['domain' => 'side-door.test', 'name' => 'Acme 2', 'sanctions_status' => $status],
+            ));
+            $this->assertViolation(RuleViolation::SANCTIONS_READ_ONLY, fn () => $this->upsert(
+                $actor, ['name' => 'New', 'domain' => 'side-door-new.test', 'country_code' => 'XA', 'sanctions_status' => $status],
+            ));
+        }
+
+        $this->assertSame('clear', $existing->fresh()->sanctions_status);
+        $this->assertSame('Acme', $existing->fresh()->name);
+        $this->assertFalse(Company::query()->where('domain', 'side-door-new.test')->exists());
+        $this->actingAs($this->viloyat(), 'sanctum')->postJson('/api/advisor/outreach/companies', [
+            'name' => 'Acme', 'domain' => 'side-door.test', 'country_code' => 'XA', 'sanctions_status' => 'hit',
+        ])->assertStatus(422)->assertJsonPath('reason', RuleViolation::SANCTIONS_READ_ONLY);
+        $this->assertSame('clear', $existing->fresh()->sanctions_status);
     }
 
     public function test_bolinma_cannot_write_leads(): void

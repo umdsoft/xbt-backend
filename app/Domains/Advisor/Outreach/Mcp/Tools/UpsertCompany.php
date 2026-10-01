@@ -14,7 +14,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
 #[Name('upsert_company')]
-#[Description('Create or update a lead (foreign IT company), matched by normalized domain. Companies from excluded or non-target countries are rejected (reason country_excluded / country_unknown). A domain owned by another advisor returns reason duplicate with the owner name. ICP score and tier are computed by the server from employees, industry, has_offshore_center, open_roles_6m, client_regions and languages: fill all you know, or the lead scores 0 (tier C). Stage and owner cannot be set here. Setting sanctions_status=hit blocks the lead permanently.')]
+#[Description('Create or update a lead (foreign IT company), matched by normalized domain. Companies from excluded or non-target countries are rejected (reason country_excluded / country_unknown). A domain owned by another advisor returns reason duplicate with the owner name. ICP score and tier are computed by the server from employees, industry, has_offshore_center, open_roles_6m, client_regions and languages: fill all you know, or the lead scores 0 (tier C). Stage, owner and the sanctions status cannot be set here (sending sanctions_status is refused with reason sanctions_read_only): the server screens sanctions itself, and mark_sanctions records a person\'s decision.')]
 #[IsIdempotent]
 class UpsertCompany extends OutreachTool
 {
@@ -63,7 +63,6 @@ class UpsertCompany extends OutreachTool
             'source' => $schema->string()->description('Where the lead was found (URL or source name).'),
             'export_contract_usd' => $schema->integer()->min(0),
             'parent_revenue_usd' => $schema->integer()->min(0),
-            'sanctions_status' => $schema->string()->enum(CompanyService::SANCTIONS),
         ];
     }
 }

@@ -26,7 +26,9 @@ use Illuminate\Validation\Rule;
  *  - a domain owned by another advisor -> duplicate, owner name only;
  *  - icp_score / tier are recomputed on every write, never taken from input;
  *  - stage and owner are not writable here (StageMachine / reassignOwner);
- *  - sanctions `hit` is irreversible and moves the lead to blocked_sanctions.
+ *  - sanctions_status is never written here (review fix round 1, I4): an upsert carrying it is refused
+ *    (sanctions_read_only); it changes only through SanctionsService::mark (applySanctionsStatus) and the
+ *    system reset of SanctionsReopener. `hit` is irreversible and moves the lead to blocked_sanctions.
  */
 final class CompanyService
 {
@@ -39,7 +41,7 @@ final class CompanyService
     private const WRITABLE = [
         'name', 'country_code', 'region_city', 'employees', 'industry', 'has_offshore_center',
         'open_roles_6m', 'client_regions', 'languages', 'source',
-        'export_contract_usd', 'parent_revenue_usd', 'sanctions_status',
+        'export_contract_usd', 'parent_revenue_usd',
     ];
 
     public function __construct(
@@ -77,7 +79,8 @@ final class CompanyService
             'source' => ['nullable', 'string', 'max:255'],
             'export_contract_usd' => ['nullable', 'integer', 'min:0'],
             'parent_revenue_usd' => ['nullable', 'integer', 'min:0'],
-            'sanctions_status' => ['nullable', Rule::in(self::SANCTIONS)],
+            // Never written by an upsert: kept in the rules only so that upsert() can refuse it with a clear reason.
+            'sanctions_status' => ['sometimes'],
         ];
     }
 
@@ -88,6 +91,12 @@ final class CompanyService
     public function upsert(Actor $actor, array $data): array
     {
         $this->gate->require($actor, OutreachGate::MANAGE);
+        if (array_key_exists('sanctions_status', $data)) {
+            throw new RuleViolation(
+                RuleViolation::SANCTIONS_READ_ONLY,
+                'Санкция ҳолати бу ерда белгиланмайди: компания карточкасидаги «Санкция текшируви» орқали (MCP: mark_sanctions).',
+            );
+        }
 
         $domain = Normalize::domain((string) ($data['domain'] ?? ''));
         if ($domain === null) {
@@ -133,6 +142,25 @@ final class CompanyService
         });
     }
 
+    /**
+     * Only for SanctionsService::mark, inside its transaction with the row locked: the one way a status reaches
+     * `clear` or `hit`. `hit` is irreversible, blocks the lead (blocked_sanctions) and zeroes the ICP score.
+     */
+    public function applySanctionsStatus(Actor $actor, Company $company, string $status): Company
+    {
+        $wasHit = $company->sanctions_status === 'hit';
+        if ($wasHit && $status !== 'hit') {
+            throw new RuleViolation(RuleViolation::IRREVERSIBLE, 'Санкция белгиси олиб ташланмайди.');
+        }
+        $company->forceFill(['sanctions_status' => $status])->save();
+        $this->audit->log($actor, 'company.updated', 'company', $company->id, ['fields' => ['sanctions_status']]);
+        if (! $wasHit && $status === 'hit') {
+            $this->stages->apply($actor, $company, Stage::BLOCKED_SANCTIONS, 'sanctions_hit');
+        }
+
+        return $this->rescore($company);
+    }
+
     /** Recompute and persist the ICP score. Call inside the caller's transaction. */
     public function rescore(Company $company): Company
     {
@@ -173,12 +201,6 @@ final class CompanyService
         }
 
         $created = ! $company->exists;
-        $wasHit = $company->sanctions_status === 'hit';
-
-        if ($wasHit && isset($fields['sanctions_status']) && $fields['sanctions_status'] !== 'hit') {
-            throw new RuleViolation(RuleViolation::IRREVERSIBLE, 'Санкция белгиси олиб ташланмайди.');
-        }
-
         $company->fill($fields);
         $changes = $created ? [] : array_keys($company->getDirty());
         $company->save();
@@ -187,9 +209,6 @@ final class CompanyService
             ? ['domain' => $domain, 'country_code' => $company->country_code, 'name' => $company->name]
             : ['fields' => $changes]);
 
-        if (! $wasHit && $company->sanctions_status === 'hit') {
-            $this->stages->apply($actor, $company, Stage::BLOCKED_SANCTIONS, 'sanctions_hit');
-        }
         if (in_array('name', $changes, true)) {
             $this->sanctionsReopener->recheck($actor, $company); // a system clear held only for the old name
         }

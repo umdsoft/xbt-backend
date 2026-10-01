@@ -64,7 +64,7 @@ final class SanctionsService
             }
 
             if ($previous !== $status) {
-                $company = $this->companies->upsert($actor, ['domain' => $company->domain, 'sanctions_status' => $status])['company'];
+                $company = $this->companies->applySanctionsStatus($actor, $company, $status);
             }
 
             $company->forceFill([

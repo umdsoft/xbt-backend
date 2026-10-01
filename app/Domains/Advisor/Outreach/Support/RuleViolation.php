@@ -49,6 +49,9 @@ final class RuleViolation extends RuntimeException
     /** The record exists but is not editable in its current status. */
     public const NOT_EDITABLE = 'not_editable';
 
+    /** sanctions_status is set only through the sanctions check (mark_sanctions, the company card), never an upsert. */
+    public const SANCTIONS_READ_ONLY = 'sanctions_read_only';
+
     /** @param  array<string, mixed>  $context */
     public function __construct(
         public readonly string $reason,

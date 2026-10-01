@@ -253,6 +253,21 @@ class McpMailToolsTest extends OutreachTestCase
         $this->assertSame('irreversible', $this->refused('mark_sanctions', ['company_id' => $company->id, 'status' => 'clear', 'source' => 'recheck'])['reason']);
     }
 
+    /** Review I4: the upsert tools have no side door to sanctions_status. */
+    public function test_upsert_tools_cannot_set_the_sanctions_status(): void
+    {
+        $company = $this->company($this->owner, ['country_code' => $this->country()->code]);
+
+        $one = $this->refused('upsert_company', ['domain' => $company->domain, 'name' => $company->name, 'country_code' => $company->country_code, 'sanctions_status' => 'hit']);
+        $this->assertSame('sanctions_read_only', $one['reason']);
+        $many = $this->ok('upsert_companies', ['items' => [['domain' => $company->domain, 'name' => $company->name, 'country_code' => $company->country_code, 'sanctions_status' => 'clear']]]);
+        $this->assertSame('sanctions_read_only', $many['results'][0]['reason']);
+        $this->assertSame('unchecked', $company->fresh()->sanctions_status);
+
+        $tools = collect($this->rpc('tools/list')->json('result.tools'))->keyBy('name');
+        $this->assertArrayNotHasKey('sanctions_status', $tools['upsert_company']['inputSchema']['properties']);
+    }
+
     public function test_save_meeting_and_done_is_not_offered(): void
     {
         $company = $this->company($this->owner, ['stage' => Stage::REPLIED]);
