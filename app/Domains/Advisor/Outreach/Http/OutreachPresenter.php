@@ -9,6 +9,7 @@ use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Models\Contact;
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Models\Touch;
+use App\Domains\Advisor\Outreach\Services\Sanctions\SanctionsStatus;
 use App\Models\User;
 use Illuminate\Support\Collection;
 
@@ -23,6 +24,8 @@ final class OutreachPresenter
 {
     /** @var array<string, ?string> */
     private array $names = [];
+
+    public function __construct(private readonly SanctionsStatus $sanctions) {}
 
     /** @param  iterable<?string>  $ids */
     public function preloadNames(iterable $ids): self
@@ -92,6 +95,8 @@ final class OutreachPresenter
             'sanctions_status' => $c->sanctions_status,
             'sanctions_checked_at' => $c->sanctions_checked_at?->toIso8601String(),
             'sanctions_source' => $c->sanctions_source,
+            // the automatic screening's latest possible match, for a person to decide (null once decided)
+            'sanctions_possible' => $this->sanctions->forCompany($c),
             'icp_breakdown' => $breakdown,
             'next_stages' => $nextStages,
             'facts' => $c->facts,

@@ -254,6 +254,53 @@ class SanctionsScreeningTest extends OutreachTestCase
         $this->artisan('outreach:sanctions-preview')->expectsOutputToContain('stale')->assertFailed();
     }
 
+    /** Review I5: the person deciding sees every candidate, with its lists, countries and OpenSanctions page. */
+    public function test_the_company_card_shows_the_candidates_of_a_possible_match(): void
+    {
+        $this->installDataset([...$this->sanctionedRows(), ...$this->realStyleRows()]);
+        $lead = $this->lead('Kaspersky Hikvision', ['domain' => 'kh-'.uniqid().'.test']);
+        $this->screen();
+        $api = $this->actingAs($this->viloyat(), 'sanctum');
+
+        $card = $api->getJson('/api/advisor/outreach/companies/'.$lead->id)->assertOk()->json('company.sanctions_possible');
+
+        $this->assertSame(self::UPDATED_AT, $card['dataset_updated_at']);
+        $this->assertSame(2, $card['candidates_total']);
+        $byId = collect($card['candidates'])->keyBy('entity_id');
+        $this->assertSame(['NK-hik', 'NK-kasp'], $byId->keys()->sort()->values()->all());
+        $hik = $byId['NK-hik'];
+        $this->assertSame('Hangzhou Hikvision Digital Technology Co., Ltd.', $hik['name']);
+        $this->assertSame(['cn'], $hik['countries']);
+        $this->assertContains('US OFAC Specially Designated Nationals (SDN) List', $hik['datasets']);
+        $this->assertSame('hikvision', $hik['matched_name']);
+        $this->assertSame('https://www.opensanctions.org/entities/NK-hik/', $hik['url']);
+
+        // the panel names the first two and how many there are
+        $row = collect($api->getJson('/api/advisor/outreach/sending/pipeline')->json('sanctions.possible'))->firstWhere('company_id', $lead->id);
+        $this->assertCount(2, $row['candidates']);
+        $this->assertSame(2, $row['candidates_total']);
+
+        // once a person decides, the card no longer offers the candidates
+        $lead->forceFill(['sanctions_status' => 'clear'])->save();
+        $this->assertNull($api->getJson('/api/advisor/outreach/companies/'.$lead->id)->json('company.sanctions_possible'));
+    }
+
+    public function test_a_lead_without_a_possible_match_has_no_candidates_on_its_card(): void
+    {
+        $this->installDataset();
+        $lead = $this->lead('Exadel Inc');
+
+        $this->assertNull($this->actingAs($this->viloyat(), 'sanctum')->getJson('/api/advisor/outreach/companies/'.$lead->id)->json('company.sanctions_possible'));
+        $this->assertArrayHasKey('sanctions_possible', $this->actingAs($this->viloyat(), 'sanctum')->getJson('/api/advisor/outreach/companies/'.$lead->id)->json('company'));
+    }
+
+    public function test_the_panel_says_how_old_the_data_may_be(): void
+    {
+        config(['outreach.sanctions.max_age_days' => 5]);
+
+        $this->assertSame(5, $this->actingAs($this->viloyat(), 'sanctum')->getJson('/api/advisor/outreach/sending/pipeline')->json('sanctions.max_age_days'));
+    }
+
     public function test_a_possible_match_leaves_the_list_once_a_person_decides(): void
     {
         $this->installDataset();

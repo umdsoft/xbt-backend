@@ -38,6 +38,7 @@ final class SanctionsStatus
         return [
             'enabled' => (bool) config('outreach.sanctions.enabled'),
             'dataset_updated_at' => $updatedAt,
+            'max_age_days' => SanctionsDataset::maxAgeDays(),
             // missing or older than max_age_days: the pipeline screens nothing
             'stale' => ! ($this->dataset->hasIndex() && $this->dataset->isFresh($updatedAt, $now)),
             'refresh_error' => ($last['outcome'] ?? null) === 'failed' ? (string) ($last['detail'] ?? '') : null,

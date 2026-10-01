@@ -313,7 +313,8 @@ class SanctionsRefreshTest extends TestCase
         $instructions = (new ReflectionClass(OutreachServer::class))->getAttributes(Instructions::class)[0]->newInstance()->value;
 
         $this->assertStringContainsString('the server screens verified companies by itself', $instructions);
-        $this->assertStringContainsString('call mark_sanctions only when the user asks you about such a possible match', $instructions);
+        $this->assertStringContainsString('call mark_sanctions only with the user\'s explicit decision', $instructions);
+        $this->assertStringContainsString('show the candidates from get_company', $instructions);
         $this->assertStringNotContainsString('Mail loop: mark_sanctions', $instructions);
     }
 

@@ -10,7 +10,9 @@ use App\Domains\Advisor\Outreach\Models\Contact;
 use App\Domains\Advisor\Outreach\Models\McpToken;
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Models\Reply;
+use App\Domains\Advisor\Outreach\Services\AuditLogger;
 use App\Domains\Advisor\Outreach\Services\McpTokenService;
+use App\Domains\Advisor\Outreach\Services\Pipeline\SanctionsStep;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\Stage;
 use App\Models\User;
@@ -251,6 +253,23 @@ class McpMailToolsTest extends OutreachTestCase
         $hit = $this->ok('mark_sanctions', ['company_id' => $company->id, 'status' => 'hit', 'source' => 'EU list entry EU.123']);
         $this->assertSame(Stage::BLOCKED_SANCTIONS, $hit['company']['stage']);
         $this->assertSame('irreversible', $this->refused('mark_sanctions', ['company_id' => $company->id, 'status' => 'clear', 'source' => 'recheck'])['reason']);
+    }
+
+    /** Review I5: Claude sees the candidates a person asks about. */
+    public function test_get_company_shows_the_candidates_of_a_possible_match(): void
+    {
+        $company = $this->company($this->owner);
+        app(AuditLogger::class)->log(Actor::system(), SanctionsStep::POSSIBLE_MATCH, 'company', $company->id, [
+            'dataset' => 'v1', 'dataset_updated_at' => '2026-10-01T07:47:01', 'screened' => [],
+            'candidates' => [['entity_id' => 'NK-x', 'name' => 'Listed Corp', 'matched_name' => 'listed corp', 'datasets' => ['EU Sanctions Map'], 'countries' => ['ru'], 'rule' => 'exact', 'screened' => 'crm']],
+            'candidates_total' => 1,
+        ]);
+
+        $data = $this->ok('get_company', ['company_id' => $company->id]);
+
+        $candidate = $data['company']['sanctions_possible']['candidates'][0];
+        $this->assertSame('Listed Corp', $candidate['name']);
+        $this->assertSame('https://www.opensanctions.org/entities/NK-x/', $candidate['url']);
     }
 
     /** Review I4: the upsert tools have no side door to sanctions_status. */
