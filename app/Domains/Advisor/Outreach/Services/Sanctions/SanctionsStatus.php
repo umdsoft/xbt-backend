@@ -7,13 +7,15 @@ namespace App\Domains\Advisor\Outreach\Services\Sanctions;
 use App\Domains\Advisor\Outreach\Models\AuditEntry;
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Services\Pipeline\SanctionsStep;
+use App\Domains\Advisor\Outreach\Support\BlockedCountries;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
  * The automatic sanctions screening on the Sending page's pipeline panel: the data's date and freshness, today's
- * automatic results and the leads with a possible match that wait for a person (company card → sanctions control).
+ * automatic results and the leads with a possible match that wait for a person (company card → sanctions control,
+ * or the bulk review page: review()).
  */
 final class SanctionsStatus
 {
@@ -107,10 +109,89 @@ final class SanctionsStatus
         ];
     }
 
+    /**
+     * The leads waiting for a person (waiting(): the panel counts the same ones), for the bulk review page: strong
+     * matches first (strong()), then by company name. Every waiting lead is read to order them; they are the possible
+     * matches the automatic screening left, a few hundred at most.
+     *
+     * @return array{rows: list<array{company: array<string, mixed>, screened: list<array{kind: string, name: string}>,
+     *     candidates: list<array<string, mixed>>, candidates_total: int, flagged_at: ?string, dataset_updated_at: ?string, strong: bool}>,
+     *     total: int}
+     */
+    public function review(int $page, int $perPage): array
+    {
+        $rows = $this->waiting()
+            ->get(['p.entity_id', 'p.payload_json', 'p.created_at', 'c.name', 'c.domain', 'c.country_code', 'c.tier', 'c.stage'])
+            ->map(fn (object $row): array => self::reviewRow($row))
+            ->sort(static fn (array $a, array $b): int => [$b['strong'], mb_strtolower($a['company']['name']), $a['company']['id']]
+                <=> [$a['strong'], mb_strtolower($b['company']['name']), $b['company']['id']])
+            ->values();
+
+        return ['rows' => $rows->slice(($page - 1) * $perPage, $perPage)->values()->all(), 'total' => $rows->count()];
+    }
+
     /** The entity's public page on OpenSanctions. */
     public static function entityUrl(string $entityId): string
     {
         return 'https://www.opensanctions.org/entities/'.rawurlencode($entityId).'/';
+    }
+
+    /** @return array<string, mixed> */
+    private static function reviewRow(object $row): array
+    {
+        $payload = json_decode((string) $row->payload_json, true);
+        $payload = is_array($payload) ? $payload : [];
+        $candidates = self::candidates($payload);
+        $screened = self::screened($payload);
+
+        return [
+            'company' => [
+                'id' => (string) $row->entity_id, 'name' => (string) $row->name, 'domain' => (string) $row->domain,
+                'country_code' => (string) $row->country_code, 'tier' => $row->tier, 'stage' => (string) $row->stage,
+            ],
+            'screened' => $screened,
+            'candidates' => array_map(static fn (array $c): array => $c + ['url' => self::entityUrl($c['entity_id'])], $candidates),
+            'candidates_total' => is_int($payload['candidates_total'] ?? null) ? $payload['candidates_total'] : count($candidates),
+            'flagged_at' => $row->created_at !== null ? Carbon::parse($row->created_at)->toIso8601String() : null,
+            'dataset_updated_at' => is_string($payload['dataset_updated_at'] ?? null) ? $payload['dataset_updated_at'] : null,
+            'strong' => self::strong($screened, $candidates),
+        ];
+    }
+
+    /**
+     * A candidate's name normalised as the screening normalises names (SanctionsNames::normalise), or the listed name
+     * or alias it matched on, equals one of the lead's screened names: the page highlights it and never ticks it in bulk.
+     *
+     * @param  list<array{kind: string, name: string}>  $screened
+     * @param  list<array{entity_id: string, name: string, matched_name: ?string}>  $candidates
+     */
+    private static function strong(array $screened, array $candidates): bool
+    {
+        $names = array_flip(array_column($screened, 'name'));
+        foreach ($candidates as $c) {
+            $normalised = SanctionsNames::available() ? SanctionsNames::normalise($c['name']) : '';
+            if (isset($names[$normalised]) || ($c['matched_name'] !== null && isset($names[$c['matched_name']]))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload  a possible-match audit payload
+     * @return list<array{kind: string, name: string}> the names the screening compared
+     */
+    private static function screened(array $payload): array
+    {
+        $out = [];
+        foreach (is_array($payload['screened'] ?? null) ? $payload['screened'] : [] as $s) {
+            if (is_array($s) && is_string($s['kind'] ?? null) && is_string($s['name'] ?? null) && $s['name'] !== '') {
+                $out[] = ['kind' => $s['kind'], 'name' => $s['name']];
+            }
+        }
+
+        return $out;
     }
 
     /**
@@ -146,7 +227,10 @@ final class SanctionsStatus
         return $query->whereRaw("jsonb_array_length(coalesce(payload_json->'candidates', '[]'::jsonb)) > 0");
     }
 
-    /** Leads still `unchecked` with their latest possible match that named a candidate. */
+    /**
+     * Leads still `unchecked` with their latest possible match that named a candidate. Blocked countries' leads are
+     * left out: they are archived and never written to (owner decision 2026-10-02).
+     */
     private function waiting(): Builder
     {
         $latest = self::withCandidates(AuditEntry::query()->toBase())
@@ -156,6 +240,7 @@ final class SanctionsStatus
 
         return DB::connection('advisor')->query()->fromSub($latest, 'p')
             ->join('outreach_companies as c', fn ($join) => $join->whereRaw('c.id::text = p.entity_id'))
-            ->where('c.sanctions_status', 'unchecked');
+            ->where('c.sanctions_status', 'unchecked')
+            ->whereNotIn('c.country_code', BlockedCountries::all());
     }
 }

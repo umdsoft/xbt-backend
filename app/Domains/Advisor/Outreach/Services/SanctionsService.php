@@ -42,15 +42,24 @@ final class SanctionsService
     }
 
     /**
-     * @param  array<string, mixed>  $auditContext  extra audit fields, e.g. the names the automatic screening compared
-     *                                              (SanctionsStep; SanctionsReopener reads them back)
+     * Who may record a sanctions decision: outreach.manage and every lead in sight (viloyat; the system too). mark()
+     * asks, and so does the bulk review of possible matches (SanctionsReview) before it shows or clears anything.
      */
-    public function mark(Actor $actor, string $companyId, string $status, string $source, array $auditContext = []): Company
+    public function authorize(Actor $actor): void
     {
         $this->gate->require($actor, OutreachGate::MANAGE);
         if (! $this->gate->actorSeesAll($actor)) {
             throw new RuleViolation(RuleViolation::FORBIDDEN, 'Санкция натижасини фақат вилоят маслаҳатчиси белгилайди.');
         }
+    }
+
+    /**
+     * @param  array<string, mixed>  $auditContext  extra audit fields, e.g. the names the automatic screening compared
+     *                                              (SanctionsStep; SanctionsReopener reads them back)
+     */
+    public function mark(Actor $actor, string $companyId, string $status, string $source, array $auditContext = []): Company
+    {
+        $this->authorize($actor);
         if (! in_array($status, self::STATUSES, true)) {
             throw new RuleViolation(RuleViolation::INVALID_INPUT, 'Санкция ҳолати нотўғри.', ['allowed' => self::STATUSES]);
         }

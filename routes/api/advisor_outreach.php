@@ -10,6 +10,7 @@ use App\Domains\Advisor\Outreach\Http\Controllers\LetterPreviewController;
 use App\Domains\Advisor\Outreach\Http\Controllers\MailController;
 use App\Domains\Advisor\Outreach\Http\Controllers\McpTokenController;
 use App\Domains\Advisor\Outreach\Http\Controllers\ReferenceController;
+use App\Domains\Advisor\Outreach\Http\Controllers\SanctionsReviewController;
 use App\Domains\Advisor\Outreach\Http\Controllers\SendingController;
 use App\Domains\Advisor\Outreach\Http\Controllers\UnsubscribeController;
 use App\Domains\Advisor\Outreach\Mcp\AuthenticateMcpToken;
@@ -60,6 +61,9 @@ Route::middleware(['auth:sanctum', 'advisor'])
         Route::post('/replies/{id}/handled', [InboxController::class, 'handled'])->name('replies.handled');
         Route::get('/companies/{id}/thread', [InboxController::class, 'thread'])->name('companies.thread');
         Route::post('/companies/{id}/sanctions', [MailController::class, 'sanctions'])->name('companies.sanctions');
+        // Bulk review of the screening's possible matches (viloyat; clear only, never hit; no MCP tool).
+        Route::get('/sanctions/review', [SanctionsReviewController::class, 'index'])->name('sanctions.review');
+        Route::post('/sanctions/review/clear', [SanctionsReviewController::class, 'clear'])->name('sanctions.review.clear');
         Route::post('/contacts/{id}/unsubscribe', [MailController::class, 'unsubscribe'])->name('contacts.unsubscribe');
         Route::post('/series', [MailController::class, 'storeSeries'])->name('series.store');
         Route::get('/meetings', [MailController::class, 'meetings'])->name('meetings.index');
