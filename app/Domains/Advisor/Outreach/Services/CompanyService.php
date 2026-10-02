@@ -24,7 +24,8 @@ use Illuminate\Validation\Rule;
  *
  * Rules enforced here, not in callers:
  *  - excluded or unknown country -> rejected; a blocked country (Support\BlockedCountries) too, on create and on
- *    an update that sends it (an update may still move a lead out of one);
+ *    an update that sends it; moving a lead out of a blocked country is a correction only a viloyat advisor makes
+ *    in the web UI, audited as company.country_corrected;
  *  - a domain owned by another advisor -> duplicate, owner name only;
  *  - icp_score / tier are recomputed on every write, never taken from input;
  *  - stage and owner are not writable here (StageMachine / reassignOwner);
@@ -187,6 +188,8 @@ final class CompanyService
             throw $this->duplicate($actor, $company);
         }
 
+        $corrected = $company !== null ? $this->blockedCountryCorrection($actor, $company, $fields) : null;
+
         if ($company === null) {
             foreach (['name', 'country_code'] as $required) {
                 if (! isset($fields[$required])) {
@@ -210,12 +213,42 @@ final class CompanyService
         $this->audit->log($actor, $created ? 'company.created' : 'company.updated', 'company', $company->id, $created
             ? ['domain' => $domain, 'country_code' => $company->country_code, 'name' => $company->name]
             : ['fields' => $changes]);
+        if ($corrected !== null) {
+            $this->audit->log($actor, 'company.country_corrected', 'company', $company->id, [
+                'from' => $corrected, 'to' => $company->country_code, 'reason' => 'blocked_country_corrected',
+            ]);
+        }
 
         if (in_array('name', $changes, true)) {
             $this->sanctionsReopener->recheck($actor, $company); // a system clear held only for the old name
         }
 
         return ['company' => $this->rescore($company), 'created' => $created];
+    }
+
+    /**
+     * A lead stored under a blocked country moves to another country only as a correction by a viloyat advisor in the
+     * web UI (a company recorded under the wrong country); MCP, district advisors and the system get the blocked-country
+     * refusal, so hunting can never bring a blocked company back by re-declaring its country.
+     *
+     * @param  array<string, mixed>  $fields
+     * @return string|null the blocked country it leaves (to audit the correction), or null when this is no such move
+     */
+    private function blockedCountryCorrection(Actor $actor, Company $company, array $fields): ?string
+    {
+        $from = (string) $company->country_code;
+        if (! isset($fields['country_code']) || $fields['country_code'] === $from || ! BlockedCountries::blocks($from)) {
+            return null;
+        }
+        if ($actor->via !== Stage::VIA_UI || ! $this->gate->actorSeesAll($actor)) {
+            throw new RuleViolation(
+                RuleViolation::COUNTRY_BLOCKED,
+                BlockedCountries::refusal($from),
+                ['country_code' => $from, 'requested' => $fields['country_code']],
+            );
+        }
+
+        return $from;
     }
 
     private function assertCountryAllowed(string $code): void

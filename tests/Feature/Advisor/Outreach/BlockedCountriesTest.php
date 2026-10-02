@@ -143,6 +143,39 @@ class BlockedCountriesTest extends OutreachTestCase
         $this->assertSame('XA', $wrong->fresh()->country_code);
     }
 
+    /**
+     * Compliance fix round, finding 2: moving a lead out of a blocked country is a correction only a viloyat advisor
+     * makes in the web UI, audited; MCP and district advisors get the blocked-country refusal.
+     */
+    public function test_only_a_viloyat_advisor_in_the_ui_moves_a_lead_out_of_a_blocked_country(): void
+    {
+        $tuman = $this->tuman();
+        $lead = $this->blockedLead(['owner_user_id' => $tuman->id, 'stage' => Stage::CLOSED_RESTRICTED]);
+        $payload = ['name' => $lead->name, 'domain' => $lead->domain, 'country_code' => 'XA'];
+
+        // MCP (Claude for the viloyat token owner) is refused.
+        $issued = app(McpTokenService::class)->issue(Actor::ui($this->owner), 'test');
+        RateLimiter::clear('outreach-mcp-w:'.$this->owner->id);
+        RateLimiter::clear('outreach-mcp-d:'.$this->owner->id.':'.now()->toDateString());
+        $mcp = $this->mcpResult($this->mcp($issued['plain_text'], 'upsert_company', $payload));
+        $this->assertTrue($mcp['error']);
+        $this->assertSame(RuleViolation::COUNTRY_BLOCKED, $mcp['data']['reason']);
+        $this->assertSame(BlockedCountries::refusal($this->blocked), $mcp['data']['message']);
+
+        // The district advisor who owns the lead is refused in the UI too.
+        $this->actingAs($tuman, 'sanctum')->postJson(self::BASE.'/companies', $payload)
+            ->assertStatus(422)->assertJsonPath('reason', RuleViolation::COUNTRY_BLOCKED);
+        $this->assertSame($this->blocked, $lead->fresh()->country_code);
+        $this->assertFalse(AuditEntry::query()->where('entity_id', $lead->id)->where('action', 'company.country_corrected')->exists());
+
+        // A viloyat advisor corrects it in the UI; the correction is audited as that person.
+        $this->actingAs($this->owner, 'sanctum')->postJson(self::BASE.'/companies', $payload)->assertOk();
+        $this->assertSame('XA', $lead->fresh()->country_code);
+        $audit = AuditEntry::query()->where('entity_id', $lead->id)->where('action', 'company.country_corrected')->sole();
+        $this->assertSame(['user', 'ui', $this->owner->id], [$audit->actor, $audit->via, $audit->actor_user_id]);
+        $this->assertEquals(['from' => $this->blocked, 'to' => 'XA', 'reason' => 'blocked_country_corrected'], $audit->payload_json);
+    }
+
     public function test_mcp_create_company_refuses_a_blocked_country(): void
     {
         $issued = app(McpTokenService::class)->issue(Actor::ui($this->owner), 'test');
