@@ -17,9 +17,13 @@ other advisor routes. JSON everywhere. Dates ISO-8601.
 ## Errors
 
 - `422` `{ message, reason, context }` — business rule. `reason` codes:
-  `invalid_input, invalid_domain, country_unknown, country_excluded, duplicate,
+  `invalid_input, invalid_domain, country_unknown, country_excluded, country_blocked, duplicate,
   contact_limit, transition_not_allowed, transition_precondition, irreversible,
   not_approvable`. Laravel validation errors also 422 `{ message, errors }`.
+  - `country_blocked` (owner decision 2026-10-02): a company of a blocked country (`OUTREACH_BLOCKED_COUNTRIES`,
+    default `RU,BY`) on create or update, or a reopen of a `closed_restricted` lead while its country is blocked;
+    message `Бу давлат компаниялари билан ишланмайди (санкция хавфи): RU`, context `{ country_code }`.
+    Drafting, approval, the approval queue and the sender refuse such a lead with `check` / reason `country_blocked`.
 - `403` no permission, `404` not found **or another advisor's lead**.
 - `duplicate` context: `{ accessible:false, owner_name }` or
   `{ accessible:true, company_id, company_name, stage, tier, owner_name }`.
@@ -28,8 +32,10 @@ other advisor routes. JSON everywhere. Dates ISO-8601.
 
 - stage: `found, verified, awaiting_approval, sent, replied, meeting_booked,
   meeting_done, visit_or_mou, resident_or_office, closed_declined,
-  closed_no_contact, closed_unsubscribed, blocked_sanctions` (closed_no_contact: no email found;
-  found <-> closed_no_contact via UI or system only)
+  closed_no_contact, closed_restricted, closed_unsubscribed, blocked_sanctions` (closed_no_contact: no email found;
+  found <-> closed_no_contact via UI or system only; closed_restricted «Чекланган давлат»: a blocked country's lead,
+  set only by `outreach:archive-blocked-countries` (system) from any open stage, reopened to found via UI only once
+  the country is no longer blocked)
 - tier: `A, B, C`; created_via: `ui, mcp` (show "Claude" for `mcp`)
 - industry: `outsourcing, bpo_kpo, logistics_dispatch, agro_it, gamedev, software, other`
 - client_regions: `us, eu, uk, cis, mena, asia, other`
@@ -131,7 +137,7 @@ other advisor routes. JSON everywhere. Dates ISO-8601.
 
 Extra `reason` codes used here: `not_draftable` (with `context.check`: `contact_inactive,
 no_email, suppressed, sanctions_hit, lead_closed, stage_not_ready, low_tier, country_excluded,
-language_mismatch`), `already_open` (context `series_id` / `meeting_id`), `not_editable`.
+country_blocked, language_mismatch`), `already_open` (context `series_id` / `meeting_id`), `not_editable`.
 
 - `Reply = { id, kind, message_id, company_id, company_name, company_stage, contact_id, contact_name,
   from_email, received_at, classification, summary, classified_at, classified_via, handled_at,
@@ -182,3 +188,18 @@ language_mismatch`), `already_open` (context `series_id` / `meeting_id`), `not_e
 - `POST /companies/{id}/sanctions` (outreach.all) `{ status: clear|hit, source }`
   → `{ company: CompanyRow & { sanctions_status, sanctions_checked_at, sanctions_source } }`;
   `hit` is irreversible (`hit` → `clear` is 422 `irreversible`).
+- Bulk review of the automatic screening's possible matches (owner decision 2026-10-02; same check as the
+  per-company mark: outreach.manage + outreach.all, others 403 `forbidden`; no MCP tool):
+  - `GET /sanctions/review?page=&per_page=` (per_page ≤ 200, default 100) → `{ data: [ReviewRow], meta }`, strong rows
+    first, then by company name; leads of blocked countries are left out.
+    `ReviewRow = { company: { id, name, domain, country_code, tier, stage }, screened: [{ kind: crm|brand|domain, name }],
+    candidates: [{ entity_id, name, matched_name, datasets, countries, rule, url }], candidates_total, flagged_at,
+    dataset_updated_at, strong }` — `strong`: a candidate's normalised name (or the listed name it matched) equals a
+    screened name.
+  - `POST /sanctions/review/clear` `{ company_ids: [uuid] (1..200, distinct), confirm: true }` →
+    `{ results: [{ company_id, name, result: cleared|skipped|error, reason, message }], totals: { cleared, skipped, error } }`.
+    Each lead is marked `clear` through the per-company sanctions check as the logged-in person (audit
+    `company.sanctions_checked` with `bulk_review: true, reviewed_candidates: [entity ids]`), source
+    `Шубҳали мослик одам томонидан кўриб чиқилди (оммавий): мос эмас — <up to 3 candidate names>; OpenSanctions <data date>`.
+    Skipped (`reason`): `not_found`, `not_unchecked` (already clear or hit), `country_blocked`, `not_flagged` (no
+    possible-match record naming candidates). `hit` is never set here.
