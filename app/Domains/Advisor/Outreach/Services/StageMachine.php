@@ -8,6 +8,7 @@ use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Models\Contact;
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Support\Actor;
+use App\Domains\Advisor\Outreach\Support\BlockedCountries;
 use App\Domains\Advisor\Outreach\Support\RuleViolation;
 use App\Domains\Advisor\Outreach\Support\Stage;
 use Illuminate\Support\Facades\DB;
@@ -65,10 +66,33 @@ final class StageMachine
         return $company;
     }
 
+    /**
+     * Stage::nextFor() less the moves this lead's data refuses up front: a blocked country's lead is not offered a
+     * reopen (for the company card's buttons).
+     *
+     * @return array<int, string>
+     */
+    public function nextStages(Company $company, string $via): array
+    {
+        $next = Stage::nextFor($company->stage, $via);
+
+        return $company->stage === Stage::CLOSED_RESTRICTED && BlockedCountries::blocks($company->country_code)
+            ? array_values(array_diff($next, [Stage::FOUND]))
+            : $next;
+    }
+
     private function checkPreconditions(Actor $actor, Company $company, string $from, string $to): void
     {
         if ($from === Stage::CLOSED_DECLINED && ! $this->gate->actorSeesAll($actor)) {
             throw new RuleViolation(RuleViolation::FORBIDDEN, 'Рад этилган лидни фақат вилоят маслаҳатчиси қайта очади.');
+        }
+
+        if ($from === Stage::CLOSED_RESTRICTED && $to !== Stage::BLOCKED_SANCTIONS && BlockedCountries::blocks($company->country_code)) {
+            throw new RuleViolation(
+                RuleViolation::COUNTRY_BLOCKED,
+                BlockedCountries::refusal($company->country_code),
+                ['country_code' => $company->country_code],
+            );
         }
 
         if ($to === Stage::VERIFIED && $from === Stage::FOUND && ! $this->hasVerifiedContact($company)) {

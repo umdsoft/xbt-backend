@@ -15,6 +15,7 @@ use App\Domains\Advisor\Outreach\Services\Pipeline\SiteRead;
 use App\Domains\Advisor\Outreach\Services\Pipeline\SiteUnreachable;
 use App\Domains\Advisor\Outreach\Services\StageMachine;
 use App\Domains\Advisor\Outreach\Support\Actor;
+use App\Domains\Advisor\Outreach\Support\BlockedCountries;
 use App\Domains\Advisor\Outreach\Support\RuleViolation;
 use App\Domains\Advisor\Outreach\Support\Stage;
 use Illuminate\Database\Eloquent\Builder;
@@ -115,6 +116,8 @@ final class ContactsTidy
 
         return Company::query()
             ->where('stage', Stage::FOUND)
+            // A blocked country's lead is archived as closed_restricted, not searched (owner decision 2026-10-02).
+            ->whereNotIn('country_code', BlockedCountries::all())
             ->where(fn (Builder $q) => $q->where('stage_changed_at', '<=', $cutoff)
                 ->orWhere(fn (Builder $q) => $q->whereNull('stage_changed_at')->where('created_at', '<=', $cutoff)))
             ->whereDoesntHave('contacts', fn (Builder $c) => $c->active()->withVerifiedEmail())

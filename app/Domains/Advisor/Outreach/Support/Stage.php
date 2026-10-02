@@ -38,6 +38,12 @@ final class Stage
     /** No email to write to: set by the nightly website search (ContactsTidy) or a person; reopened to found. */
     public const CLOSED_NO_CONTACT = 'closed_no_contact';
 
+    /**
+     * A company of a blocked country (Support\BlockedCountries): set only by outreach:archive-blocked-countries,
+     * from any open stage; reopened to found by a person once the country is no longer blocked (StageMachine).
+     */
+    public const CLOSED_RESTRICTED = 'closed_restricted';
+
     public const BLOCKED_SANCTIONS = 'blocked_sanctions';
 
     /** Channels that may request a transition. */
@@ -53,7 +59,7 @@ final class Stage
         self::MEETING_BOOKED, self::MEETING_DONE, self::VISIT_OR_MOU, self::RESIDENT_OR_OFFICE,
     ];
 
-    public const CLOSED = [self::CLOSED_DECLINED, self::CLOSED_NO_CONTACT, self::CLOSED_UNSUBSCRIBED, self::BLOCKED_SANCTIONS];
+    public const CLOSED = [self::CLOSED_DECLINED, self::CLOSED_NO_CONTACT, self::CLOSED_RESTRICTED, self::CLOSED_UNSUBSCRIBED, self::BLOCKED_SANCTIONS];
 
     /**
      * Forward/backward moves inside the pipeline: from => [to => channels].
@@ -114,6 +120,9 @@ final class Stage
      * through the UI; the caller must additionally require the viloyat role.
      * A found lead without an email is archived (closed_no_contact) and
      * reopened (-> found) by the system or a person, never through MCP.
+     * A blocked country's lead is archived (closed_restricted) by the system
+     * only, from any open stage; a person reopens it (-> found), and
+     * StageMachine refuses that while the country is still blocked.
      */
     public static function allows(string $from, string $to, string $via): bool
     {
@@ -129,6 +138,16 @@ final class Stage
         if ($to === self::CLOSED_UNSUBSCRIBED) {
             // Unsubscribe is honoured immediately from any open stage.
             return ! self::isClosed($from);
+        }
+
+        if ($to === self::CLOSED_RESTRICTED) {
+            // Only outreach:archive-blocked-countries archives a blocked country's lead.
+            return $via === self::VIA_SYSTEM && ! self::isClosed($from);
+        }
+
+        if ($from === self::CLOSED_RESTRICTED) {
+            // Reopened by a person (StageMachine: only once the country is no longer blocked).
+            return $to === self::FOUND && $via === self::VIA_UI;
         }
 
         if ($to === self::CLOSED_DECLINED) {

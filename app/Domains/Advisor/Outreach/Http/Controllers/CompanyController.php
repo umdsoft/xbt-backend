@@ -165,7 +165,7 @@ class CompanyController extends OutreachController
             'company' => $this->present->companyDetail(
                 $company,
                 $this->scorer->score($company, $contacts)['breakdown'],
-                Stage::nextFor($company->stage, Stage::VIA_UI),
+                $this->stages->nextStages($company, Stage::VIA_UI),
             ) + ['can_edit' => $canEdit],
             'contacts' => $contacts->map(fn (Contact $c) => $this->present->contact($c))->all(),
             'messages' => $messages->map(fn (Message $m) => $this->present->message($m))->all(),

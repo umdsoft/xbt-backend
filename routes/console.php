@@ -2,6 +2,7 @@
 
 use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineSchedule;
 use App\Console\Commands\PruneInteriorPhotos;
+use App\Domains\Advisor\Outreach\Console\ArchiveBlockedCountriesCommand;
 use App\Domains\Advisor\Outreach\Console\ContactsTidyCommand;
 use App\Domains\Advisor\Outreach\Console\PollInboxCommand;
 use App\Domains\Advisor\Outreach\Console\PreviewLettersCommand;
@@ -83,6 +84,7 @@ ConsoleApplication::starting(function ($artisan) {
     // IT investment portal: content seed import and CMS accounts.
     $artisan->resolve(SeedContentCommand::class);
     $artisan->resolve(MakeItUserCommand::class);
+    $artisan->resolve(ArchiveBlockedCountriesCommand::class);
 });
 
 /*
@@ -140,6 +142,13 @@ Schedule::command('outreach:contacts-tidy')
     ->dailyAt('01:00')
     ->timezone('Asia/Tashkent')
     ->withoutOverlapping(ContactsTidyCommand::overlapMinutes());
+
+// Outreach: archive the open leads of blocked countries (owner decision 2026-10-02: RU, BY) as closed_restricted and
+// stop their series; daily, so a lead whose country is changed later is caught too. Nothing to do when none is blocked.
+Schedule::command('outreach:archive-blocked-countries')
+    ->dailyAt('01:10')
+    ->timezone('Asia/Tashkent')
+    ->withoutOverlapping(30);
 
 // Outreach: daily refresh of the OpenSanctions sanctions data the pipeline screens verified leads against (only a
 // new version, at most once a day). Inert when OUTREACH_SANCTIONS_ENABLED=false.

@@ -8,6 +8,7 @@ use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Models\Country;
 use App\Domains\Advisor\Outreach\Services\Sanctions\SanctionsReopener;
 use App\Domains\Advisor\Outreach\Support\Actor;
+use App\Domains\Advisor\Outreach\Support\BlockedCountries;
 use App\Domains\Advisor\Outreach\Support\Normalize;
 use App\Domains\Advisor\Outreach\Support\RuleViolation;
 use App\Domains\Advisor\Outreach\Support\Stage;
@@ -22,7 +23,8 @@ use Illuminate\Validation\Rule;
  * the MCP `upsert_company` tool.
  *
  * Rules enforced here, not in callers:
- *  - excluded or unknown country -> rejected;
+ *  - excluded or unknown country -> rejected; a blocked country (Support\BlockedCountries) too, on create and on
+ *    an update that sends it (an update may still move a lead out of one);
  *  - a domain owned by another advisor -> duplicate, owner name only;
  *  - icp_score / tier are recomputed on every write, never taken from input;
  *  - stage and owner are not writable here (StageMachine / reassignOwner);
@@ -218,6 +220,11 @@ final class CompanyService
 
     private function assertCountryAllowed(string $code): void
     {
+        // Checked first: refused even when the country is not recorded (owner decision 2026-10-02).
+        if (BlockedCountries::blocks($code)) {
+            throw new RuleViolation(RuleViolation::COUNTRY_BLOCKED, BlockedCountries::refusal($code), ['country_code' => $code]);
+        }
+
         $country = Country::query()->find($code);
 
         if ($country === null) {

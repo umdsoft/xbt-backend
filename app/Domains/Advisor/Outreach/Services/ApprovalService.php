@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\Advisor\Outreach\Services;
 
+use App\Domains\Advisor\Outreach\Support\BlockedCountries;
 use App\Domains\Advisor\Outreach\Support\LetterTiers;
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Models\Message;
@@ -177,6 +178,7 @@ final class ApprovalService
             Stage::isClosed($company->stage) => ['lead_closed', 'Лид ёпилган.'],
             ! LetterTiers::allows($company->tier) => ['low_tier', LetterTiers::refusal()],
             $company->country === null || $company->country->excluded => ['country_excluded', 'Давлат истисно қилинган.'],
+            BlockedCountries::blocks($company->country_code) => [BlockedCountries::REASON, BlockedCountries::refusal($company->country_code)],
             default => null,
         };
 

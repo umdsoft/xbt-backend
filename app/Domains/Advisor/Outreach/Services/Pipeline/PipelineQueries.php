@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\Advisor\Outreach\Services\Pipeline;
 
+use App\Domains\Advisor\Outreach\Support\BlockedCountries;
 use App\Domains\Advisor\Outreach\Support\LetterTiers;
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Services\Letters\LetterTemplates;
@@ -27,10 +28,22 @@ final class PipelineQueries
     /** @return Builder<Company> */
     public function toVerify(): Builder
     {
-        return Company::query()
+        return self::notBlocked(Company::query())
             ->where('stage', Stage::FOUND)
             ->whereNull('pipeline_parked_at')
             ->whereHas('contacts', fn (Builder $c) => $c->active()->where('email_status', 'verified'));
+    }
+
+    /**
+     * Leads outside the blocked countries (Support\BlockedCountries): no step works on the others, which
+     * outreach:archive-blocked-countries archives (owner decision 2026-10-02).
+     *
+     * @param  Builder<Company>  $query
+     * @return Builder<Company>
+     */
+    public static function notBlocked(Builder $query): Builder
+    {
+        return $query->whereNotIn('outreach_companies.country_code', BlockedCountries::all());
     }
 
     /** @return Builder<Company> leads without facts, or whose facts are to be read again (STALE_FACTS) */
@@ -157,10 +170,10 @@ final class PipelineQueries
         return $query->whereNotNull('facts')->whereRaw('not ('.self::STALE_FACTS.')');
     }
 
-    /** @return Builder<Company> verified leads of a letter tier, in an allowed country, that nobody parked */
+    /** @return Builder<Company> verified leads of a letter tier, in an allowed and not blocked country, that nobody parked */
     private function ready(): Builder
     {
-        return Company::query()
+        return self::notBlocked(Company::query())
             ->where('stage', Stage::VERIFIED)
             ->whereIn('tier', LetterTiers::all())
             ->whereNull('pipeline_parked_at')

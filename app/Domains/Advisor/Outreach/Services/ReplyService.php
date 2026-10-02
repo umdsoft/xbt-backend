@@ -67,6 +67,7 @@ final class ReplyService
         private readonly TouchService $touches,
         private readonly OptOutService $optOut,
         private readonly AuditLogger $audit,
+        private readonly SeriesService $series,
     ) {}
 
     /** @return array<string, mixed> */
@@ -292,12 +293,8 @@ final class ReplyService
             $this->contacts->upsert($actor, ['company_id' => $company->id, 'contact_id' => $contact->id, 'do_not_contact' => true]);
             $effects[] = 'do_not_contact';
         }
-        $cancelled = Message::query()
-            ->whereIn('contact_id', $company->contacts()->select('id'))
-            ->whereIn('status', [Message::DRAFT, Message::APPROVED])
-            ->update(['status' => Message::CANCELLED]);
+        $cancelled = $this->series->stopAll($actor, $company, 'reply_declined');
         if ($cancelled > 0) {
-            $this->audit->log($actor, 'messages.cancelled', 'company', $company->id, ['count' => $cancelled, 'reason' => 'reply_declined']);
             $effects[] = 'cancelled_messages:'.$cancelled;
         }
 

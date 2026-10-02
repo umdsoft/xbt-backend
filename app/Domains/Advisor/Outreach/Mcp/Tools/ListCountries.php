@@ -7,6 +7,7 @@ namespace App\Domains\Advisor\Outreach\Mcp\Tools;
 use App\Domains\Advisor\Outreach\Mcp\OutreachTool;
 use App\Domains\Advisor\Outreach\Models\Country;
 use App\Domains\Advisor\Outreach\Services\OutreachGate;
+use App\Domains\Advisor\Outreach\Support\BlockedCountries;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
 use Illuminate\Support\Facades\DB;
 use Laravel\Mcp\Request;
@@ -16,7 +17,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('list_countries')]
-#[Description('Recorded target countries with wave, score, exclusion and how many leads each already has (total and tier A/B). Use it to decide where to hunt next and to avoid excluded countries.')]
+#[Description('Recorded target countries with wave, score, exclusion and how many leads each already has (total and tier A/B). Use it to decide where to hunt next and to avoid excluded countries. blocked=true: a blocked country (Russia, Belarus): its companies are never accepted (reason country_blocked), never hunt there.')]
 #[IsReadOnly]
 class ListCountries extends OutreachTool
 {
@@ -33,6 +34,7 @@ class ListCountries extends OutreachTool
                 ->map(fn (Country $c): array => [
                     'code' => $c->code, 'name' => $c->name, 'wave' => $c->wave, 'score' => $c->score,
                     'excluded' => $c->excluded, 'excluded_reason' => $c->excluded_reason,
+                    'blocked' => BlockedCountries::blocks($c->code),
                     'default_language' => $c->default_language, 'timezone' => $c->timezone,
                     'leads' => (int) ($counts[$c->code]->leads ?? 0), 'leads_tier_ab' => (int) ($counts[$c->code]->ab ?? 0),
                 ])->all()];

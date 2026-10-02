@@ -16,7 +16,7 @@ use Laravel\Mcp\Server\Attributes\Name;
 use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
 #[Name('upsert_companies')]
-#[Description('Bulk form of upsert_company for up to 50 companies in one call, with the same rules; send the scoring fields (employees, industry, client_regions, languages, source...) for every item, or it scores 0. Each item is processed on its own: results[] says per item ok/created/company_id/tier, or the reason it was refused (country_excluded, duplicate, invalid_input, ...). Costs one write per item against the write limits.')]
+#[Description('Bulk form of upsert_company for up to 50 companies in one call, with the same rules; send the scoring fields (employees, industry, client_regions, languages, source...) for every item, or it scores 0. Each item is processed on its own: results[] says per item ok/created/company_id/tier, or the reason it was refused (country_excluded, country_blocked, duplicate, invalid_input, ...). Costs one write per item against the write limits.')]
 #[IsIdempotent]
 class UpsertCompanies extends OutreachTool
 {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\Advisor\Outreach\Services;
 
+use App\Domains\Advisor\Outreach\Support\BlockedCountries;
 use App\Domains\Advisor\Outreach\Support\LetterTiers;
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Models\Contact;
@@ -171,6 +172,28 @@ final class SeriesService
         });
     }
 
+    /**
+     * Stops every series of a lead: its letters not sent yet (draft, approved, scheduled follow-ups included) are
+     * cancelled, audited once as messages.cancelled with the reason. A letter a send worker already claimed
+     * (sending) is left to it; SendGuard decides at send time. The one cancel path of a lead's series, used when
+     * the lead declines (ReplyService) and when its country is blocked (BlockedCountriesArchive). Call inside the
+     * caller's transaction, with the lead locked.
+     *
+     * @return int letters cancelled
+     */
+    public function stopAll(Actor $actor, Company $company, string $reason): int
+    {
+        $cancelled = Message::query()
+            ->whereIn('contact_id', $company->contacts()->select('id'))
+            ->whereIn('status', [Message::DRAFT, Message::APPROVED])
+            ->update(['status' => Message::CANCELLED]);
+        if ($cancelled > 0) {
+            $this->audit->log($actor, 'messages.cancelled', 'company', $company->id, ['count' => $cancelled, 'reason' => $reason]);
+        }
+
+        return $cancelled;
+    }
+
     /** Resolve a contact of a lead the actor may access; locks the lead. */
     private function accessibleContact(Actor $actor, string $contactId, ?Company &$company): Contact
     {
@@ -201,6 +224,7 @@ final class SeriesService
             ! in_array($company->stage, self::DRAFTABLE_STAGES, true) => ['stage_not_ready', 'Лид бу босқичда хат қабул қилмайди.'],
             ! LetterTiers::allows($company->tier) => ['low_tier', LetterTiers::refusal()],
             $company->country === null || $company->country->excluded => ['country_excluded', 'Давлат истисно қилинган.'],
+            BlockedCountries::blocks($company->country_code) => [BlockedCountries::REASON, BlockedCountries::refusal($company->country_code)],
             ! in_array($language, $allowed, true) => ['language_mismatch', 'Хат тили контакт ёки компания тилига мос эмас.'],
             default => null,
         };

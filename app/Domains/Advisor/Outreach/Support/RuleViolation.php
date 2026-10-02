@@ -26,6 +26,9 @@ final class RuleViolation extends RuntimeException
 
     public const COUNTRY_EXCLUDED = 'country_excluded';
 
+    /** Companies of this country are never written to (Support\BlockedCountries, owner decision 2026-10-02). */
+    public const COUNTRY_BLOCKED = BlockedCountries::REASON;
+
     public const DUPLICATE = 'duplicate';
 
     public const CONTACT_LIMIT = 'contact_limit';

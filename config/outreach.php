@@ -150,6 +150,17 @@ return [
         array_map('trim', explode(',', strtoupper((string) env('OUTREACH_LETTER_TIERS', 'A,B,C')))),
     )),
 
+    /*
+     * Countries whose companies are never written to (owner decision 2026-10-02: Russia and Belarus, sanctions
+     * risk; Support\BlockedCountries). Refused on create and update, skipped by the pipeline, refused by drafting,
+     * approval and sending, and archived as closed_restricted by outreach:archive-blocked-countries (daily 01:10
+     * Asia/Tashkent). ISO 3166-1 alpha-2, comma list; an empty value blocks none.
+     */
+    'blocked_countries' => array_values(array_unique(array_filter(
+        array_map('trim', explode(',', strtoupper((string) env('OUTREACH_BLOCKED_COUNTRIES', 'RU,BY')))),
+        static fn (string $code): bool => preg_match('/^[A-Z]{2}$/', $code) === 1,
+    ))),
+
     'pipeline' => [
         // Off until the owner approves the letter texts and turns it on.
         'enabled' => (bool) env('OUTREACH_PIPELINE_ENABLED', false),

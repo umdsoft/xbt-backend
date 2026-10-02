@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\Advisor\Outreach\Services\Sending;
 
+use App\Domains\Advisor\Outreach\Support\BlockedCountries;
 use App\Domains\Advisor\Outreach\Support\LetterTiers;
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Models\Contact;
@@ -91,6 +92,8 @@ final class SendGuard
             $company->sanctions_status === 'hit' || $company->stage === Stage::BLOCKED_SANCTIONS => GuardDecision::cancel('sanctions_hit'),
             Stage::isClosed($company->stage) => GuardDecision::cancel('lead_closed'),
             $company->country === null || $company->country->excluded => GuardDecision::cancel('country_excluded'),
+            // Owner decision 2026-10-02: never an email to a blocked country's company, whatever was approved.
+            BlockedCountries::blocks($company->country_code) => GuardDecision::cancel(BlockedCountries::REASON),
             ! LetterTiers::allows($company->tier) => GuardDecision::cancel('low_tier'),
             // Owner decision 2026-09-27: only companies checked as clear are mailed; unchecked ones wait.
             $company->sanctions_status !== 'clear' => GuardDecision::hold('sanctions_unchecked'),
