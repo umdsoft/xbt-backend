@@ -92,9 +92,28 @@ class SanctionsReviewTest extends OutreachTestCase
         config(['outreach.blocked_countries' => ['RU', 'BY']]);
     }
 
-    private function clear(array $ids, ?User $as = null, array $extra = []): TestResponse
+    /**
+     * What a person ticked: the lead and the possible-match record its row showed (here: its latest record naming
+     * candidates, which is what the list shows; a lead without one gets a record id that exists nowhere).
+     *
+     * @return array{company_id: string, record_id: string}
+     */
+    private function seen(Company|string $lead): array
     {
-        return $this->actingAs($as ?? $this->person, 'sanctum')->postJson(self::CLEAR, ['company_ids' => $ids, 'confirm' => true] + $extra);
+        $id = $lead instanceof Company ? $lead->id : $lead;
+        $record = AuditEntry::query()->where('entity', 'company')->where('entity_id', $id)->where('action', SanctionsStep::POSSIBLE_MATCH)
+            ->whereRaw("jsonb_array_length(coalesce(payload_json->'candidates', '[]'::jsonb)) > 0")
+            ->orderByDesc('created_at')->orderByDesc('id')->value('id');
+
+        return ['company_id' => $id, 'record_id' => (string) ($record ?? Str::uuid())];
+    }
+
+    /** @param  list<Company|string|array{company_id: string, record_id?: string}>  $leads */
+    private function clear(array $leads, ?User $as = null, array $extra = []): TestResponse
+    {
+        $items = array_map(fn ($l): array => is_array($l) ? $l : $this->seen($l), $leads);
+
+        return $this->actingAs($as ?? $this->person, 'sanctum')->postJson(self::CLEAR, ['items' => $items, 'confirm' => true] + $extra);
     }
 
     // ── The list ────────────────────────────────────────────────────────────────
@@ -114,6 +133,7 @@ class SanctionsReviewTest extends OutreachTestCase
             'country_code' => 'XA', 'tier' => 'B', 'stage' => 'verified',
         ], $exact['company']);
         $this->assertContains(['kind' => 'crm', 'name' => 'rosoboronexport'], $exact['screened']);
+        $this->assertSame($this->seen($leads['exact'])['record_id'], $exact['record_id'], 'the possible-match record the row shows');
         $this->assertSame(1, $exact['candidates_total']);
         $this->assertSame(self::UPDATED_AT, $exact['dataset_updated_at']);
         $this->assertNotNull($exact['flagged_at']);
@@ -173,7 +193,7 @@ class SanctionsReviewTest extends OutreachTestCase
     {
         $leads = $this->flagged();
 
-        $json = $this->clear([$leads['exact']->id, $leads['tokens']->id])->assertOk()->json();
+        $json = $this->clear([$leads['exact'], $leads['tokens']])->assertOk()->json();
 
         $this->assertSame(['cleared' => 2, 'skipped' => 0, 'error' => 0], $json['totals']);
         $this->assertSame(['cleared', 'cleared'], array_column($json['results'], 'result'));
@@ -205,7 +225,7 @@ class SanctionsReviewTest extends OutreachTestCase
         $this->screenWhileNothingIsBlocked();
         $missing = (string) Str::uuid();
 
-        $json = $this->clear([$leads['unscreened']->id, $leads['clear']->id, $hit->id, $russian->id, $missing, $leads['romashka']->id])->assertOk()->json();
+        $json = $this->clear([$leads['unscreened'], $leads['clear'], $hit, $russian, $missing, $leads['romashka']])->assertOk()->json();
 
         $byId = collect($json['results'])->keyBy('company_id');
         $this->assertSame('skipped', $byId[$leads['unscreened']->id]['result']);
@@ -228,7 +248,7 @@ class SanctionsReviewTest extends OutreachTestCase
     {
         $leads = $this->flagged();
 
-        $this->clear([$leads['exact']->id], null, ['status' => 'hit'])->assertOk()->assertJsonPath('totals.cleared', 1);
+        $this->clear([$leads['exact']], null, ['status' => 'hit'])->assertOk()->assertJsonPath('totals.cleared', 1);
 
         $this->assertSame('clear', $leads['exact']->fresh()->sanctions_status);
         $this->assertSame('verified', $leads['exact']->fresh()->stage);
@@ -241,13 +261,18 @@ class SanctionsReviewTest extends OutreachTestCase
         $leads = $this->flagged();
         $tooMany = array_map(fn (): string => (string) Str::uuid(), range(1, 201));
         $api = $this->actingAs($this->person, 'sanctum');
+        $exact = $this->seen($leads['exact']);
 
         $this->clear($tooMany)->assertStatus(422);
         $this->clear([])->assertStatus(422);
-        $api->postJson(self::CLEAR, ['company_ids' => [$leads['exact']->id]])->assertStatus(422);
-        $api->postJson(self::CLEAR, ['company_ids' => [$leads['exact']->id], 'confirm' => false])->assertStatus(422);
-        $this->clear([$leads['exact']->id, $leads['exact']->id])->assertStatus(422);
-        $this->clear(['not-a-uuid'])->assertStatus(422);
+        $api->postJson(self::CLEAR, ['items' => [$exact]])->assertStatus(422);
+        $api->postJson(self::CLEAR, ['items' => [$exact], 'confirm' => false])->assertStatus(422);
+        $this->clear([$exact, $exact])->assertStatus(422);
+        $this->clear([['company_id' => 'not-a-uuid', 'record_id' => $exact['record_id']]])->assertStatus(422);
+        $this->clear([['company_id' => $exact['company_id']]])->assertStatus(422);
+        $this->clear([['company_id' => $exact['company_id'], 'record_id' => 'not-a-uuid']])->assertStatus(422);
+        // Bare ids (the first version of the endpoint) say nothing about what the person saw: refused.
+        $api->postJson(self::CLEAR, ['company_ids' => [$exact['company_id']], 'confirm' => true])->assertStatus(422);
 
         $this->assertSame('unchecked', $leads['exact']->fresh()->sanctions_status);
         $this->assertSame(200, SanctionsReview::BULK_MAX);
@@ -272,7 +297,82 @@ class SanctionsReviewTest extends OutreachTestCase
             ['dataset' => 'v', 'screened' => [['kind' => 'crm', 'name' => 'held only']], 'candidates' => [], 'candidates_total' => 0, 'held' => 'x'],
         );
 
-        $this->clear([$lead->id])->assertOk()->assertJsonPath('results.0.reason', 'not_flagged');
+        $this->clear([$lead])->assertOk()->assertJsonPath('results.0.reason', 'not_flagged');
         $this->assertSame('unchecked', $lead->fresh()->sanctions_status);
+    }
+
+    /**
+     * Compliance fix round, finding 1: the clear acts on what the person saw. A screening that names new candidates
+     * between the list and the clear (here one equal to the lead's name, so the lead turns strong) skips the lead as
+     * `changed`; the reloaded list shows the new record, and clearing that one audits the candidates it named.
+     */
+    public function test_a_screening_that_lands_between_the_list_and_the_clear_skips_the_lead_as_changed(): void
+    {
+        $this->installDataset();
+        $lead = $this->lead('Rosoboronexport Software');
+        $this->screen();
+        [$before] = $this->rowsOf([$lead]);
+        $this->assertFalse($before['strong']);
+        $this->assertSame(['NK-roso'], array_column($before['candidates'], 'entity_id'));
+
+        // The 03:00 refresh brings a listing equal to the lead's name; the next pipeline run screens it again.
+        $later = $this->now->copy()->addDay();
+        $this->installDataset([...$this->sanctionedRows(), ['id' => 'NK-rososoft', 'name' => 'Rosoboronexport Software']], '20261002060000-new', '2026-10-02T06:00:00', $later);
+        $this->travelTo($later);
+        $this->assertSame(1, $this->screen()['possible']);
+
+        // The reviewer confirms on the stale page.
+        $json = $this->clear([['company_id' => $lead->id, 'record_id' => $before['record_id']]])->assertOk()->json();
+
+        $this->assertSame(['cleared' => 0, 'skipped' => 1, 'error' => 0], $json['totals']);
+        $this->assertSame('changed', $json['results'][0]['reason']);
+        $this->assertSame('Текширув янгиланган — қайта кўриб чиқинг', $json['results'][0]['message']);
+        $this->assertSame('unchecked', $lead->fresh()->sanctions_status);
+        $this->assertFalse(AuditEntry::query()->where('entity_id', $lead->id)->where('action', 'company.sanctions_checked')->exists());
+
+        // Reloaded, the row shows the new record: strong, both candidates. Cleared, the audit names what was shown.
+        [$after] = $this->rowsOf([$lead]);
+        $this->assertNotSame($before['record_id'], $after['record_id']);
+        $this->assertTrue($after['strong']);
+        $this->clear([['company_id' => $lead->id, 'record_id' => $after['record_id']]])->assertOk()->assertJsonPath('totals.cleared', 1);
+        $audit = AuditEntry::query()->where('entity_id', $lead->id)->where('action', 'company.sanctions_checked')->sole();
+        $this->assertEqualsCanonicalizing(['NK-roso', 'NK-rososoft'], $audit->payload_json['reviewed_candidates']);
+        $this->assertSame($after['record_id'], $audit->payload_json['reviewed_record']);
+    }
+
+    /**
+     * A later screening that finds no candidate (a `held` record) leaves the list showing the record that named them,
+     * so the person decides on the latest candidates known: that is no change.
+     */
+    public function test_a_later_held_screening_does_not_make_the_shown_record_stale(): void
+    {
+        $all = [...$this->sanctionedRows(), ...$this->realStyleRows()]; // one listing less stays under the 10% drop guard
+        $this->installDataset($all);
+        $lead = $this->lead('Rosoboronexport Software');
+        $this->screen();
+        [$row] = $this->rowsOf([$lead]);
+
+        $withoutIt = array_values(array_filter($all, fn (array $r): bool => $r['id'] !== 'NK-roso'));
+        $later = $this->now->copy()->addDay();
+        $this->installDataset($withoutIt, '20261002060000-held', '2026-10-02T06:00:00', $later);
+        $this->travelTo($later);
+        $this->screen();
+        $latest = AuditEntry::query()->where('entity_id', $lead->id)->where('action', SanctionsStep::POSSIBLE_MATCH)
+            ->orderByDesc('created_at')->orderByDesc('id')->first();
+        $this->assertSame([], $latest->payload_json['candidates'], 'the latest record is held');
+
+        $this->assertSame($row['record_id'], $this->rowsOf([$lead])[0]['record_id']);
+        $this->clear([['company_id' => $lead->id, 'record_id' => $row['record_id']]])->assertOk()->assertJsonPath('totals.cleared', 1);
+        $this->assertSame('clear', $lead->fresh()->sanctions_status);
+    }
+
+    public function test_a_record_id_of_another_lead_is_refused_as_changed(): void
+    {
+        $leads = $this->flagged();
+
+        $json = $this->clear([['company_id' => $leads['tokens']->id, 'record_id' => $this->seen($leads['exact'])['record_id']]])->assertOk()->json();
+
+        $this->assertSame('changed', $json['results'][0]['reason']);
+        $this->assertSame('unchecked', $leads['tokens']->fresh()->sanctions_status);
     }
 }

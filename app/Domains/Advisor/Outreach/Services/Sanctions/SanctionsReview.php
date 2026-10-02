@@ -20,9 +20,12 @@ use Throwable;
  * - only an actor allowed to mark sanctions sees or clears anything (SanctionsService::authorize), and clearing is a
  *   person's act in the web UI: no other channel (there is no MCP tool for it either);
  * - each lead is cleared by SanctionsService::mark as that person, audited (company.sanctions_checked) with
- *   bulk_review and the candidate ids the person saw;
+ *   bulk_review, the possible-match record the person saw (reviewed_record) and its candidate ids;
  * - only a lead that is `unchecked` with a possible-match record naming candidates, outside the blocked countries,
  *   is cleared; any other id is skipped, so an unscreened lead is never cleared here (review I2);
+ * - the clear acts on what the person saw (compliance fix round): each item names the record its row showed, and
+ *   when the lead's latest record naming candidates is another one (a newer screening, or another lead's record),
+ *   the lead is skipped as `changed` and the page shows the new record after its reload;
  * - `hit` is never set here: it stays a per-company decision in the company card.
  */
 final class SanctionsReview
@@ -39,6 +42,11 @@ final class SanctionsReview
     public const SKIPPED = 'skipped';
 
     public const ERROR = 'error';
+
+    /** A newer screening named candidates since the list was loaded. */
+    public const CHANGED = 'changed';
+
+    public const CHANGED_MESSAGE = 'Текширув янгиланган — қайта кўриб чиқинг';
 
     /** Candidate names written into the decision's source. */
     private const SOURCE_NAMES = 3;
@@ -65,22 +73,28 @@ final class SanctionsReview
     /**
      * Clears each lead on its own: one lead's refusal or failure never stops the others.
      *
-     * @param  list<string>  $companyIds
+     * @param  list<array{company_id: string, record_id: string}>  $items  each lead with the possible-match record its row showed
      * @return array{results: list<array{company_id: string, name: ?string, result: string, reason: ?string, message: ?string}>,
      *     totals: array{cleared: int, skipped: int, error: int}}
      */
-    public function clear(Actor $actor, array $companyIds): array
+    public function clear(Actor $actor, array $items): array
     {
         $this->authorize($actor);
         if ($actor->via !== Stage::VIA_UI || $actor->user === null) {
             throw new RuleViolation(RuleViolation::FORBIDDEN, 'Оммавий «Тоза» белгисини фақат инсон веб-интерфейс орқали қўяди.');
         }
-        $ids = array_values(array_unique(array_map('strval', $companyIds)));
-        if ($ids === [] || count($ids) > self::BULK_MAX) {
+        $seen = [];
+        foreach ($items as $item) {
+            $seen[(string) $item['company_id']] ??= (string) $item['record_id']; // a lead once: its first item counts
+        }
+        if ($seen === [] || count($seen) > self::BULK_MAX) {
             throw new RuleViolation(RuleViolation::INVALID_INPUT, 'Бир сўровда 1 тадан '.self::BULK_MAX.' тагача компания.', ['max' => self::BULK_MAX]);
         }
 
-        $results = array_map(fn (string $id): array => $this->clearOne($actor, $id), $ids);
+        $results = [];
+        foreach ($seen as $id => $recordId) {
+            $results[] = $this->clearOne($actor, (string) $id, $recordId);
+        }
         $count = fn (string $result): int => count(array_filter($results, static fn (array $r): bool => $r['result'] === $result));
 
         return [
@@ -90,28 +104,33 @@ final class SanctionsReview
     }
 
     /** @return array{company_id: string, name: ?string, result: string, reason: ?string, message: ?string} */
-    private function clearOne(Actor $actor, string $id): array
+    private function clearOne(Actor $actor, string $id, string $recordId): array
     {
         $name = null;
         try {
-            [$result, $reason, $message] = DB::connection('advisor')->transaction(function () use ($actor, $id, &$name): array {
+            [$result, $reason, $message] = DB::connection('advisor')->transaction(function () use ($actor, $id, $recordId, &$name): array {
+                // The screening writes its possible-match records under this lock too (SanctionsStep): read after it.
                 $company = Str::isUuid($id) ? Company::query()->whereKey($id)->lockForUpdate()->first() : null;
                 if ($company === null) {
                     return [self::SKIPPED, 'not_found', 'Лид топилмади.'];
                 }
                 $name = (string) $company->name;
-                $possible = $this->status->forCompany($company);
+                $record = $this->status->latestRecord($company);
                 $skip = match (true) {
                     $company->sanctions_status !== 'unchecked' => ['not_unchecked', 'Санкция ҳолати «Текширилмаган» эмас — бу ерда ўзгартирилмайди.'],
                     BlockedCountries::blocks($company->country_code) => [BlockedCountries::REASON, BlockedCountries::refusal($company->country_code)],
-                    $possible === null => ['not_flagged', 'Автоматик текширув бу лидда шубҳали мослик қайд этмаган — бу ерда «Тоза» деб белгиланмайди.'],
+                    $record === null => ['not_flagged', 'Автоматик текширув бу лидда шубҳали мослик қайд этмаган — бу ерда «Тоза» деб белгиланмайди.'],
+                    strtolower((string) $record->id) !== strtolower($recordId) => [self::CHANGED, self::CHANGED_MESSAGE],
                     default => null,
                 };
                 if ($skip !== null) {
                     return [self::SKIPPED, ...$skip];
                 }
+                // The record the person saw (its id matched): its candidates are what was reviewed.
+                $possible = SanctionsStatus::present($record);
                 $this->sanctions->mark($actor, $company->id, 'clear', self::source($possible), [
                     'bulk_review' => true,
+                    'reviewed_record' => $possible['record_id'],
                     'reviewed_candidates' => array_values(array_column($possible['candidates'], 'entity_id')),
                 ]);
 

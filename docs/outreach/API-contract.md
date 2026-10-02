@@ -21,7 +21,9 @@ other advisor routes. JSON everywhere. Dates ISO-8601.
   contact_limit, transition_not_allowed, transition_precondition, irreversible,
   not_approvable`. Laravel validation errors also 422 `{ message, errors }`.
   - `country_blocked` (owner decision 2026-10-02): a company of a blocked country (`OUTREACH_BLOCKED_COUNTRIES`,
-    default `RU,BY`) on create or update, or a reopen of a `closed_restricted` lead while its country is blocked;
+    default `RU,BY`) on create or update, an update moving a lead out of a blocked country by anyone but a viloyat
+    advisor in the web UI (MCP included; the allowed correction is audited `company.country_corrected`), or a reopen
+    of a `closed_restricted` lead while its country is blocked;
     message `Бу давлат компаниялари билан ишланмайди (санкция хавфи): RU`, context `{ country_code }`.
     Drafting, approval, the approval queue and the sender refuse such a lead with `check` / reason `country_blocked`.
 - `403` no permission, `404` not found **or another advisor's lead**.
@@ -192,14 +194,20 @@ country_blocked, language_mismatch`), `already_open` (context `series_id` / `mee
   per-company mark: outreach.manage + outreach.all, others 403 `forbidden`; no MCP tool):
   - `GET /sanctions/review?page=&per_page=` (per_page ≤ 200, default 100) → `{ data: [ReviewRow], meta }`, strong rows
     first, then by company name; leads of blocked countries are left out.
-    `ReviewRow = { company: { id, name, domain, country_code, tier, stage }, screened: [{ kind: crm|brand|domain, name }],
+    `ReviewRow = { record_id, company: { id, name, domain, country_code, tier, stage }, screened: [{ kind: crm|brand|domain, name }],
     candidates: [{ entity_id, name, matched_name, datasets, countries, rule, url }], candidates_total, flagged_at,
     dataset_updated_at, strong }` — `strong`: a candidate's normalised name (or the listed name it matched) equals a
-    screened name.
-  - `POST /sanctions/review/clear` `{ company_ids: [uuid] (1..200, distinct), confirm: true }` →
+    screened name. `record_id` is the possible-match audit record the row shows (the lead's latest one naming
+    candidates; the company card's `sanctions_possible.record_id` is the same).
+  - `POST /sanctions/review/clear` `{ items: [{ company_id: uuid, record_id: uuid }] (1..200, company_id distinct),
+    confirm: true }` →
     `{ results: [{ company_id, name, result: cleared|skipped|error, reason, message }], totals: { cleared, skipped, error } }`.
     Each lead is marked `clear` through the per-company sanctions check as the logged-in person (audit
-    `company.sanctions_checked` with `bulk_review: true, reviewed_candidates: [entity ids]`), source
+    `company.sanctions_checked` with `bulk_review: true, reviewed_record, reviewed_candidates: [entity ids of that
+    record]`), source
     `Шубҳали мослик одам томонидан кўриб чиқилди (оммавий): мос эмас — <up to 3 candidate names>; OpenSanctions <data date>`.
     Skipped (`reason`): `not_found`, `not_unchecked` (already clear or hit), `country_blocked`, `not_flagged` (no
-    possible-match record naming candidates). `hit` is never set here.
+    possible-match record naming candidates), `changed` (the lead's latest record naming candidates is not the
+    `record_id` sent: a newer screening named candidates since the list was loaded; message
+    `Текширув янгиланган — қайта кўриб чиқинг`, reload the list). A later screening that names none (`held`) does not
+    replace the shown record. `hit` is never set here.

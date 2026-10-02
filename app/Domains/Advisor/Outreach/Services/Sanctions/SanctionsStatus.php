@@ -86,22 +86,41 @@ final class SanctionsStatus
      * The candidates of the lead's latest possible match that named any (a `held` record of a later version names
      * none), for a person to decide in the company card; null when there is none or the lead is no longer unchecked.
      *
-     * @return array{at: ?string, dataset_updated_at: ?string, candidates: list<array<string, mixed>>, candidates_total: int}|null
+     * @return array{record_id: string, at: ?string, dataset_updated_at: ?string, candidates: list<array<string, mixed>>, candidates_total: int}|null
      */
     public function forCompany(Company $company): ?array
     {
         if ($company->sanctions_status !== 'unchecked') {
             return null;
         }
-        $entry = self::withCandidates(AuditEntry::query()->where('entity', 'company')->where('entity_id', $company->id))
-            ->where('action', SanctionsStep::POSSIBLE_MATCH)->orderByDesc('created_at')->first();
-        if ($entry === null) {
-            return null;
-        }
+        $entry = $this->latestRecord($company);
+
+        return $entry === null ? null : self::present($entry);
+    }
+
+    /**
+     * The lead's latest possible-match record that named candidates, whatever its sanctions status: the record the
+     * card and the review list show (waiting() picks the same one). A later `held` record names none and does not
+     * replace it.
+     */
+    public function latestRecord(Company $company): ?AuditEntry
+    {
+        return self::withCandidates(AuditEntry::query()->where('entity', 'company')->where('entity_id', $company->id))
+            ->where('action', SanctionsStep::POSSIBLE_MATCH)->orderByDesc('created_at')->orderByDesc('id')->first();
+    }
+
+    /**
+     * A possible-match record as the card shows it.
+     *
+     * @return array{record_id: string, at: ?string, dataset_updated_at: ?string, candidates: list<array<string, mixed>>, candidates_total: int}
+     */
+    public static function present(AuditEntry $entry): array
+    {
         $payload = is_array($entry->payload_json) ? $entry->payload_json : [];
         $candidates = self::candidates($payload);
 
         return [
+            'record_id' => (string) $entry->id,
             'at' => $entry->created_at?->toIso8601String(),
             'dataset_updated_at' => is_string($payload['dataset_updated_at'] ?? null) ? $payload['dataset_updated_at'] : null,
             'candidates' => array_map(static fn (array $c): array => $c + ['url' => self::entityUrl($c['entity_id'])], $candidates),
@@ -114,14 +133,17 @@ final class SanctionsStatus
      * matches first (strong()), then by company name. Every waiting lead is read to order them; they are the possible
      * matches the automatic screening left, a few hundred at most.
      *
-     * @return array{rows: list<array{company: array<string, mixed>, screened: list<array{kind: string, name: string}>,
+     * Each row carries the id of the possible-match record it shows (record_id): a clear names it, and is refused when
+     * a newer screening named other candidates meanwhile (SanctionsReview).
+     *
+     * @return array{rows: list<array{record_id: string, company: array<string, mixed>, screened: list<array{kind: string, name: string}>,
      *     candidates: list<array<string, mixed>>, candidates_total: int, flagged_at: ?string, dataset_updated_at: ?string, strong: bool}>,
      *     total: int}
      */
     public function review(int $page, int $perPage): array
     {
         $rows = $this->waiting()
-            ->get(['p.entity_id', 'p.payload_json', 'p.created_at', 'c.name', 'c.domain', 'c.country_code', 'c.tier', 'c.stage'])
+            ->get(['p.id', 'p.entity_id', 'p.payload_json', 'p.created_at', 'c.name', 'c.domain', 'c.country_code', 'c.tier', 'c.stage'])
             ->map(fn (object $row): array => self::reviewRow($row))
             ->sort(static fn (array $a, array $b): int => [$b['strong'], mb_strtolower($a['company']['name']), $a['company']['id']]
                 <=> [$a['strong'], mb_strtolower($b['company']['name']), $b['company']['id']])
@@ -145,6 +167,7 @@ final class SanctionsStatus
         $screened = self::screened($payload);
 
         return [
+            'record_id' => (string) $row->id,
             'company' => [
                 'id' => (string) $row->entity_id, 'name' => (string) $row->name, 'domain' => (string) $row->domain,
                 'country_code' => (string) $row->country_code, 'tier' => $row->tier, 'stage' => (string) $row->stage,
@@ -234,9 +257,9 @@ final class SanctionsStatus
     private function waiting(): Builder
     {
         $latest = self::withCandidates(AuditEntry::query()->toBase())
-            ->selectRaw('distinct on (entity_id) entity_id, payload_json, created_at')
+            ->selectRaw('distinct on (entity_id) id, entity_id, payload_json, created_at')
             ->where('entity', 'company')->where('action', SanctionsStep::POSSIBLE_MATCH)
-            ->orderBy('entity_id')->orderByDesc('created_at');
+            ->orderBy('entity_id')->orderByDesc('created_at')->orderByDesc('id'); // the same record as latestRecord()
 
         return DB::connection('advisor')->query()->fromSub($latest, 'p')
             ->join('outreach_companies as c', fn ($join) => $join->whereRaw('c.id::text = p.entity_id'))

@@ -53,12 +53,15 @@ class SanctionsReviewController extends OutreachController
     {
         $actor = $this->actor($request);
         $this->review->authorize($actor);
+        // Each lead with the possible-match record its row showed: a newer screening skips it as `changed`.
         $data = $request->validate([
-            'company_ids' => ['required', 'array', 'min:1', 'max:'.SanctionsReview::BULK_MAX],
-            'company_ids.*' => ['required', 'uuid', 'distinct'],
+            'items' => ['required', 'array', 'min:1', 'max:'.SanctionsReview::BULK_MAX],
+            'items.*' => ['required', 'array:company_id,record_id'],
+            'items.*.company_id' => ['required', 'uuid', 'distinct'],
+            'items.*.record_id' => ['required', 'uuid'],
             'confirm' => ['required', 'accepted'],
         ]);
 
-        return response()->json($this->review->clear($actor, array_values($data['company_ids'])));
+        return response()->json($this->review->clear($actor, array_values($data['items'])));
     }
 }
