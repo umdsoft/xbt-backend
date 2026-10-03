@@ -104,6 +104,7 @@ Route::middleware(['auth:sanctum', 'advisor'])
         Route::get('/', [SendingController::class, 'overview'])->name('overview');
         Route::get('/undeliverable', [SendingController::class, 'undeliverable'])->name('undeliverable');
         Route::get('/pipeline', [SendingController::class, 'pipeline'])->name('pipeline');
+        Route::post('/pipeline/run', [SendingController::class, 'requestPipeline'])->name('pipeline.run');
         Route::post('/pipeline/{id}/retry', [SendingController::class, 'retryPipeline'])->name('pipeline.retry');
         Route::post('/pause', [SendingController::class, 'pause'])->name('pause');
         Route::post('/resume', [SendingController::class, 'resume'])->name('resume');

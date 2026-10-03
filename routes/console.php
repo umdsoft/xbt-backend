@@ -136,6 +136,12 @@ Schedule::command('outreach:pipeline')
     ->cron(PipelineSchedule::cron(PipelineSchedule::minutes()))   // every 2 hours by default (owner, 2026-10-01)
     ->withoutOverlapping(30);
 
+// Outreach: a person's «Хат тайёрлаш» request (Kanban «Текширилди») — the same pipeline run, each minute while the
+// request is open, until the verified leads are drafted (Services\Pipeline\PipelineRequest). Silent when nobody asked.
+Schedule::command('outreach:pipeline --requested')
+    ->everyMinute()
+    ->withoutOverlapping(30);
+
 // Outreach: nightly tidy of «Топилди» — a lead there 3+ days without a verified email gets one from its own site,
 // or is archived as closed_no_contact. On unless OUTREACH_TIDY_ENABLED=false.
 Schedule::command('outreach:contacts-tidy')

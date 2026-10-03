@@ -8,10 +8,12 @@ use App\Domains\Advisor\Outreach\Http\OutreachPresenter;
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Models\Sender;
 use App\Domains\Advisor\Outreach\Services\OutreachGate;
+use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineRequest;
 use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineStatus;
 use App\Domains\Advisor\Outreach\Services\Sending\ProviderHolds;
 use App\Domains\Advisor\Outreach\Services\Sending\SendingAdmin;
 use App\Domains\Advisor\Outreach\Services\Sending\UndeliverableLetters;
+use App\Domains\Advisor\Outreach\Support\RuleViolation;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -27,6 +29,7 @@ class SendingController extends OutreachController
         private readonly UndeliverableLetters $undeliverable,
         private readonly ProviderHolds $holds,
         private readonly PipelineStatus $pipelineStatus,
+        private readonly PipelineRequest $pipelineRequest,
     ) {
         parent::__construct($gate, $present);
     }
@@ -130,6 +133,22 @@ class SendingController extends OutreachController
     public function pipeline(Request $request): JsonResponse
     {
         $this->authorizeTo($request, OutreachGate::APPROVE);
+
+        return response()->json($this->pipelineStatus->summary(Carbon::now()));
+    }
+
+    /**
+     * «Хат тайёрлаш» on the Kanban column «Текширилди»: the local-AI pipeline works through every verified lead now
+     * (PipelineRequest; outreach:pipeline --requested picks it up within a minute). Drafts only: approval stays with
+     * a person, nothing is sent. Pressing again while a request is open starts nothing twice.
+     */
+    public function requestPipeline(Request $request): JsonResponse
+    {
+        $actor = $this->authorizeTo($request, OutreachGate::APPROVE);
+        if (! (bool) config('outreach.pipeline.enabled')) {
+            throw new RuleViolation(RuleViolation::PIPELINE_OFF, 'The local-AI pipeline is switched off.');
+        }
+        $this->pipelineRequest->open($actor, Carbon::now());
 
         return response()->json($this->pipelineStatus->summary(Carbon::now()));
     }

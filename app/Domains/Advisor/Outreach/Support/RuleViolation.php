@@ -52,6 +52,9 @@ final class RuleViolation extends RuntimeException
     /** The record exists but is not editable in its current status. */
     public const NOT_EDITABLE = 'not_editable';
 
+    /** The local-AI pipeline is switched off (OUTREACH_PIPELINE_ENABLED): a «Хат тайёрлаш» request cannot run. */
+    public const PIPELINE_OFF = 'pipeline_off';
+
     /** sanctions_status is set only through the sanctions check (mark_sanctions, the company card), never an upsert. */
     public const SANCTIONS_READ_ONLY = 'sanctions_read_only';
 

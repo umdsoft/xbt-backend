@@ -24,6 +24,7 @@ final class PipelineStatus
         private readonly PipelineHealth $health,
         private readonly AuditLogger $audit,
         private readonly SanctionsStatus $sanctions,
+        private readonly PipelineRequest $request,
     ) {}
 
     /** @return array<string, mixed> */
@@ -50,6 +51,8 @@ final class PipelineStatus
             'drafted_today' => $local()->where('created_at', '>=', $todayUtc)->count(),
             'drafted_total' => $local()->count(),
             'draft_limit' => (int) config('outreach.pipeline.draft_limit', 30),
+            // «Хат тайёрлаш» (Kanban «Текширилди»): the request being worked on, and the one that closed last
+            'request' => ['open' => $this->request->current(), 'last' => $this->request->last()],
             'templates' => [
                 'available' => LetterTemplates::LANGUAGES,
                 'approved' => LetterTemplates::approvedLanguages(),
