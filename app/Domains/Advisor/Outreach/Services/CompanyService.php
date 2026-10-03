@@ -160,6 +160,10 @@ final class CompanyService
         if (! $wasHit && $status === 'hit') {
             $this->stages->apply($actor, $company, Stage::BLOCKED_SANCTIONS, 'sanctions_hit');
         }
+        if ($status === 'clear' && $company->stage === Stage::SANCTIONS_REVIEW) {
+            // The person decided (audited as company.sanctions_checked); the system puts the lead back in line.
+            $this->stages->apply(Actor::system(), $company, Stage::VERIFIED, 'sanctions_cleared');
+        }
 
         return $this->rescore($company);
     }

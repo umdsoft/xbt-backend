@@ -32,12 +32,13 @@ other advisor routes. JSON everywhere. Dates ISO-8601.
 
 ## Enums
 
-- stage: `found, verified, awaiting_approval, sent, replied, meeting_booked,
+- stage: `found, verified, sanctions_review, awaiting_approval, sent, replied, meeting_booked,
   meeting_done, visit_or_mou, resident_or_office, closed_declined,
   closed_no_contact, closed_restricted, closed_unsubscribed, blocked_sanctions` (closed_no_contact: no email found;
   found <-> closed_no_contact via UI or system only; closed_restricted «Чекланган давлат»: a blocked country's lead,
   set only by `outreach:archive-blocked-countries` (system) from any open stage, reopened to found via UI only once
-  the country is no longer blocked)
+  the country is no longer blocked; sanctions_review «Санкция кўриги»: a verified lead with an undecided possible
+  sanctions match, moved in by the system's sanctions screening and back to verified by the system once marked clear)
 - tier: `A, B, C`; created_via: `ui, mcp` (show "Claude" for `mcp`)
 - industry: `outsourcing, bpo_kpo, logistics_dispatch, agro_it, gamedev, software, other`
 - client_regions: `us, eu, uk, cis, mena, asia, other`

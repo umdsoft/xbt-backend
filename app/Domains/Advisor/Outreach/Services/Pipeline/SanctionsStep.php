@@ -12,8 +12,10 @@ use App\Domains\Advisor\Outreach\Services\Sanctions\SanctionsIndex;
 use App\Domains\Advisor\Outreach\Services\Sanctions\SanctionsMatcher;
 use App\Domains\Advisor\Outreach\Services\Sanctions\SanctionsNames;
 use App\Domains\Advisor\Outreach\Services\SanctionsService;
+use App\Domains\Advisor\Outreach\Services\StageMachine;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\RuleViolation;
+use App\Domains\Advisor\Outreach\Support\Stage;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -25,7 +27,8 @@ use Illuminate\Support\Facades\Log;
  * - No candidate: `clear` through SanctionsService::mark as the system, audited (company.sanctions_checked), with
  *   the data's name, date and licence in the source.
  * - A candidate: nothing is marked; POSSIBLE_MATCH is audited with the candidates for a person to decide in the
- *   company card. The server never sets `hit`.
+ *   company card, and the lead moves from «Текширилди» to «Санкция кўриги» (Stage::SANCTIONS_REVIEW, owner
+ *   decision 2026-10-03) so it does not fill the verified column meanwhile. The server never sets `hit`.
  * - No data, or data older than max_age_days: nothing is screened (`stopped` says why).
  */
 final class SanctionsStep
@@ -41,15 +44,18 @@ final class SanctionsStep
         private readonly SanctionsMatcher $matcher,
         private readonly SanctionsService $sanctions,
         private readonly AuditLogger $audit,
+        private readonly StageMachine $stages,
     ) {}
 
-    /** @return array{clear: int, possible: int, skipped: int, dataset: ?string, stopped: ?string} */
+    /** @return array{clear: int, possible: int, skipped: int, held: int, dataset: ?string, stopped: ?string} */
     public function run(int $batch, Carbon $now): array
     {
-        $result = ['clear' => 0, 'possible' => 0, 'skipped' => 0, 'dataset' => null, 'stopped' => null];
+        $result = ['clear' => 0, 'possible' => 0, 'skipped' => 0, 'held' => 0, 'dataset' => null, 'stopped' => null];
         if (! (bool) config('outreach.sanctions.enabled')) {
             return ['stopped' => 'disabled'] + $result;
         }
+        // Flagged leads still in «Текширилди» (flagged before the stage existed, or reopened since) go to review first.
+        $result['held'] = $this->holdFlagged();
         $index = SanctionsNames::available() ? $this->dataset->usable($now) : 'unavailable';
         if (! $index instanceof SanctionsIndex) {
             $stopped = match ($index) {
@@ -85,6 +91,46 @@ final class SanctionsStep
         $brand = is_array($company->facts) && is_string($company->facts['brand_name'] ?? null) ? $company->facts['brand_name'] : '';
 
         return $this->matcher->screen($index, (string) $company->name, $brand, (string) $company->domain);
+    }
+
+    /**
+     * Verified leads with a possible match recorded and no decision yet (`unchecked`) that are still in
+     * «Текширилди»: moved to «Санкция кўриги», each under its row lock. Also outreach:sanctions-hold.
+     *
+     * @return int leads moved (with $dryRun: leads that would move)
+     */
+    public function holdFlagged(bool $dryRun = false): int
+    {
+        $flagged = Company::query()->where('stage', Stage::VERIFIED)->where('sanctions_status', 'unchecked')
+            ->whereExists(fn ($audit) => $audit->from('outreach_audit_log as flagged')
+                ->where('flagged.entity', 'company')
+                ->whereRaw('flagged.entity_id = outreach_companies.id::text')
+                ->where('flagged.action', self::POSSIBLE_MATCH));
+        if ($dryRun) {
+            return $flagged->count();
+        }
+
+        $moved = 0;
+        foreach ($flagged->orderBy('id')->pluck('id') as $id) {
+            $moved += DB::connection('advisor')->transaction(function () use ($id): int {
+                $company = Company::query()->whereKey($id)->lockForUpdate()->first();
+
+                return $company !== null && $this->hold($company) ? 1 : 0;
+            });
+        }
+
+        return $moved;
+    }
+
+    /** Moves a locked, still undecided verified lead to «Санкция кўриги»; any other lead stays where it is. */
+    private function hold(Company $company): bool
+    {
+        if ($company->stage !== Stage::VERIFIED || $company->sanctions_status !== 'unchecked') {
+            return false;
+        }
+        $this->stages->apply(Actor::system(), $company, Stage::SANCTIONS_REVIEW, 'sanctions_possible_match');
+
+        return true;
     }
 
     /** A possible match was ever recorded for the lead: it is never cleared automatically again (review I2). */
@@ -124,6 +170,7 @@ final class SanctionsStep
                         'candidates_total' => count($outcome['candidates']),
                         'held' => $outcome['candidates'] === [] ? 'an earlier possible match: never cleared automatically, a person decides' : null,
                     ]);
+                    $this->hold($company);
 
                     return 'possible';
                 }

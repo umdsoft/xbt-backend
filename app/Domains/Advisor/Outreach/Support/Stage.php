@@ -17,6 +17,14 @@ final class Stage
 
     public const VERIFIED = 'verified';
 
+    /**
+     * «Санкция кўриги» (owner decision 2026-10-03): a verified lead the automatic screening found a possible
+     * sanctions match for waits here, out of «Текширилди», until a person decides. Moved in and out by the system
+     * only: in by SanctionsStep, back to verified once the lead is marked clear (CompanyService), to
+     * blocked_sanctions on a hit. Its sanctions_status stays `unchecked` meanwhile, so nothing is mailed.
+     */
+    public const SANCTIONS_REVIEW = 'sanctions_review';
+
     public const AWAITING_APPROVAL = 'awaiting_approval';
 
     public const SENT = 'sent';
@@ -55,7 +63,7 @@ final class Stage
 
     /** Open pipeline stages, in order. */
     public const OPEN = [
-        self::FOUND, self::VERIFIED, self::AWAITING_APPROVAL, self::SENT, self::REPLIED,
+        self::FOUND, self::VERIFIED, self::SANCTIONS_REVIEW, self::AWAITING_APPROVAL, self::SENT, self::REPLIED,
         self::MEETING_BOOKED, self::MEETING_DONE, self::VISIT_OR_MOU, self::RESIDENT_OR_OFFICE,
     ];
 
@@ -74,6 +82,12 @@ final class Stage
         self::VERIFIED => [
             // ...and its drafted series moves the lead into the approval queue.
             self::AWAITING_APPROVAL => [self::VIA_UI, self::VIA_MCP, self::VIA_SYSTEM],
+            // A possible sanctions match parks it for a person's review (SanctionsStep).
+            self::SANCTIONS_REVIEW => [self::VIA_SYSTEM],
+        ],
+        self::SANCTIONS_REVIEW => [
+            // Back once a person marked it clear (CompanyService::applySanctionsStatus; StageMachine checks).
+            self::VERIFIED => [self::VIA_SYSTEM],
         ],
         self::AWAITING_APPROVAL => [
             self::VERIFIED => [self::VIA_UI, self::VIA_MCP],   // drafts rejected, back to research

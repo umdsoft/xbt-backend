@@ -133,7 +133,7 @@ final class SendGuard
     /** Lead not yet at "awaiting approval" → wait; already in a conversation → automation stops. */
     private function notReadyOrOver(string $stage): GuardDecision
     {
-        return in_array($stage, [Stage::FOUND, Stage::VERIFIED], true)
+        return in_array($stage, [Stage::FOUND, Stage::VERIFIED, Stage::SANCTIONS_REVIEW], true)
             ? GuardDecision::hold('stage_not_ready')
             : GuardDecision::cancel('conversation_started');
     }

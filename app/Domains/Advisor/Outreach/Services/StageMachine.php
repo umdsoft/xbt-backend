@@ -95,6 +95,22 @@ final class StageMachine
             );
         }
 
+        if ($from === Stage::SANCTIONS_REVIEW && $to === Stage::VERIFIED && $company->sanctions_status !== 'clear') {
+            throw new RuleViolation(
+                RuleViolation::TRANSITION_PRECONDITION,
+                'Лид «Санкция кўриги»дан фақат «Тоза» деб белгилангач қайтади.',
+                ['requires' => 'sanctions_clear'],
+            );
+        }
+
+        if ($to === Stage::SANCTIONS_REVIEW && $company->sanctions_status !== 'unchecked') {
+            throw new RuleViolation(
+                RuleViolation::TRANSITION_PRECONDITION,
+                '«Санкция кўриги»га фақат санкцияси текширилмаган лид ўтади.',
+                ['requires' => 'sanctions_unchecked'],
+            );
+        }
+
         if ($to === Stage::VERIFIED && $from === Stage::FOUND && ! $this->hasVerifiedContact($company)) {
             throw new RuleViolation(
                 RuleViolation::TRANSITION_PRECONDITION,

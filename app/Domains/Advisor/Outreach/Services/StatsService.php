@@ -25,7 +25,7 @@ use Illuminate\Support\Facades\DB;
 final class StatsService
 {
     private const VERIFIED_OR_LATER = [
-        Stage::VERIFIED, Stage::AWAITING_APPROVAL, Stage::SENT, Stage::REPLIED, Stage::MEETING_BOOKED,
+        Stage::VERIFIED, Stage::SANCTIONS_REVIEW, Stage::AWAITING_APPROVAL, Stage::SENT, Stage::REPLIED, Stage::MEETING_BOOKED,
         Stage::MEETING_DONE, Stage::VISIT_OR_MOU, Stage::RESIDENT_OR_OFFICE, Stage::CLOSED_DECLINED,
     ];
 

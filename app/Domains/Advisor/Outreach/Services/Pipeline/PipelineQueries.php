@@ -104,13 +104,14 @@ final class PipelineQueries
     /**
      * Leads for the automatic sanctions screening (SanctionsStep): ready, `unchecked`, with facts in (so a brand
      * name the site gave is screened too) and no possible match recorded against this dataset version (a possible
-     * match waits for a person; it is screened again once, against the next version).
+     * match waits for a person in «Санкция кўриги»; it is screened again once, against the next version, so the
+     * person sees the current candidates).
      *
      * @return Builder<Company>
      */
     public function toScreen(string $datasetVersion): Builder
     {
-        return $this->withFacts($this->ready())
+        return $this->withFacts($this->ready([Stage::VERIFIED, Stage::SANCTIONS_REVIEW]))
             ->where('sanctions_status', 'unchecked')
             ->whereNotExists(fn ($audit) => $audit->from('outreach_audit_log as screened')
                 ->where('screened.entity', 'company')
@@ -119,10 +120,10 @@ final class PipelineQueries
                 ->whereRaw("screened.payload_json->>'dataset' = ?", [$datasetVersion]));
     }
 
-    /** @return Builder<Company> ready and with facts, but the sanctions check is not `clear` yet */
+    /** @return Builder<Company> ready (in «Текширилди» or «Санкция кўриги») with facts, but not sanctions `clear` yet */
     public function waitingSanctions(): Builder
     {
-        return $this->withFacts($this->ready())->where('sanctions_status', '!=', 'clear')->whereDoesntHave('contacts.messages');
+        return $this->withFacts($this->ready([Stage::VERIFIED, Stage::SANCTIONS_REVIEW]))->where('sanctions_status', '!=', 'clear')->whereDoesntHave('contacts.messages');
     }
 
     /** @return Builder<Company> */
@@ -170,11 +171,14 @@ final class PipelineQueries
         return $query->whereNotNull('facts')->whereRaw('not ('.self::STALE_FACTS.')');
     }
 
-    /** @return Builder<Company> verified leads of a letter tier, in an allowed and not blocked country, that nobody parked */
-    private function ready(): Builder
+    /**
+     * @param  list<string>  $stages  verified by default; the sanctions selections add «Санкция кўриги»
+     * @return Builder<Company> leads of a letter tier in these stages, in an allowed and not blocked country, that nobody parked
+     */
+    private function ready(array $stages = [Stage::VERIFIED]): Builder
     {
         return self::notBlocked(Company::query())
-            ->where('stage', Stage::VERIFIED)
+            ->whereIn('stage', $stages)
             ->whereIn('tier', LetterTiers::all())
             ->whereNull('pipeline_parked_at')
             ->whereHas('country', fn (Builder $k) => $k->where('excluded', false));

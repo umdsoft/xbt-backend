@@ -105,9 +105,9 @@ Query: `country`, `wave`, `industry`, `tier`, `owner`, `source`, `q` (same as `/
 }
 ```
 
-- One column per stage in pipeline order: found, verified, awaiting_approval, sent, replied,
-  meeting_booked, meeting_done, visit_or_mou, resident_or_office, closed_declined,
-  closed_unsubscribed, blocked_sanctions. Empty stages are included with `count: 0`.
+- One column per stage in pipeline order: found, verified, sanctions_review, awaiting_approval, sent, replied,
+  meeting_booked, meeting_done, visit_or_mou, resident_or_office, closed_declined, closed_no_contact,
+  closed_restricted, closed_unsubscribed, blocked_sanctions. Empty stages are included with `count: 0`.
 - `items`: the first `per_stage` leads of the column, ordered by `icp_score` desc (the tier
   follows the score: A ≥ 70, B ≥ 50), then most recently moved (`stage_changed_at` desc),
   then newest. `GET /companies` uses the same order.

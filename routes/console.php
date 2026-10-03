@@ -7,6 +7,7 @@ use App\Domains\Advisor\Outreach\Console\ContactsTidyCommand;
 use App\Domains\Advisor\Outreach\Console\PollInboxCommand;
 use App\Domains\Advisor\Outreach\Console\PreviewLettersCommand;
 use App\Domains\Advisor\Outreach\Console\RunPipelineCommand;
+use App\Domains\Advisor\Outreach\Console\SanctionsHoldCommand;
 use App\Domains\Advisor\Outreach\Console\SanctionsPreviewCommand;
 use App\Domains\Advisor\Outreach\Console\SanctionsRefreshCommand;
 use App\Domains\Advisor\Outreach\Console\SendDueLettersCommand;
@@ -81,6 +82,7 @@ ConsoleApplication::starting(function ($artisan) {
     $artisan->resolve(ContactsTidyCommand::class);
     $artisan->resolve(SanctionsRefreshCommand::class);
     $artisan->resolve(SanctionsPreviewCommand::class);
+    $artisan->resolve(SanctionsHoldCommand::class);
     // IT investment portal: content seed import and CMS accounts.
     $artisan->resolve(SeedContentCommand::class);
     $artisan->resolve(MakeItUserCommand::class);

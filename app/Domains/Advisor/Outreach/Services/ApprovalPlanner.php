@@ -41,7 +41,7 @@ final class ApprovalPlanner
     private const FIRST_LETTER_STAGES = [Stage::AWAITING_APPROVAL, Stage::SENT];
 
     /** SendGuard holds letters of leads not yet at "awaiting approval". */
-    private const NOT_READY_STAGES = [Stage::FOUND, Stage::VERIFIED];
+    private const NOT_READY_STAGES = [Stage::FOUND, Stage::VERIFIED, Stage::SANCTIONS_REVIEW];
 
     /** Earlier letter still on its way: the follow-up waits (SendGuard holds; a rejected letter 1 gets rewritten). */
     private const PREVIOUS_PENDING = [Message::DRAFT, Message::APPROVED, Message::SENDING, Message::REJECTED];

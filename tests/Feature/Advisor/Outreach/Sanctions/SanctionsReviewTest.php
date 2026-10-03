@@ -130,7 +130,7 @@ class SanctionsReviewTest extends OutreachTestCase
         $exact = $rows[1];
         $this->assertSame([
             'id' => $leads['exact']->id, 'name' => 'Rosoboronexport', 'domain' => $leads['exact']->domain,
-            'country_code' => 'XA', 'tier' => 'B', 'stage' => 'verified',
+            'country_code' => 'XA', 'tier' => 'B', 'stage' => 'sanctions_review', // moved out of «Текширилди» by the screening
         ], $exact['company']);
         $this->assertContains(['kind' => 'crm', 'name' => 'rosoboronexport'], $exact['screened']);
         $this->assertSame($this->seen($leads['exact'])['record_id'], $exact['record_id'], 'the possible-match record the row shows');
