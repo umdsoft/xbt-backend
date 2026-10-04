@@ -8,6 +8,7 @@ use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Services\AuditLogger;
 use App\Domains\Advisor\Outreach\Services\Sanctions\SanctionsReopener;
 use App\Domains\Advisor\Outreach\Support\Actor;
+use App\Domains\Advisor\Outreach\Support\Stage;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -27,6 +28,10 @@ use Throwable;
  * facts.brand_name is the name the company uses on its own site (the CRM
  * may hold a registry-style legal name), kept only for `ok` facts and only
  * when BrandName anchors it to this lead; DraftStep addresses the letter to it.
+ *
+ * A lead parked because its site stayed unreachable (LeadFailures::MAX_ERRORS network failures, over several runs)
+ * is given up on at the start of the next run (owner decision 2026-10-04): it gets `no_site` facts, recording the
+ * failure, and goes on to the sanctions screening and a letter with the no-facts sentence instead of waiting.
  */
 final class FactsStep
 {
@@ -41,6 +46,9 @@ final class FactsStep
         private readonly SanctionsReopener $sanctionsReopener,
     ) {}
 
+    /** The parked lead's reason, as LeadFailures writes it for FailureStreak::sites. */
+    public const UNREACHABLE_REASON = 'facts: site_unreachable:%';
+
     /**
      * @param  NodeOutageCheck|null  $outages  one per pipeline run, shared with the draft step
      * @return array{ok: int, thin: int, no_site: int, unreachable: int, failed: int, parked: int}
@@ -54,6 +62,7 @@ final class FactsStep
         $rejections = new RejectionStreak($this->health);
         $sites = FailureStreak::sites($this->failures, $this->health, fn (): bool => $this->canary->answers());
         $errors = FailureStreak::errors($this->failures, $this->health, 'facts');
+        $counts['no_site'] += $this->giveUpUnreachable($now);
         $leads = $this->queries->inTurn($this->queries->toFacts())->limit($batch)->get();
 
         try {
@@ -95,6 +104,45 @@ final class FactsStep
         }
 
         return $counts;
+    }
+
+    /**
+     * Verified leads parked for an unreachable site and still without facts: `no_site` facts with the failure, the
+     * park lifted. Each under its row lock; a lead a person meanwhile retried or changed is left alone.
+     *
+     * @return int leads given up on
+     */
+    public function giveUpUnreachable(Carbon $now): int
+    {
+        $ids = Company::query()->where('stage', Stage::VERIFIED)->whereNull('facts')->whereNotNull('pipeline_parked_at')
+            ->where('pipeline_error', 'like', self::UNREACHABLE_REASON)->orderBy('id')->pluck('id');
+
+        $given = 0;
+        foreach ($ids as $id) {
+            $given += DB::connection('advisor')->transaction(function () use ($id, $now): int {
+                $company = Company::query()->whereKey($id)->lockForUpdate()->first();
+                if ($company === null || $company->stage !== Stage::VERIFIED || $company->facts !== null
+                    || $company->pipeline_parked_at === null || ! str_starts_with((string) $company->pipeline_error, 'facts: site_unreachable:')) {
+                    return 0;
+                }
+                $reason = (string) $company->pipeline_error;
+                $company->forceFill([
+                    'facts' => [
+                        'what_they_do' => '', 'facts' => [], 'brand_name' => '', 'source_url' => null,
+                        'domain' => (string) $company->domain, 'fetched_at' => $now->toIso8601String(), 'model' => null,
+                        'status' => 'no_site', 'unreachable' => mb_substr($reason, 0, 300),
+                    ],
+                    'pipeline_parked_at' => null, 'pipeline_errors' => 0, 'pipeline_error' => null, 'pipeline_tried_at' => null,
+                ])->save();
+                $this->audit->log(Actor::system(), 'company.facts_extracted', 'company', $company->id, [
+                    'status' => 'no_site', 'source_url' => null, 'rejected' => false, 'brand_name' => '', 'unreachable' => $reason,
+                ]);
+
+                return 1;
+            });
+        }
+
+        return $given;
     }
 
     /**

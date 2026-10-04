@@ -16,6 +16,7 @@ use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Psr\Http\Message\MessageInterface;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\StreamInterface;
@@ -38,6 +39,10 @@ use Throwable;
  * HTTP 5xx, a cURL error) throws SiteUnreachable, the site may be fine and is
  * read again later. A read is a network failure only when neither the https
  * home nor the www home gave a content outcome.
+ *
+ * A certificate cURL cannot verify (error 60: mostly a server that leaves out its intermediate certificate, which
+ * browsers fetch by themselves) is read once more without certificate verification (owner decision 2026-10-04):
+ * only public facts for a letter a person approves are read, and the pinned public IP is still checked.
  */
 final class WebsiteReader
 {
@@ -58,6 +63,9 @@ final class WebsiteReader
     private const MAX_REDIRECTS = 3;
 
     private const DEFAULT_PORTS = ['https' => 443, 'http' => 80];
+
+    /** cURL's "peer certificate cannot be authenticated with given CA certificates". */
+    private const CERT_UNVERIFIED = 'cURL error 60:';
 
     private const CHUNK = 65536;
 
@@ -352,26 +360,15 @@ final class WebsiteReader
         $connected = null;
 
         try {
-            $response = Http::setHandler($this->transport)
-                ->withOptions([
-                    'allow_redirects' => false,
-                    'proxy' => '',
-                    'curl' => [CURLOPT_RESOLVE => ["{$target['host']}:{$target['port']}:{$pin}"]],
-                    'on_headers' => static function (MessageInterface $headers) use ($keepCapped): void {
-                        // Kept or not, the CappedSink never takes more than MAX_BYTES.
-                        if (! $keepCapped && self::declaredTooLarge($headers)) {
-                            throw new ResponseTooLarge('response too large');
-                        }
-                    },
-                    'on_stats' => static function (TransferStats $stats) use (&$connected): void {
-                        $ip = $stats->getHandlerStat('primary_ip');
-                        $connected = is_string($ip) ? $ip : null;
-                    },
-                ])
-                ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; KhorezmInvestBot/1.0)', 'Accept' => 'text/html'])
-                ->connectTimeout(min(self::CONNECT_TIMEOUT, $left))
-                ->timeout(min(self::TIMEOUT, $left))
-                ->get($target['url']);
+            try {
+                $response = $this->send($target, $pin, $left, $keepCapped, $connected, verify: true);
+            } catch (ConnectionException $e) {
+                if (! str_contains($e->getMessage(), self::CERT_UNVERIFIED)) {
+                    throw $e;
+                }
+                Log::info('outreach.pipeline.site_cert_unverified', ['host' => $target['host'], 'error' => mb_substr($e->getMessage(), 0, 150)]);
+                $response = $this->send($target, $pin, $left, $keepCapped, $connected, verify: false);
+            }
         } catch (ConnectionException|RequestException $e) {
             // cURL and the client wrap our own size refusal as a transfer error: that one is not the network.
             if (self::causedBy($e, ResponseTooLarge::class)) {
@@ -386,6 +383,36 @@ final class WebsiteReader
         }
 
         return self::pinHeld($connected, $target['ip']) ? $response : SiteRead::refused(PageStatus::Refused);
+    }
+
+    /**
+     * One request to the pinned IP. `verify: false` only for the second try after CERT_UNVERIFIED (see the class).
+     *
+     * @param  array{url: string, host: string, port: int, ip: string}  $target
+     */
+    private function send(array $target, string $pin, float $left, bool $keepCapped, ?string &$connected, bool $verify): Response
+    {
+        return Http::setHandler($this->transport)
+            ->withOptions([
+                'allow_redirects' => false,
+                'proxy' => '',
+                'verify' => $verify,
+                'curl' => [CURLOPT_RESOLVE => ["{$target['host']}:{$target['port']}:{$pin}"]],
+                'on_headers' => static function (MessageInterface $headers) use ($keepCapped): void {
+                    // Kept or not, the CappedSink never takes more than MAX_BYTES.
+                    if (! $keepCapped && self::declaredTooLarge($headers)) {
+                        throw new ResponseTooLarge('response too large');
+                    }
+                },
+                'on_stats' => static function (TransferStats $stats) use (&$connected): void {
+                    $ip = $stats->getHandlerStat('primary_ip');
+                    $connected = is_string($ip) ? $ip : null;
+                },
+            ])
+            ->withHeaders(['User-Agent' => 'Mozilla/5.0 (compatible; KhorezmInvestBot/1.0)', 'Accept' => 'text/html'])
+            ->connectTimeout(min(self::CONNECT_TIMEOUT, $left))
+            ->timeout(min(self::TIMEOUT, $left))
+            ->get($target['url']);
     }
 
     /** @param  class-string<Throwable>  $class */
