@@ -9,11 +9,13 @@ use App\Domains\Advisor\Outreach\Support\LetterTiers;
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Models\Contact;
 use App\Domains\Advisor\Outreach\Models\Message;
+use App\Domains\Advisor\Outreach\Models\Reply;
 use App\Domains\Advisor\Outreach\Models\Suppression;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\RuleViolation;
 use App\Domains\Advisor\Outreach\Support\Stage;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -140,6 +142,62 @@ final class SeriesService
     }
 
     /**
+     * One follow-up DRAFT that continues `$previous`'s series with the next step, after `$previous` really went out
+     * (outreach:reconcile-undelivered, 2026-10-09: the letter that should have followed it never left the mail server).
+     * It joins the same series so it threads under the delivered letter; the cancelled copy of that step stays there as
+     * history. Never approved here, never sent here: a person approves it in the UI and SendGuard checks it again.
+     *
+     * Refused (RuleViolation NOT_DRAFTABLE, nothing written) when a series could not be drafted for the lead at all
+     * (assertDraftable), and also when its sanctions are not checked clear, it is not in `sent`, the contact replied,
+     * `$previous` did not go out or was the last step; ALREADY_OPEN while the contact has a letter not sent yet.
+     *
+     * @param  array{subject: string, body: string}  $letter
+     * @param  ?Carbon  $scheduledFor  the cadence date; null = due as soon as a person approves it
+     */
+    public function draftFollowUp(Actor $actor, Message $previous, array $letter, ?Carbon $scheduledFor, string $reason): Message
+    {
+        $this->gate->require($actor, OutreachGate::MANAGE);
+        $subject = trim((string) ($letter['subject'] ?? ''));
+        $body = (string) ($letter['body'] ?? '');
+        if (mb_strlen($subject) < 3 || mb_strlen($subject) > self::SUBJECT_MAX || mb_strlen($body) < 20 || mb_strlen($body) > self::BODY_MAX) {
+            throw new RuleViolation(RuleViolation::INVALID_INPUT, 'Хат мавзуси ёки матни узунлиги нотўғри.');
+        }
+
+        return DB::connection('advisor')->transaction(function () use ($actor, $previous, $subject, $body, $scheduledFor, $reason): Message {
+            $contact = $this->accessibleContact($actor, (string) $previous->contact_id, $company);
+            $previous = Message::query()->lockForUpdate()->findOrFail($previous->id);
+            $language = (string) $previous->language;
+
+            $this->assertDraftable($company, $contact, $language);
+            $this->assertFollowUpDraftable($company, $contact, $previous);
+            $this->assertNoOpenSeries($contact);
+
+            $message = new Message([
+                'contact_id' => $contact->id,
+                'series_id' => $previous->series_id,
+                'sequence_step' => $previous->sequence_step + 1,
+                'language' => $language,
+                'subject' => $subject,
+                'body' => $body,
+                'status' => Message::DRAFT,
+                'scheduled_for' => $scheduledFor,
+            ]);
+            $message->forceFill(['created_by' => $actor->userId(), 'drafted_by' => 'local_ai'])->save();
+
+            $this->audit->log($actor, 'series.follow_up_drafted', 'company', $company->id, [
+                'series_id' => $previous->series_id,
+                'contact_id' => $contact->id,
+                'message_id' => $message->id,
+                'step' => $message->sequence_step,
+                'scheduled_for' => $scheduledFor?->toIso8601String(),
+                'reason' => $reason,
+            ]);
+
+            return $message;
+        });
+    }
+
+    /**
      * Revise a draft or rejected letter. Rejected letters return to draft
      * (ApprovalService::edit). Approved, sending and final letters are refused.
      *
@@ -237,6 +295,35 @@ final class SeriesService
                 'allowed_languages' => $allowed,
             ]);
         }
+    }
+
+    /** What a follow-up needs on top of assertDraftable: the series' earlier letter went out and nobody answered. */
+    private function assertFollowUpDraftable(Company $company, Contact $contact, Message $previous): void
+    {
+        $problem = match (true) {
+            // Owner decision 2026-09-27: only companies checked as clear are mailed.
+            $company->sanctions_status !== 'clear' => ['sanctions_unchecked', 'Компания санкция бўйича «Тоза» деб текширилмаган.'],
+            $company->stage !== Stage::SENT => ['stage_not_ready', 'Давомий хат фақат «Юборилди» босқичидаги лидга ёзилади.'],
+            $previous->series_id === null || $previous->status !== Message::SENT => ['previous_not_sent', 'Олдинги хат юборилмаган.'],
+            $previous->sequence_step >= self::MAX_STEPS => ['series_complete', 'Серия тугаган.'],
+            $this->contactReplied($contact) => ['contact_replied', 'Контакт жавоб берган — давомий хат ёзилмайди.'],
+            default => null,
+        };
+
+        if ($problem !== null) {
+            throw new RuleViolation(RuleViolation::NOT_DRAFTABLE, $problem[1], ['check' => $problem[0], 'stage' => $company->stage]);
+        }
+    }
+
+    /** Any letter of the contact answered, or any incoming mail from it except an auto-reply. */
+    private function contactReplied(Contact $contact): bool
+    {
+        $letters = Message::query()->where('contact_id', $contact->id);
+
+        return (clone $letters)->where('status', Message::REPLIED)->exists()
+            || Reply::query()->where('kind', '!=', 'auto_reply')
+                ->where(fn ($q) => $q->where('contact_id', $contact->id)->orWhereIn('message_id', (clone $letters)->select('id')))
+                ->exists();
     }
 
     private function assertNoOpenSeries(Contact $contact): void

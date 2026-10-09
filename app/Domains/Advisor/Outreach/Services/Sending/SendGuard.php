@@ -117,9 +117,12 @@ final class SendGuard
                 : $this->notReadyOrOver($company->stage);
         }
 
+        // A step may hold cancelled copies next to its one live letter (outreach:reconcile-undelivered): the live one decides.
         $previous = $message->series_id === null ? null : Message::query()
             ->where('series_id', $message->series_id)
             ->where('sequence_step', $message->sequence_step - 1)
+            ->orderByRaw('status = ? asc', [Message::CANCELLED])
+            ->orderByDesc('created_at')
             ->first();
 
         return match (true) {

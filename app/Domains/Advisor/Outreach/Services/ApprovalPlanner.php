@@ -211,7 +211,8 @@ final class ApprovalPlanner
         return 'case'
             .' when ('.$this->checkSql().") is not null then 'blocked'"
             ." when m.sequence_step <= 1 then 'today'"
-            ." when p.status = '".Message::SENT."' and c.stage = '".Stage::SENT."' and m.scheduled_for < ?::timestamptz then 'today'"
+            // No date on a follow-up whose letter before it went out: due now (SendDispatcher sends it once approved).
+            ." when p.status = '".Message::SENT."' and c.stage = '".Stage::SENT."' and (m.scheduled_for is null or m.scheduled_for < ?::timestamptz) then 'today'"
             ." else 'upcoming' end";
     }
 
