@@ -60,6 +60,21 @@ final class UndeliveredReconciler
             ->map(fn ($id): string => (string) $id)->values()->all();
     }
 
+    /**
+     * Letters not sent yet whose text lacks the portal link: approved ones the run leaves (leads letters may not go to,
+     * cancel-only countries) and drafts (a person approves, edits or rejects them).
+     *
+     * @return array{approved: int, draft: int}
+     */
+    public function withoutLink(): array
+    {
+        $counts = Message::query()->whereIn('status', [Message::APPROVED, Message::DRAFT])
+            ->where('body', 'not like', '%'.LetterTemplates::PORTAL_MARK.'%')
+            ->selectRaw('status, count(*) as n')->groupBy('status')->pluck('n', 'status');
+
+        return ['approved' => (int) ($counts[Message::APPROVED] ?? 0), 'draft' => (int) ($counts[Message::DRAFT] ?? 0)];
+    }
+
     /** Message-IDs of the delivered file that the CRM knows. */
     public function knownIds(ReconcileWindow $window): int
     {

@@ -59,6 +59,10 @@ final class ReconcileUndeliveredCommand extends Command
         }
 
         $this->print($report, $dryRun);
+        $left = $reconciler->withoutLink();
+        $this->line($dryRun
+            ? "Now {$left['approved']} approved letters and {$left['draft']} drafts not sent yet lack the portal link; the run cancels the approved ones of the leads letters may go to."
+            : "Left without the portal link: {$left['approved']} approved letters (leads letters may not go to, cancel-only countries) and {$left['draft']} drafts (a person approves, edits or rejects them).");
 
         return $report->errors() === [] ? self::SUCCESS : self::FAILURE;
     }
