@@ -8,6 +8,10 @@
  * (config outreach.pipeline.approved_templates).
  *
  * Placeholders: {name} {company} {invitation} {phrase}.
+ *
+ * Every letter carries the investment portal link (owner decision 2026-10-09): `portal` after the offer list,
+ * `followup_portal` before the follow-up's question, `last_note_portal` before the thanks. The URL is the same
+ * English page in every language (LetterTemplates::PORTAL_URL).
  */
 return [
     'greeting_person' => 'Dear {name},',
@@ -21,14 +25,17 @@ return [
         '- for eligible companies, IT Park\'s "Zero Risk" programme: 12 months of free office space in the regions, equipment, hiring and training support, and partial compensation for payroll costs;',
         '- direct support from the Khorezm Regional Government in finding office space, hiring staff and working with local universities.',
     ],
+    'portal' => 'More about Khorezm, the IT Park benefits and how to start: https://it.digital-xorazm.uz/en/',
     'cta' => 'Would you be open to a 20-minute online call in the coming weeks? I can send you a short presentation and an official invitation letter from the Khorezm Regional Government.',
     'followup' => 'I am following up on my earlier letter about the possibility of {company} establishing a presence in Khorezm.',
     'angles' => [
         'engineering' => 'Khorezm is in the UTC+5 time zone, and every year Urgench State University and the Urgench branch of the Tashkent University of Information Technologies train new IT specialists. Many companies start with a small pilot team, and the regional government helps with office space and hiring from day one.',
         'operations' => 'Khorezm is in the UTC+5 time zone, so the working day overlaps with business hours in Europe and Asia. The regional government also provides direct support with office space, hiring and staff training.',
     ],
+    'followup_portal' => 'The region, the IT Park benefits and the first steps are described here: https://it.digital-xorazm.uz/en/',
     'followup_cta' => 'Would a 20-minute online call in the coming weeks suit you? I would be glad to send a short presentation beforehand.',
     'last_note' => 'I understand that the timing may not be right. If the opportunity becomes relevant later, I would be glad to send a short presentation about Khorezm and the benefits of IT Park residency, or to arrange a call at a time that suits you.',
+    'last_note_portal' => 'In the meantime, an overview of Khorezm and the IT Park benefits is available here: https://it.digital-xorazm.uz/en/',
     'thanks' => 'Thank you for your attention.',
     'closing' => 'Best regards,',
     'industries' => [

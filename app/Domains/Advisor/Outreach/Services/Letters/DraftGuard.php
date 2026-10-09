@@ -34,6 +34,8 @@ final class DraftGuard
         }
 
         $closing = LetterTemplates::has($language) ? LetterTemplates::closing($language) : '';
+        // The template's own portal-link lines sit near the end on purpose; any other link there is a signature.
+        $portalLines = LetterTemplates::has($language) ? LetterTemplates::portalLines($language) : [];
         foreach (array_values($series) as $i => $letter) {
             $step = 'step'.($i + 1);
             $subject = (string) ($letter['subject'] ?? '');
@@ -54,7 +56,7 @@ final class DraftGuard
             if ($closing === '' || ! str_ends_with($body, $closing)) {
                 $problems[] = "{$step}:closing_missing";
             }
-            $tail = implode("\n", array_slice(explode("\n", $body), -self::TAIL_LINES));
+            $tail = str_replace($portalLines, '', implode("\n", array_slice(explode("\n", $body), -self::TAIL_LINES)));
             if (preg_match('~https?://|www\.|@~iu', $tail) === 1) {
                 $problems[] = "{$step}:contact_details_in_signature_area";
             }

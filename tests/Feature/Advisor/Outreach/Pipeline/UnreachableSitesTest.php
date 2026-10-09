@@ -6,6 +6,7 @@ namespace Tests\Feature\Advisor\Outreach\Pipeline;
 
 use App\Domains\Advisor\Outreach\Models\AuditEntry;
 use App\Domains\Advisor\Outreach\Models\Company;
+use App\Domains\Advisor\Outreach\Services\Letters\LetterTemplates;
 use App\Domains\Advisor\Outreach\Services\Pipeline\FactsStep;
 use App\Domains\Advisor\Outreach\Services\Pipeline\HostResolver;
 use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineQueries;
@@ -116,6 +117,8 @@ class UnreachableSitesTest extends OutreachTestCase
         $this->assertTrue($queries->waitingSanctions()->whereKey($lead->id)->exists());
         $this->assertFalse($queries->toFacts()->whereKey($lead->id)->exists());
         $fresh->forceFill(['sanctions_status' => 'clear'])->save();
+        // Independent of the committed template approvals (the owner re-approves edited texts separately).
+        config(['outreach.pipeline.approved_templates' => ['en' => LetterTemplates::fingerprint('en')]]);
         $this->assertTrue($queries->toDraft()->whereKey($lead->id)->exists());
 
         $this->assertNotNull($otherPark->fresh()->pipeline_parked_at);

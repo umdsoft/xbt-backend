@@ -22,14 +22,17 @@ return [
         '- tələblərə cavab verən şirkətlər üçün IT Park-ın “Zero Risk” proqramı: regionlarda 12 ay pulsuz ofis, avadanlıq, işə qəbul və təlim üzrə dəstək, habelə əmək haqqı xərclərinin qismən kompensasiyası;',
         '- ofis, işə qəbul və yerli universitetlərlə əməkdaşlıq məsələlərində Xarəzm vilayəti hakimliyindən birbaşa dəstək.',
     ],
+    'portal' => 'Xarəzm, IT Park güzəştləri və işə necə başlamaq barədə ətraflı məlumat: https://it.digital-xorazm.uz/en/',
     'cta' => 'Yaxın həftələrdə 20 dəqiqəlik onlayn görüş keçirməyə hazır olardınızmı? Sizə qısa təqdimat və Xarəzm vilayəti hakimliyindən rəsmi dəvət məktubu göndərə bilərəm.',
     'followup' => '{company} üçün Xarəzmdə yaradıla biləcək komanda ilə bağlı əvvəlki məktubumun davamı olaraq yazıram.',
     'angles' => [
         'engineering' => 'Xarəzm UTC+5 saat qurşağında yerləşir; Urgənc Dövlət Universiteti və Daşkənd İnformasiya Texnologiyaları Universitetinin Urgənc filialı hər il yeni İT mütəxəssisləri hazırlayır. Bir çox şirkət kiçik pilot komanda ilə başlayır, vilayət hakimliyi isə ilk gündən ofis və işə qəbul məsələlərində kömək edir.',
         'operations' => 'Xarəzm UTC+5 saat qurşağında yerləşir, buna görə də buradakı iş günü Avropa və Asiyadakı iş saatları ilə qismən üst-üstə düşür. Vilayət hakimliyi həmçinin ofis, işə qəbul və işçilərin təlimi məsələlərində birbaşa dəstək göstərir.',
     ],
+    'followup_portal' => 'Vilayət, IT Park güzəştləri və ilk addımlar haqqında burada oxuya bilərsiniz: https://it.digital-xorazm.uz/en/',
     'followup_cta' => 'Yaxın həftələrdə 20 dəqiqəlik onlayn görüş sizin üçün əlverişli olarmı? Görüşdən əvvəl sizə məmnuniyyətlə qısa təqdimat göndərə bilərəm.',
     'last_note' => 'Başa düşürəm ki, hazırda vaxt uyğun olmaya bilər. Mövzu gələcəkdə aktual olarsa, sizə Xarəzm, eləcə də IT Park güzəştləri haqqında qısa təqdimat göndərməyə və ya sizin üçün əlverişli vaxtda görüş təşkil etməyə şad olaram.',
+    'last_note_portal' => 'Bu arada Xarəzm və IT Park güzəştləri haqqında qısa icmalı burada tapa bilərsiniz: https://it.digital-xorazm.uz/en/',
     'thanks' => 'Diqqətinizə görə təşəkkür edirəm.',
     'closing' => 'Hörmətlə,',
     'industries' => [

@@ -12,6 +12,7 @@ use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Models\Reply;
 use App\Domains\Advisor\Outreach\Models\Sender;
 use App\Domains\Advisor\Outreach\Services\ApprovalService;
+use App\Domains\Advisor\Outreach\Services\Letters\LetterTemplates;
 use App\Domains\Advisor\Outreach\Services\McpTokenService;
 use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineQueries;
 use App\Domains\Advisor\Outreach\Services\ReplyService;
@@ -207,6 +208,8 @@ class BlockedCountriesTest extends OutreachTestCase
 
     public function test_the_pipeline_selections_and_the_nightly_tidy_skip_blocked_countries(): void
     {
+        // Independent of the committed template approvals (the owner re-approves edited texts separately).
+        config(['outreach.pipeline.approved_templates' => ['en' => LetterTemplates::fingerprint('en')]]);
         $q = app(PipelineQueries::class);
         $allowedCountry = $this->country()->code;
         $pair = function (array $attrs, ?callable $prepare = null) use ($allowedCountry): array {

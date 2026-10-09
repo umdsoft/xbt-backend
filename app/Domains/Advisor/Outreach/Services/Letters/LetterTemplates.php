@@ -20,6 +20,15 @@ final class LetterTemplates
 {
     public const LANGUAGES = ['en', 'ru', 'tr', 'az', 'de', 'zh'];
 
+    /** The investment portal every letter links to, the same English page in every language (owner decision 2026-10-09). */
+    public const PORTAL_URL = 'https://it.digital-xorazm.uz/en/';
+
+    /** What a body must contain to count as carrying the portal link (scheme-less, so an edited "http://" still counts). */
+    public const PORTAL_MARK = 'it.digital-xorazm.uz/en/';
+
+    /** The template lines that carry the link, one per letter of the series. */
+    public const PORTAL_LINES = ['portal', 'followup_portal', 'last_note_portal'];
+
     public const INDUSTRIES = ['software', 'outsourcing', 'bpo_kpo', 'logistics_dispatch', 'agro_it', 'gamedev', 'other'];
 
     /** Industries pitched as an operations centre; the rest as an engineering team. */
@@ -121,6 +130,20 @@ final class LetterTemplates
         return self::texts($lang)['closing'];
     }
 
+    /** @return array<int, string> the language's portal-link lines (template text, not a signature) */
+    public static function portalLines(string $lang): array
+    {
+        $t = self::texts($lang);
+
+        return array_map(static fn (string $key): string => (string) $t[$key], self::PORTAL_LINES);
+    }
+
+    /** Whether a letter body carries the portal link. */
+    public static function hasPortalLink(string $body): bool
+    {
+        return str_contains($body, self::PORTAL_MARK);
+    }
+
     /** @return array<int, array{subject: string, body: string}> steps 1..3 */
     public static function series(string $lang, LetterVars $vars): array
     {
@@ -137,6 +160,7 @@ final class LetterTemplates
             $t['intro'],
             self::clean($vars->hook).$join.strtr($t['invitation_sentence'], ['{invitation}' => $industry['invitation']]),
             $t['offer_heading']."\n".implode("\n", $t['offer']),
+            $t['portal'],
             $t['cta'],
             $t['closing'],
         ]);
@@ -144,10 +168,11 @@ final class LetterTemplates
             $greeting,
             strtr($t['followup'], ['{company}' => $company]),
             $t['angles'][self::track($industryKey)],
+            $t['followup_portal'],
             $t['followup_cta'],
             $t['closing'],
         ]);
-        $third = implode("\n\n", [$greeting, $t['last_note'], $t['thanks'], $t['closing']]);
+        $third = implode("\n\n", [$greeting, $t['last_note'], $t['last_note_portal'], $t['thanks'], $t['closing']]);
 
         return [
             ['subject' => $subject, 'body' => $first],

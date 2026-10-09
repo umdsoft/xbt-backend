@@ -7,6 +7,7 @@ namespace Tests\Feature\Advisor\Outreach\Sanctions;
 use App\Domains\Advisor\Outreach\Models\AuditEntry;
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Services\AuditLogger;
+use App\Domains\Advisor\Outreach\Services\Letters\LetterTemplates;
 use App\Domains\Advisor\Outreach\Services\Pipeline\PipelineQueries;
 use App\Domains\Advisor\Outreach\Services\Pipeline\SanctionsStep;
 use App\Domains\Advisor\Outreach\Services\StageMachine;
@@ -35,6 +36,8 @@ class SanctionsReviewStageTest extends OutreachTestCase
         $this->useSanctionsDir();
         // The dev database's own leads never enter these runs.
         Company::query()->whereNull('pipeline_parked_at')->update(['pipeline_parked_at' => now()]);
+        // Independent of the committed template approvals (the owner re-approves edited texts separately).
+        config(['outreach.pipeline.approved_templates' => ['en' => LetterTemplates::fingerprint('en')]]);
         $this->now = Carbon::create(2026, 10, 3, 9, 0, 0, 'UTC');
         $this->travelTo($this->now);
     }
