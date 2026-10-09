@@ -320,8 +320,9 @@ final class SeriesService
     {
         $letters = Message::query()->where('contact_id', $contact->id);
 
+        // Only a person's reply counts: auto-replies and mail-server notices (bounce, "Delayed Mail") do not.
         return (clone $letters)->where('status', Message::REPLIED)->exists()
-            || Reply::query()->where('kind', '!=', 'auto_reply')
+            || Reply::query()->where('kind', 'reply')
                 ->where(fn ($q) => $q->where('contact_id', $contact->id)->orWhereIn('message_id', (clone $letters)->select('id')))
                 ->exists();
     }

@@ -117,6 +117,17 @@ class SeriesFollowUpTest extends OutreachTestCase
         }
     }
 
+    public function test_a_mail_server_bounce_notice_is_not_a_reply_of_the_contact(): void
+    {
+        [$lead, $contact, $first] = $this->sentSeries();
+        Reply::query()->create(['message_id' => $first->id, 'company_id' => $lead->id, 'contact_id' => $contact->id, 'kind' => 'bounce', 'classification' => 'bounce', 'subject' => 'Delayed Mail (still being retried)', 'from_email' => 'mailer-daemon@mail.digital-xorazm.uz', 'received_at' => now()]);
+
+        $draft = app(SeriesService::class)->draftFollowUp(Actor::system(), $first, self::LETTER, null, 'reconcile');
+
+        $this->assertSame(Message::DRAFT, $draft->status);
+        $this->assertSame(2, (int) $draft->sequence_step);
+    }
+
     public function test_it_refuses_a_previous_letter_that_did_not_go_out_an_open_series_and_a_fourth_step(): void
     {
         $series = app(SeriesService::class);
