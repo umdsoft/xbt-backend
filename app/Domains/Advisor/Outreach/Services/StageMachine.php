@@ -21,6 +21,15 @@ use Illuminate\Support\Facades\DB;
  */
 final class StageMachine
 {
+    /**
+     * The one reason the system moves a lead back to verified (from sent or awaiting_approval): no letter ever reached
+     * it, so the pipeline may draft it afresh (outreach:reconcile-undelivered, 2026-10-09). Any other reason is refused.
+     */
+    public const UNDELIVERED_RESET = 'undelivered_reset';
+
+    /** Stages the system may move back to verified, with UNDELIVERED_RESET only. */
+    private const RESETTABLE = [Stage::SENT, Stage::AWAITING_APPROVAL];
+
     public function __construct(
         private readonly OutreachGate $gate,
         private readonly AuditLogger $audit,
@@ -45,7 +54,7 @@ final class StageMachine
     {
         $from = $company->stage;
 
-        if (! in_array($to, Stage::all(), true) || ! Stage::allows($from, $to, $actor->via)) {
+        if (! in_array($to, Stage::all(), true) || ! Stage::allows($from, $to, $actor->via) || $this->isUnreasonedReset($actor, $from, $to, $reason)) {
             throw new RuleViolation(
                 RuleViolation::TRANSITION_NOT_ALLOWED,
                 "«{$from}» → «{$to}» ўтиши бу канал орқали мумкин эмас.",
@@ -79,6 +88,13 @@ final class StageMachine
         return $company->stage === Stage::CLOSED_RESTRICTED && BlockedCountries::blocks($company->country_code)
             ? array_values(array_diff($next, [Stage::FOUND]))
             : $next;
+    }
+
+    /** A system move back to verified from sent / awaiting_approval for any reason but UNDELIVERED_RESET. */
+    private function isUnreasonedReset(Actor $actor, string $from, string $to, ?string $reason): bool
+    {
+        return $actor->via === Stage::VIA_SYSTEM && $to === Stage::VERIFIED
+            && in_array($from, self::RESETTABLE, true) && $reason !== self::UNDELIVERED_RESET;
     }
 
     private function checkPreconditions(Actor $actor, Company $company, string $from, string $to): void

@@ -90,11 +90,15 @@ final class Stage
             self::VERIFIED => [self::VIA_SYSTEM],
         ],
         self::AWAITING_APPROVAL => [
-            self::VERIFIED => [self::VIA_UI, self::VIA_MCP],   // drafts rejected, back to research
+            // drafts rejected, back to research; the system only when no letter reached the lead
+            // (StageMachine::UNDELIVERED_RESET, outreach:reconcile-undelivered)
+            self::VERIFIED => [self::VIA_UI, self::VIA_MCP, self::VIA_SYSTEM],
             self::SENT => [self::VIA_SYSTEM],                  // only send_approved (stage 3)
         ],
         self::SENT => [
             self::REPLIED => [self::VIA_UI, self::VIA_MCP, self::VIA_SYSTEM],
+            // Its letters never left the mail server (StageMachine::UNDELIVERED_RESET only).
+            self::VERIFIED => [self::VIA_SYSTEM],
         ],
         self::REPLIED => [
             self::MEETING_BOOKED => [self::VIA_UI, self::VIA_MCP, self::VIA_SYSTEM],

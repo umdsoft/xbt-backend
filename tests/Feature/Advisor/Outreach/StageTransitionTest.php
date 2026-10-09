@@ -106,4 +106,35 @@ class StageTransitionTest extends OutreachTestCase
         $this->expectReason(RuleViolation::NOT_FOUND, fn () => $this->move(Actor::ui($this->tuman()), $company->id, Stage::REPLIED));
         $this->assertSame(Stage::SENT, $company->fresh()->stage);
     }
+
+    public function test_the_system_puts_a_lead_back_to_verified_only_when_no_letter_reached_it(): void
+    {
+        // outreach:reconcile-undelivered (2026-10-09): a lead whose letters never left the mail server goes back.
+        $user = $this->viloyat();
+        $machine = app(StageMachine::class);
+        $sent = $this->company($user, ['stage' => Stage::SENT]);
+        $awaiting = $this->company($user, ['stage' => Stage::AWAITING_APPROVAL]);
+
+        foreach ([null, 'series_drafted', 'reply_declined'] as $reason) {
+            $this->expectReason(RuleViolation::TRANSITION_NOT_ALLOWED, fn () => $machine->apply(Actor::system(), $sent->fresh(), Stage::VERIFIED, $reason));
+            $this->expectReason(RuleViolation::TRANSITION_NOT_ALLOWED, fn () => $machine->apply(Actor::system(), $awaiting->fresh(), Stage::VERIFIED, $reason));
+        }
+        $this->expectReason(RuleViolation::TRANSITION_NOT_ALLOWED, fn () => $this->move(Actor::ui($user), $sent->id, Stage::VERIFIED));
+        $this->expectReason(RuleViolation::TRANSITION_NOT_ALLOWED, fn () => $this->move(Actor::mcp($user, self::TOKEN), $sent->id, Stage::VERIFIED));
+        $this->assertSame(Stage::SENT, $sent->fresh()->stage);
+
+        $this->assertSame(Stage::VERIFIED, $machine->apply(Actor::system(), $sent->fresh(), Stage::VERIFIED, StageMachine::UNDELIVERED_RESET)->stage);
+        $this->assertSame(Stage::VERIFIED, $machine->apply(Actor::system(), $awaiting->fresh(), Stage::VERIFIED, StageMachine::UNDELIVERED_RESET)->stage);
+
+        $audit = AuditEntry::query()->where('entity_id', $sent->id)->where('action', 'company.stage_changed')->sole();
+        $this->assertEquals(['from' => Stage::SENT, 'to' => Stage::VERIFIED, 'reason' => 'undelivered_reset'], $audit->payload_json);
+        $this->assertSame('system', $audit->actor);
+
+        // The other channels keep their own moves: a person still sends rejected drafts back to research.
+        $back = $this->company($user, ['stage' => Stage::AWAITING_APPROVAL]);
+        $this->assertSame(Stage::VERIFIED, $this->move(Actor::ui($user), $back->id, Stage::VERIFIED));
+        // Never from a replied or later lead.
+        $replied = $this->company($user, ['stage' => Stage::REPLIED]);
+        $this->expectReason(RuleViolation::TRANSITION_NOT_ALLOWED, fn () => $machine->apply(Actor::system(), $replied, Stage::VERIFIED, StageMachine::UNDELIVERED_RESET));
+    }
 }
