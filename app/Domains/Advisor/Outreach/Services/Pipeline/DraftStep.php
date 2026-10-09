@@ -134,7 +134,7 @@ final class DraftStep
      * the CRM name, which may be a registry-style legal name. The anchor is checked again here, so facts stored
      * before that rule cannot name the letter after a partner or a slogan. The CRM name itself is never changed.
      */
-    private static function letterName(Company $company): string
+    public static function letterName(Company $company): string
     {
         $facts = is_array($company->facts) ? $company->facts : [];
         $brand = LetterTemplates::clean(is_string($facts['brand_name'] ?? null) ? $facts['brand_name'] : '');
@@ -146,7 +146,7 @@ final class DraftStep
     }
 
     /** The contact's person name; also null when the contact is named with the company's CRM name (a mailbox). */
-    private static function person(Contact $contact, string $letterName, string $crmName): ?string
+    public static function person(Contact $contact, string $letterName, string $crmName): ?string
     {
         $person = LetterTemplates::personName($contact->full_name, $letterName);
 

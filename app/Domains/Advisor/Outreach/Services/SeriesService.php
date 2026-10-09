@@ -304,9 +304,9 @@ final class SeriesService
             // Owner decision 2026-09-27: only companies checked as clear are mailed.
             $company->sanctions_status !== 'clear' => ['sanctions_unchecked', 'Компания санкция бўйича «Тоза» деб текширилмаган.'],
             $company->stage !== Stage::SENT => ['stage_not_ready', 'Давомий хат фақат «Юборилди» босқичидаги лидга ёзилади.'],
+            $this->contactReplied($contact) => ['contact_replied', 'Контакт жавоб берган — давомий хат ёзилмайди.'],
             $previous->series_id === null || $previous->status !== Message::SENT => ['previous_not_sent', 'Олдинги хат юборилмаган.'],
             $previous->sequence_step >= self::MAX_STEPS => ['series_complete', 'Серия тугаган.'],
-            $this->contactReplied($contact) => ['contact_replied', 'Контакт жавоб берган — давомий хат ёзилмайди.'],
             default => null,
         };
 

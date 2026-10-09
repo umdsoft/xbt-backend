@@ -6,6 +6,7 @@ use App\Domains\Advisor\Outreach\Console\ArchiveBlockedCountriesCommand;
 use App\Domains\Advisor\Outreach\Console\ContactsTidyCommand;
 use App\Domains\Advisor\Outreach\Console\PollInboxCommand;
 use App\Domains\Advisor\Outreach\Console\PreviewLettersCommand;
+use App\Domains\Advisor\Outreach\Console\ReconcileUndeliveredCommand;
 use App\Domains\Advisor\Outreach\Console\RunPipelineCommand;
 use App\Domains\Advisor\Outreach\Console\SanctionsHoldCommand;
 use App\Domains\Advisor\Outreach\Console\SanctionsPreviewCommand;
@@ -87,6 +88,8 @@ ConsoleApplication::starting(function ($artisan) {
     $artisan->resolve(SeedContentCommand::class);
     $artisan->resolve(MakeItUserCommand::class);
     $artisan->resolve(ArchiveBlockedCountriesCommand::class);
+    // One-off (2026-10-09): letters the mail server never delivered. Not scheduled.
+    $artisan->resolve(ReconcileUndeliveredCommand::class);
 });
 
 /*
