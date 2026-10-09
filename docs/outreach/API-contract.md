@@ -38,7 +38,11 @@ other advisor routes. JSON everywhere. Dates ISO-8601.
   found <-> closed_no_contact via UI or system only; closed_restricted «Чекланган давлат»: a blocked country's lead,
   set only by `outreach:archive-blocked-countries` (system) from any open stage, reopened to found via UI only once
   the country is no longer blocked; sanctions_review «Санкция кўриги»: a verified lead with an undecided possible
-  sanctions match, moved in by the system's sanctions screening and back to verified by the system once marked clear)
+  sanctions match, moved in by the system's sanctions screening and back to verified by the system once marked clear;
+  sent / awaiting_approval -> verified by the system only with the reason `undelivered_reset`, when no letter of the
+  lead ever reached it — `outreach:reconcile-undelivered`, 2026-10-09)
+- message `last_error` of a letter that command cancelled: `undelivered:mail_server_offline` (it keeps its sent_at,
+  but never reached anyone), `superseded:reconcile`, `superseded:no_portal_link`
 - tier: `A, B, C`; created_via: `ui, mcp` (show "Claude" for `mcp`)
 - industry: `outsourcing, bpo_kpo, logistics_dispatch, agro_it, gamedev, software, other`
 - client_regions: `us, eu, uk, cis, mena, asia, other`
