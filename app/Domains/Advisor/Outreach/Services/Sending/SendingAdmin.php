@@ -158,7 +158,7 @@ final class SendingAdmin
             'sent_today' => $this->pool->usedOn($s, $day),
         ])->all();
 
-        $recent = Message::query()->whereNotNull('sent_at')->orderByDesc('sent_at')->limit(50)->pluck('status');
+        $recent = Message::query()->whereNotNull('sent_at')->where('status', '!=', Message::CANCELLED)->orderByDesc('sent_at')->limit(50)->pluck('status');
 
         return [
             'mode' => (string) config('outreach.send.mode', 'off'),
@@ -168,7 +168,7 @@ final class SendingAdmin
             'pause' => $this->control->get(SendControl::PAUSE),
             'breaker' => $this->control->get(SendControl::BREAKER),
             'today' => [
-                'sent' => Message::query()->where('status', '!=', Message::FAILED)->whereNotNull('sent_at')->where('sent_at', '>=', $since)->count(),
+                'sent' => Message::query()->whereNotIn('status', [Message::FAILED, Message::CANCELLED])->whereNotNull('sent_at')->where('sent_at', '>=', $since)->count(),
                 'capacity' => array_sum(array_column($senders, 'cap_today')),
             ],
             'queue' => [

@@ -54,6 +54,22 @@ class StatsTimelineTest extends OutreachTestCase
         $this->assertNull($data['pace'], 'sending pace is for approvers only');
     }
 
+    public function test_a_letter_the_mail_server_never_delivered_is_not_counted_as_sent(): void
+    {
+        // outreach:reconcile-undelivered cancels it and keeps its sent_at as history.
+        $this->travelTo(Carbon::parse('2026-10-07 08:30:00', 'UTC'));
+        $owner = $this->tuman();
+        $contact = $this->contact($this->company($owner, ['tier' => 'A', 'stage' => Stage::SENT]));
+        $this->draft($contact)->forceFill(['status' => Message::SENT, 'sent_at' => now()])->save();
+        $this->draft($contact, ['sequence_step' => 2, 'status' => Message::CANCELLED])
+            ->forceFill(['last_error' => 'undelivered:mail_server_offline', 'sent_at' => now()])->save();
+
+        $data = $this->actingAs($owner, 'sanctum')->getJson(self::BASE.'?days=1')->assertOk()->json();
+
+        $this->assertSame(1, end($data['days'])['sent']);
+        $this->assertSame(1, collect($data['hourly_today'])->firstWhere('hour', 13)['sent'], '13:xx Tashkent');
+    }
+
     public function test_approvers_see_the_sending_pace(): void
     {
         $this->actingAs($this->viloyat(), 'sanctum')->getJson(self::BASE)->assertOk()

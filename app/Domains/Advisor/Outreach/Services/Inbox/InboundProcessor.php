@@ -246,7 +246,8 @@ final class InboundProcessor
      */
     private function checkBounceRate(): void
     {
-        $recent = Message::query()->whereNotNull('sent_at')->orderByDesc('sent_at')->limit(self::BOUNCE_WINDOW)->get(['status', 'last_error']);
+        // A letter taken back as undelivered keeps its sent_at but never reached anyone (outreach:reconcile-undelivered).
+        $recent = Message::query()->whereNotNull('sent_at')->where('status', '!=', Message::CANCELLED)->orderByDesc('sent_at')->limit(self::BOUNCE_WINDOW)->get(['status', 'last_error']);
         $dead = $recent->filter(fn (Message $m): bool => $m->status === Message::BOUNCED && self::isDeadAddressError((string) $m->last_error))->count();
 
         if ($recent->count() >= self::BOUNCE_MIN_SENT && $dead / $recent->count() > self::BOUNCE_RATE_LIMIT) {

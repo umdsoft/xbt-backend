@@ -15,6 +15,7 @@ use App\Domains\Advisor\Outreach\Services\Sending\ProviderHolds;
 use App\Domains\Advisor\Outreach\Services\Sending\RecipientProvider;
 use App\Domains\Advisor\Outreach\Services\Sending\SendControl;
 use App\Domains\Advisor\Outreach\Support\Stage;
+use App\Domains\Advisor\Outreach\Support\TakenBack;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
@@ -334,6 +335,23 @@ class InboundMailTest extends OutreachTestCase
         $fifth = $letters->get(4);
         $this->process($this->dsn($fifth->contact->email, '5.1.1', $fifth->message_id_header));
         $this->assertSame(SendControl::BREAKER, app(SendControl::class)->stopReason());
+    }
+
+    public function test_letters_taken_back_as_undelivered_do_not_dilute_the_dead_address_rate(): void
+    {
+        $letters = collect(range(1, 40))->map(fn () => $this->sentSeries()[0]);
+        // 60 letters the mail server never delivered (outreach:reconcile-undelivered keeps their sent_at), sent last.
+        $contact = $letters->first()->contact;
+        foreach (range(1, 60) as $i) {
+            $this->draft($contact, ['series_id' => (string) Str::uuid(), 'status' => Message::CANCELLED])
+                ->forceFill(['last_error' => TakenBack::UNDELIVERED, 'sent_at' => now()->addMinutes($i)])->save();
+        }
+
+        foreach ($letters->take(5) as $letter) {
+            $this->process($this->dsn($letter->contact->email, '5.1.1', $letter->message_id_header));
+        }
+
+        $this->assertSame(SendControl::BREAKER, app(SendControl::class)->stopReason(), '5 of the 40 letters that went out (12.5%)');
     }
 
     public function test_rejections_that_are_not_dead_addresses_never_stop_sending(): void

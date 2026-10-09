@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domains\Advisor\Outreach\Services;
 
 use App\Domains\Advisor\Outreach\Models\Company;
+use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Services\Sending\SendPace;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\Stage;
@@ -44,7 +45,7 @@ final class StatsTimeline
             'contacts' => $this->perDay($this->table('outreach_contacts as x')->whereIn('x.company_id', $companies), 'x.created_at', false, $from),
             'drafted' => $this->perDay($this->letters($companies), 'x.created_at', false, $from),
             'approved' => $this->perDay($this->letters($companies), 'x.approved_at', true, $from),
-            'sent' => $this->perDay($this->letters($companies), 'x.sent_at', true, $from),
+            'sent' => $this->perDay($this->delivered($companies), 'x.sent_at', true, $from),
             'bounced' => $this->perDay($this->letters($companies)->where('x.status', 'bounced'), 'x.sent_at', true, $from),
             'replies' => $this->perDay($this->table('outreach_replies as x')->whereIn('x.company_id', $companies)->where('x.kind', 'reply'), 'x.received_at', true, $from),
             'positive' => $this->perDay($this->table('outreach_replies as x')->whereIn('x.company_id', $companies)->where('x.classification', 'interested'), 'x.received_at', true, $from),
@@ -60,7 +61,7 @@ final class StatsTimeline
         $byStage = $this->table('outreach_companies as x')->whereIn('x.id', $companies)
             ->selectRaw('x.stage, count(*) as n')->groupBy('x.stage')->pluck('n', 'stage');
 
-        $hourly = $this->letters($companies)->whereRaw('('.$this->day('x.sent_at', true).') = ?', [$today->toDateString()])
+        $hourly = $this->delivered($companies)->whereRaw('('.$this->day('x.sent_at', true).') = ?', [$today->toDateString()])
             ->selectRaw('extract(hour from x.sent_at at time zone \''.self::ZONE.'\')::int as h, count(*) as n')
             ->groupBy('h')->pluck('n', 'h');
 
@@ -99,6 +100,12 @@ final class StatsTimeline
         return $this->table('outreach_messages as x')
             ->join('outreach_contacts as xc', 'xc.id', '=', 'x.contact_id')
             ->whereIn('xc.company_id', $companies);
+    }
+
+    /** Letters that left the mail server: a letter taken back as undelivered keeps its sent_at only as history. */
+    private function delivered($companies): Builder
+    {
+        return $this->letters($companies)->where('x.status', '!=', Message::CANCELLED);
     }
 
     private function table(string $table): Builder
