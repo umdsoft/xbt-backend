@@ -9,6 +9,7 @@ use App\Domains\Advisor\Outreach\Support\LetterTiers;
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Services\Letters\LetterTemplates;
 use App\Domains\Advisor\Outreach\Support\Stage;
+use App\Domains\Advisor\Outreach\Support\TakenBack;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -123,7 +124,8 @@ final class PipelineQueries
     /** @return Builder<Company> ready (in «Текширилди» or «Санкция кўриги») with facts, but not sanctions `clear` yet */
     public function waitingSanctions(): Builder
     {
-        return $this->withFacts($this->ready([Stage::VERIFIED, Stage::SANCTIONS_REVIEW]))->where('sanctions_status', '!=', 'clear')->whereDoesntHave('contacts.messages');
+        return $this->withFacts($this->ready([Stage::VERIFIED, Stage::SANCTIONS_REVIEW]))->where('sanctions_status', '!=', 'clear')
+            ->whereDoesntHave('contacts.messages', fn (Builder $m) => TakenBack::except($m));
     }
 
     /** @return Builder<Company> */
@@ -157,7 +159,8 @@ final class PipelineQueries
         return $this->withFacts($this->ready())
             ->where('sanctions_status', 'clear')
             ->whereHas('contacts', fn (Builder $c) => $c->active()->where('email_status', 'verified')->whereNotNull('email'))
-            ->whereDoesntHave('contacts.messages');
+            // Letters the reconcile took back reached nobody (Support\TakenBack): such a lead is drafted afresh.
+            ->whereDoesntHave('contacts.messages', fn (Builder $m) => TakenBack::except($m));
     }
 
     /**
