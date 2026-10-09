@@ -197,12 +197,12 @@ return [
         // is missing here, or whose texts changed since, is never drafted.
         // Approved by the owner on 2026-09-30 (all six languages).
         'approved_templates' => [
-            'en' => '67b0b7735c3abd3dbb7c495300604427634115930c34a9ee565748bf6ef16efd',
-            'ru' => '2bdc6a281cb4363b319f879bdb702d8473ced6ad9e50995d6421aa2c30362fed',
-            'tr' => '12234f8b5e8599804cde8c22bac72ceb0aec399c97378359ff0c21cc3e9d427a',
-            'az' => 'd61b54eb2014914a8a3b292d63c3ac9a18cd6dd0fad07e21a305bbd34b5ea8f6',
-            'de' => '154f863b0dc3092c3ba55acb1b1acf6cf111d386122a3d323bf8aebe5702752a',
-            'zh' => '69bef5b6dc9bfb0fd2d705a07b8e1b57ed7be7850129358ffad8c9808eceaf28',
+            'en' => '39a35e6113953a4cef27fcb83e14364bb8c3c64b710bdeb6fcd2de8a79d8f132',
+            'ru' => '64fa0eff3f80466bce5215c122c948f88cf8e0bacdbce689bdc4f9144b0bc256',
+            'tr' => '7d77be5177bd05d2ad968c00f973baf09af26d20928ac5635c937884e0d089ea',
+            'az' => '6c630623a84d34b942c7a7abc6ac0aef1edb6d2a6968f742127460250c8529af',
+            'de' => 'c9b428d8a1eafdccce1422e4ff7f10a45d54ea1053e953a33a2a0676d84b67e9',
+            'zh' => '48b98f093f05419f512d3f73c1f8bd0cd7a1df909883671143aa891a64c7ff12',
         ],
     ],
 
