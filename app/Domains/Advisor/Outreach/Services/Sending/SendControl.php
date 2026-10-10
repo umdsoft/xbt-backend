@@ -43,10 +43,11 @@ final class SendControl
         return is_array($value) && $value !== [] ? $value : null;
     }
 
-    public function stop(Actor $actor, string $key, string $reason): void
+    /** @param  array<string, mixed>  $details  extra audit context (e.g. which providers refused us) */
+    public function stop(Actor $actor, string $key, string $reason, array $details = []): void
     {
         $this->put($key, ['reason' => $reason, 'at' => now()->toIso8601String(), 'by' => $actor->userId() ?? $actor->kind()]);
-        $this->audit->log($actor, "send.{$key}_on", 'send_state', $key, ['reason' => $reason]);
+        $this->audit->log($actor, "send.{$key}_on", 'send_state', $key, ['reason' => $reason] + $details);
     }
 
     public function clear(Actor $actor, string $key): void

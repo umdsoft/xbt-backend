@@ -10,6 +10,7 @@ use App\Domains\Advisor\Outreach\Models\Reply;
 use App\Domains\Advisor\Outreach\Models\Suppression;
 use App\Domains\Advisor\Outreach\Services\AuditLogger;
 use App\Domains\Advisor\Outreach\Services\ContactService;
+use App\Domains\Advisor\Outreach\Services\Sending\ProviderFamily;
 use App\Domains\Advisor\Outreach\Services\Sending\ProviderHolds;
 use App\Domains\Advisor\Outreach\Services\Sending\RecipientProvider;
 use App\Domains\Advisor\Outreach\Services\Sending\SendControl;
@@ -30,8 +31,9 @@ use Illuminate\Support\Facades\DB;
  *                also marks the email invalid and suppresses it; high bounce
  *                rate opens the circuit breaker
  *   policy block (5.7.x: the receiver refuses our server) letter back to the
- *                queue for tomorrow, contact untouched, that provider held for
- *                24 h; 3 distinct providers a day open the breaker
+ *                queue for tomorrow, contact untouched, that provider (and its
+ *                ProviderFamily) held for 24 h; 3 distinct provider families
+ *                a day open the breaker
  *   auto_reply / soft bounce  stored only; the series continues
  *
  * Deciding what a reply MEANS (interested / later / declined) is Claude's or a
@@ -48,7 +50,7 @@ final class InboundProcessor
 
     private const OWN_SERVER_RETRY_HOURS = 6;
 
-    /** Distinct providers refusing our server within 24 hours that stop sending (then our IP is the problem). */
+    /** Distinct provider families refusing our server within 24 hours that stop sending (then our IP is the problem). */
     private const POLICY_BLOCK_PROVIDERS = 3;
 
     private const AFTER_SEND = [Message::SENT, Message::SEND_UNKNOWN];
@@ -199,18 +201,21 @@ final class InboundProcessor
             return;
         }
 
+        $reason = ProviderHolds::POLICY_BLOCK.$mail->bounceStatus;
         $letter->forceFill([
             'status' => Message::APPROVED,
             'scheduled_for' => now()->addDay(),
-            'last_error' => 'policy_block:'.$mail->bounceStatus,
+            'last_error' => $reason,
         ])->save();
         $provider = $this->providers->providerOf((string) $letter->contact?->email);
-        $this->audit->log(Actor::system(), 'message.policy_blocked', 'message', $letter->id, ['status' => $mail->bounceStatus, 'provider' => $provider]);
-        $this->holds->hold($provider, 'policy_block:'.$mail->bounceStatus, now());
+        $this->audit->log(Actor::system(), 'message.policy_blocked', 'message', $letter->id, [
+            'status' => $mail->bounceStatus, 'provider' => $provider, 'family' => ProviderFamily::of($provider),
+        ]);
+        $this->holds->hold($provider, $reason, now());
 
-        $blocking = array_filter($this->holds->active(now()), static fn (array $h): bool => str_starts_with($h['reason'], 'policy_block:'));
-        if (count($blocking) >= self::POLICY_BLOCK_PROVIDERS) {
-            $this->control->stop(Actor::system(), SendControl::BREAKER, 'receivers_refuse_our_server');
+        $families = $this->holds->blockingFamilies(now());
+        if (count($families) >= self::POLICY_BLOCK_PROVIDERS) {
+            $this->control->stop(Actor::system(), SendControl::BREAKER, 'receivers_refuse_our_server', ['families' => $families]);
         }
     }
 

@@ -30,12 +30,18 @@ class InboundMailTest extends OutreachTestCase
     {
         parent::setUp();
         Cache::flush();
-        // No network in tests: "ms-*" domains are hosted by Microsoft 365, others have no MX (provider = the domain).
+        // No network in tests: "ms-*" domains are hosted by Microsoft 365, "pp-*" filtered by Proofpoint,
+        // "ppe-*" by Proofpoint Essentials; others have no MX (provider = the domain).
         $this->app->instance(Dns::class, new class extends Dns
         {
             public function mx(string $domain): array
             {
-                return str_starts_with($domain, 'ms-') ? [$domain.'.mail.protection.outlook.com'] : [];
+                return match (true) {
+                    str_starts_with($domain, 'ms-') => [$domain.'.mail.protection.outlook.com'],
+                    str_starts_with($domain, 'pp-') => ['mx0a-00123401.pphosted.com', 'mx0b-00123401.pphosted.com'],
+                    str_starts_with($domain, 'ppe-') => ['mx1-us1.ppe-hosted.com', 'mx2-us1.ppe-hosted.com'],
+                    default => [],
+                };
             }
         });
     }
@@ -321,6 +327,24 @@ class InboundMailTest extends OutreachTestCase
         }
 
         $this->assertSame(SendControl::BREAKER, app(SendControl::class)->stopReason());
+    }
+
+    public function test_proofpoint_and_proofpoint_essentials_count_as_one_provider_toward_the_breaker(): void
+    {
+        // 2026-10-10: pphosted.com and ppe-hosted.com share one reputation system, yet counted as two providers.
+        foreach (['pp-', 'ppe-', ''] as $prefix) {
+            [$letter] = $this->sentSeries($prefix.Str::lower(Str::random(8)).'.test');
+            $this->process($this->dsn($letter->contact->email, '5.7.1', $letter->message_id_header, self::IP_BLOCK));
+        }
+
+        $this->assertNull(app(SendControl::class)->stopReason(), 'Proofpoint + one other receiver are two providers, not three');
+        $holds = app(ProviderHolds::class)->active(now());
+        $this->assertArrayHasKey('pphosted.com', $holds, 'each hold keeps the provider that refused');
+        $this->assertArrayHasKey('ppe-hosted.com', $holds);
+
+        [$third] = $this->sentSeries();
+        $this->process($this->dsn($third->contact->email, '5.7.1', $third->message_id_header, self::IP_BLOCK));
+        $this->assertSame(SendControl::BREAKER, app(SendControl::class)->stopReason(), 'a third provider family stops sending');
     }
 
     public function test_high_rate_of_dead_addresses_opens_the_breaker(): void

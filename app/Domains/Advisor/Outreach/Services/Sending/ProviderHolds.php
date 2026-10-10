@@ -10,9 +10,12 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Mail providers that refused our server recently (a 5.7.x policy bounce).
+ * Mail providers that refused our server recently (a policy bounce).
  * Their customers wait for HOURS; everyone else is still mailed, so one
  * provider's block never stops the whole campaign.
+ *
+ * A hold is keyed by the provider that refused, and covers its whole
+ * ProviderFamily (one reputation system).
  *
  * Stored next to the global switches in outreach_send_state, key
  * `provider_holds`: {provider: {until, reason, at}}.
@@ -20,6 +23,8 @@ use Illuminate\Support\Facades\DB;
 final class ProviderHolds
 {
     public const HOURS = 24;
+
+    public const POLICY_BLOCK = 'policy_block:';
 
     private const KEY = 'provider_holds';
 
@@ -31,9 +36,36 @@ final class ProviderHolds
         return array_filter($this->read(), static fn (array $h): bool => Carbon::parse($h['until'])->greaterThan($now));
     }
 
+    /** Is this provider, or another one of its family, held right now? */
     public function isHeld(string $provider, Carbon $now): bool
     {
-        return array_key_exists($provider, $this->active($now));
+        $family = ProviderFamily::of($provider);
+
+        foreach (array_keys($this->active($now)) as $held) {
+            if (ProviderFamily::of((string) $held) === $family) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Distinct provider families refusing our server right now (active
+     * policy-block holds): what the breaker counts.
+     *
+     * @return array<int, string>
+     */
+    public function blockingFamilies(Carbon $now): array
+    {
+        $families = [];
+        foreach ($this->active($now) as $provider => $hold) {
+            if (str_starts_with($hold['reason'], self::POLICY_BLOCK)) {
+                $families[ProviderFamily::of((string) $provider)] = true;
+            }
+        }
+
+        return array_keys($families);
     }
 
     /** Hold (or extend) one provider for HOURS. */
@@ -48,7 +80,9 @@ final class ProviderHolds
             ['value' => json_encode($holds), 'updated_at' => $now->toIso8601String()],
         );
         if ($isNew) {
-            $this->audit->log(Actor::system(), 'send.provider_held', 'send_state', $provider, ['reason' => $reason, 'hours' => self::HOURS]);
+            $this->audit->log(Actor::system(), 'send.provider_held', 'send_state', $provider, [
+                'reason' => $reason, 'hours' => self::HOURS, 'family' => ProviderFamily::of($provider),
+            ]);
         }
     }
 

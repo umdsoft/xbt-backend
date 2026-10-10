@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Advisor\Outreach;
 
 use App\Domains\Advisor\Outreach\Services\Sending\Dns;
+use App\Domains\Advisor\Outreach\Services\Sending\ProviderFamily;
 use App\Domains\Advisor\Outreach\Services\Sending\ProviderHolds;
 use App\Domains\Advisor\Outreach\Services\Sending\RecipientProvider;
 use Illuminate\Support\Facades\Cache;
@@ -66,5 +67,23 @@ class RecipientProviderTest extends OutreachTestCase
         app(ProviderHolds::class)->hold('outlook.com', 'policy_block:5.7.1', now());
 
         $this->assertFalse(app(RecipientProvider::class)->isHeld('ceo@jmait.test'), 'Microsoft refusing us leaves a Proofpoint-filtered domain alone');
+    }
+
+    public function test_proofpoint_and_proofpoint_essentials_are_one_provider_family(): void
+    {
+        $this->assertSame('proofpoint', ProviderFamily::of('pphosted.com'));
+        $this->assertSame('proofpoint', ProviderFamily::of('ppe-hosted.com'));
+        $this->assertSame('outlook.com', ProviderFamily::of('outlook.com'), 'a provider outside the map is its own family');
+        $this->assertSame('selfhosted.test', ProviderFamily::of('selfhosted.test'));
+    }
+
+    public function test_a_hold_on_one_proofpoint_service_holds_the_whole_family_under_its_own_key(): void
+    {
+        // One Proofpoint reputation system: "554 Blocked - see ipcheck.proofpoint.com" from either service.
+        $this->fakeMx(['10 mx1-us1.ppe-hosted.com.']);
+        app(ProviderHolds::class)->hold('pphosted.com', 'policy_block:5.0.0', now());
+
+        $this->assertTrue(app(RecipientProvider::class)->isHeld('ceo@jmait.test'));
+        $this->assertSame(['pphosted.com'], array_keys(app(ProviderHolds::class)->active(now())), 'the hold keeps the provider that refused');
     }
 }
