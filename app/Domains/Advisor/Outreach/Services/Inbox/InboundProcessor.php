@@ -14,6 +14,7 @@ use App\Domains\Advisor\Outreach\Services\Sending\ProviderFamily;
 use App\Domains\Advisor\Outreach\Services\Sending\ProviderHolds;
 use App\Domains\Advisor\Outreach\Services\Sending\RecipientProvider;
 use App\Domains\Advisor\Outreach\Services\Sending\SendControl;
+use App\Domains\Advisor\Outreach\Services\Sending\WarmupHold;
 use App\Domains\Advisor\Outreach\Services\StageMachine;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\Stage;
@@ -33,7 +34,8 @@ use Illuminate\Support\Facades\DB;
  *   policy block (5.7.x: the receiver refuses our server) letter back to the
  *                queue for tomorrow, contact untouched, that provider (and its
  *                ProviderFamily) held for 24 h; 3 distinct provider families
- *                a day, blocked since a person last reset the breaker, open it
+ *                a day, blocked since a person last reset the breaker, open it;
+ *                a NEW block holds the sending mailbox's warm-up for 48 h
  *   auto_reply / soft bounce  stored only; the series continues
  *
  * Deciding what a reply MEANS (interested / later / declined) is Claude's or a
@@ -62,6 +64,7 @@ final class InboundProcessor
         private readonly AuditLogger $audit,
         private readonly RecipientProvider $providers,
         private readonly ProviderHolds $holds,
+        private readonly WarmupHold $warmup,
     ) {}
 
     public function process(InboundMail $mail): ?Reply
@@ -211,12 +214,18 @@ final class InboundProcessor
         $this->audit->log(Actor::system(), 'message.policy_blocked', 'message', $letter->id, [
             'status' => $mail->bounceStatus, 'provider' => $provider, 'family' => ProviderFamily::of($provider),
         ]);
+        $isNewBlock = ! $this->holds->isHeld($provider, now());   // per family: another Proofpoint service already held is not new
         $this->holds->hold($provider, $reason, now());
 
         // Blocks a person already saw when resetting the breaker do not count again.
         $families = $this->holds->blockingFamilies(now(), $this->control->breakerResetAt());
         if (count($families) >= self::POLICY_BLOCK_PROVIDERS) {
             $this->control->stop(Actor::system(), SendControl::BREAKER, 'receivers_refuse_our_server', ['families' => $families]);
+        }
+
+        // A new block while the mailbox is still warming up: hold its level for 48 h (owner rule, 2026-10-10).
+        if ($isNewBlock) {
+            $this->warmup->apply($letter->sender_id, $provider, $reason, now());
         }
     }
 

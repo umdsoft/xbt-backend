@@ -7,6 +7,7 @@ namespace Tests\Feature\Advisor\Outreach;
 use App\Domains\Advisor\Outreach\Models\AuditEntry;
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Models\Reply;
+use App\Domains\Advisor\Outreach\Models\Sender;
 use App\Domains\Advisor\Outreach\Models\Suppression;
 use App\Domains\Advisor\Outreach\Services\AuditLogger;
 use App\Domains\Advisor\Outreach\Services\Inbox\InboundMail;
@@ -16,10 +17,12 @@ use App\Domains\Advisor\Outreach\Services\Sending\LetterSender;
 use App\Domains\Advisor\Outreach\Services\Sending\ProviderHolds;
 use App\Domains\Advisor\Outreach\Services\Sending\RecipientProvider;
 use App\Domains\Advisor\Outreach\Services\Sending\SendControl;
+use App\Domains\Advisor\Outreach\Services\Sending\SenderPool;
 use App\Domains\Advisor\Outreach\Services\Sending\SendingAdmin;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\Stage;
 use App\Domains\Advisor\Outreach\Support\TakenBack;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -431,6 +434,47 @@ class InboundMailTest extends OutreachTestCase
         $this->policyBlock();
 
         $this->assertSame(SendControl::BREAKER, $control->stopReason(), 'three providers refused us since the last reset by a person');
+    }
+
+    /** A mailbox on day 3 of the production ramp (500/day), and a sent letter of it to `$domain`. @return array{0: Sender, 1: Message} */
+    private function warmingLetter(string $domain): array
+    {
+        config(['outreach.send.warmup' => [100, 400, 400, 500, 600, 750, 900, 1000], 'outreach.send.warmup_step_days' => 1]);
+        $sender = Sender::query()->create([
+            'email' => 'warm'.Str::lower(Str::random(6)).'@invest.test', 'mailer' => 'outreach', 'display_name' => 'Team',
+            'warmup_started_on' => app(SenderPool::class)->day(now())->subDays(3)->toDateString(), 'daily_cap_max' => 1000,
+        ]);
+        [$letter] = $this->sentSeries($domain);
+        $letter->forceFill(['sender_id' => $sender->id])->save();
+
+        return [$sender, $letter];
+    }
+
+    public function test_a_new_provider_block_holds_the_warmup_of_the_mailbox_that_sent_the_letter(): void
+    {
+        [$sender, $letter] = $this->warmingLetter('pp-'.Str::lower(Str::random(8)).'.test');
+        $startedOn = $sender->warmup_started_on->toDateString();
+
+        $this->process($this->dsn($letter->contact->email, '5.7.1', $letter->message_id_header, self::IP_BLOCK));
+
+        $sender = $sender->fresh();
+        $this->assertSame(Carbon::parse($startedOn)->addDays(2)->toDateString(), $sender->warmup_started_on->toDateString());
+        $this->assertSame(500, $sender->capOn(app(SenderPool::class)->day(now())->addDay()), 'tomorrow stays at today\'s 500');
+        $audit = AuditEntry::query()->where('action', 'sender.warmup_held')->where('entity_id', $sender->id)->sole();
+        $this->assertSame('pphosted.com', $audit->payload_json['provider']);
+        $this->assertSame('policy_block:5.7.1', $audit->payload_json['reason']);
+    }
+
+    public function test_a_block_from_an_already_held_provider_family_leaves_the_warmup_alone(): void
+    {
+        app(ProviderHolds::class)->hold('pphosted.com', 'policy_block:5.0.0', now());
+        [$sender, $letter] = $this->warmingLetter('ppe-'.Str::lower(Str::random(8)).'.test');
+        $startedOn = $sender->warmup_started_on->toDateString();
+
+        $this->process($this->dsn($letter->contact->email, '5.7.1', $letter->message_id_header, self::IP_BLOCK));
+
+        $this->assertSame($startedOn, $sender->fresh()->warmup_started_on->toDateString(), 'Proofpoint was already refusing us: not a new block');
+        $this->assertFalse(AuditEntry::query()->where('action', 'sender.warmup_held')->where('entity_id', $sender->id)->exists());
     }
 
     public function test_high_rate_of_dead_addresses_opens_the_breaker(): void

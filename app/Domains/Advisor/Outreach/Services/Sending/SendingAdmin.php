@@ -153,6 +153,7 @@ final class SendingAdmin
             'paused_at' => $s->paused_at?->toIso8601String(),
             'paused_reason' => $s->paused_reason,
             'warmup_started_on' => $s->warmup_started_on?->toDateString(),
+            'warmup_held_at' => $s->warmup_held_at?->toIso8601String(),   // a new provider block held the ramp (WarmupHold)
             'daily_cap_max' => $s->daily_cap_max,
             'cap_today' => $s->isUsable() ? $s->capOn($day) : 0,
             'sent_today' => $this->pool->usedOn($s, $day),

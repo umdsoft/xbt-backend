@@ -118,12 +118,14 @@ other advisor routes. JSON everywhere. Dates ISO-8601.
 - `GET /sending` → `{ mode: 'off'|'test'|'live', pause: {reason,at,by}|null, breaker: {reason,at,by}|null,
   today: { sent, capacity }, queue: { approved, due_now, send_unknown, failed_today },
   bounce_rate_last_50: number|null, senders: [{ id, email, display_name, active, paused_at, paused_reason,
-  warmup_started_on, daily_cap_max, cap_today, sent_today }], unknown: [Message & { last_error, claimed_at }] }`
+  warmup_started_on, warmup_held_at, daily_cap_max, cap_today, sent_today }], unknown: [Message & { last_error, claimed_at }] }`
 - `POST /sending/pause` `{ reason }` · `POST /sending/resume` · `POST /sending/breaker/reset` → same as `GET /sending`
 - `POST /sending/senders` `{ email, display_name, daily_cap_max? }` → `201 { sender: { id, email } }`
   - `warmup_started_on` is not part of the request any more (not validated, ignored if sent): it is `null` until the mailbox
     sends its first **live** letter and is then set to that Tashkent date. While `null`, `cap_today` is the
     first warm-up week's cap. The UI should show "starts with the first letter" instead of a date input.
+  - `warmup_held_at` (ISO time or `null`): a NEW provider block arrived while the mailbox was warming up, so its
+    level is held for 48 h from then; `warmup_started_on` moved 2 days later for that (owner rule 2026-10-10).
 - `PATCH /sending/senders/{id}` `{ active?, daily_cap_max?, display_name?, resume? }` → `{ sender: { id, active, paused_at } }`
 - `POST /sending/messages/{id}/unqueue` → `{ message }` (approved, not yet sent → draft)
 - `POST /sending/messages/{id}/resolve` `{ outcome: 'sent'|'failed' }` → `{ message }` (only for `send_unknown`)
