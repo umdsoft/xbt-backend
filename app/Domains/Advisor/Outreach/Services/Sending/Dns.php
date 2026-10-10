@@ -37,13 +37,27 @@ class Dns
         );
     }
 
-    /** @return array<int, string> MX target hosts */
+    /**
+     * MX target hosts, most preferred first: lowest preference value, then by
+     * name so equal preferences come in a stable order. Resolvers answer in
+     * any order, and the first answer may be a backup MX (2026-10-10: jmait.my
+     * prefers Proofpoint Essentials, Microsoft 365 is only its backup).
+     * A null MX ("0 .", RFC 7505) is no host.
+     *
+     * @return array<int, string>
+     */
     public function mx(string $domain): array
     {
-        return array_values(array_map(
-            static fn (string $v): string => strtolower(rtrim((string) preg_replace('/^\d+\s+/', '', $v), '.')),
-            $this->query($domain, 'MX'),
-        ));
+        $records = [];
+        foreach ($this->query($domain, 'MX') as $data) {
+            $host = strtolower(rtrim((string) preg_replace('/^\d+\s+/', '', trim($data)), '.'));
+            if ($host !== '') {
+                $records[] = ['preference' => preg_match('/^\s*(\d+)\s/', $data, $m) ? (int) $m[1] : PHP_INT_MAX, 'host' => $host];
+            }
+        }
+        usort($records, static fn (array $a, array $b): int => [$a['preference'], $a['host']] <=> [$b['preference'], $b['host']]);
+
+        return array_values(array_unique(array_column($records, 'host')));
     }
 
     /** Reverse DNS name of an IPv4 address, or null when there is no PTR. */

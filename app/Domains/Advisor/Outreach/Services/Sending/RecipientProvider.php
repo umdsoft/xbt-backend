@@ -14,13 +14,16 @@ use Throwable;
  *    (e.g. "google.com,googlemail.com" while Gmail refuses our IP);
  *  - ProviderHolds: providers that sent us a policy bounce in the last 24 h.
  *
- * The provider of a domain is the registrable part of its first MX host
- * ("aspmx.l.google.com" -> google.com, "x.mail.protection.outlook.com" ->
+ * The provider of a domain is the registrable part of its most preferred MX
+ * host ("aspmx.l.google.com" -> google.com, "x.mail.protection.outlook.com" ->
  * outlook.com); a domain without MX is its own provider.
  */
 class RecipientProvider
 {
     private const CACHE_SECONDS = 86400;
+
+    /** Cached MX lists, most preferred first (the older "outreach:mx:" lists kept the resolver's order). */
+    private const CACHE_PREFIX = 'outreach:mx-by-preference:';
 
     /** Second-level labels under a country TLD that are not registrable on their own (com.tr, co.uk, ...). */
     private const SHARED_SECOND_LEVEL = ['co', 'com', 'net', 'org', 'gov', 'edu', 'ac', 'or', 'ne', 'gen', 'biz'];
@@ -84,7 +87,7 @@ class RecipientProvider
             return [];
         }
 
-        return Cache::remember('outreach:mx:'.$domain, self::CACHE_SECONDS, function () use ($domain): array {
+        return Cache::remember(self::CACHE_PREFIX.$domain, self::CACHE_SECONDS, function () use ($domain): array {
             try {
                 return $this->dns->mx($domain);
             } catch (Throwable) {
