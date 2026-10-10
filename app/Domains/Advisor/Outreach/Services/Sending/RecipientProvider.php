@@ -63,6 +63,22 @@ class RecipientProvider
         return self::registrable($host);
     }
 
+    /**
+     * The provider that refused a letter. A DSN names the host that answered
+     * (Remote-MTA): when it is one of the recipient domain's MX hosts (e.g. a
+     * backup MX refused while the preferred one was down), its provider is the
+     * one refusing us. Any other host (a relay, a forged value) is not trusted
+     * and the domain's own provider stands.
+     */
+    public function providerThatRefused(string $email, ?string $remoteHost): string
+    {
+        $host = strtolower(rtrim((string) $remoteHost, '.'));
+
+        return $host !== '' && in_array($host, $this->mx(self::domainOf($email)), true)
+            ? self::registrable($host)
+            : $this->providerOf($email);
+    }
+
     public static function registrable(string $host): string
     {
         $labels = explode('.', strtolower(trim($host, '.')));

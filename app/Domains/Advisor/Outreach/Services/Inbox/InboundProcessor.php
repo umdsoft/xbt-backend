@@ -31,7 +31,8 @@ use Illuminate\Support\Facades\DB;
  *   hard bounce  letter -> bounced, series cancelled; a dead address (5.1.x)
  *                also marks the email invalid and suppresses it; high bounce
  *                rate opens the circuit breaker
- *   policy block (5.7.x: the receiver refuses our server) letter back to the
+ *   policy block (5.7.x IP block, or a 5xx refusal at connect: the receiver
+ *                refuses our server, not the address) letter back to the
  *                queue for tomorrow, contact untouched, that provider (and its
  *                ProviderFamily) held for 24 h; 3 distinct provider families
  *                a day, blocked since a person last reset the breaker, open it;
@@ -210,7 +211,7 @@ final class InboundProcessor
             'scheduled_for' => now()->addDay(),
             'last_error' => $reason,
         ])->save();
-        $provider = $this->providers->providerOf((string) $letter->contact?->email);
+        $provider = $this->providers->providerThatRefused((string) $letter->contact?->email, $mail->bounceRemoteMta);
         $this->audit->log(Actor::system(), 'message.policy_blocked', 'message', $letter->id, [
             'status' => $mail->bounceStatus, 'provider' => $provider, 'family' => ProviderFamily::of($provider),
         ]);

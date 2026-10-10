@@ -477,6 +477,138 @@ class InboundMailTest extends OutreachTestCase
         $this->assertFalse(AuditEntry::query()->where('action', 'sender.warmup_held')->where('entity_id', $sender->id)->exists());
     }
 
+    /**
+     * What Mailcow's Postfix returns (with smtp_skip_5xx_greeting = no) when a
+     * Proofpoint MX refuses us in its SMTP greeting: no enhanced status code in
+     * the reply, so Status 5.0.0; the human part is folded by Postfix.
+     */
+    private function connectRefusalDsn(string $failed, string $originalId, string $remoteMta): string
+    {
+        $b = '4ABCD1234.1760069523/mail.digital-xorazm.uz';
+
+        return implode("\r\n", [
+            'Return-Path: <>',
+            'Date: Sat, 10 Oct 2026 09:12:03 +0500 (+05)',
+            'From: MAILER-DAEMON@mail.digital-xorazm.uz (Mail Delivery System)',
+            'Subject: Undelivered Mail Returned to Sender',
+            'To: invest@digital-xorazm.uz',
+            'Auto-Submitted: auto-replied',
+            'MIME-Version: 1.0',
+            'Content-Type: multipart/report; report-type=delivery-status;',
+            "\tboundary=\"{$b}\"",
+            'Content-Transfer-Encoding: 8bit',
+            'Message-Id: <20261010041203.'.Str::random(8).'@mail.digital-xorazm.uz>',
+            '',
+            'This is a MIME-encapsulated message.',
+            '',
+            "--{$b}",
+            'Content-Description: Notification',
+            'Content-Type: text/plain; charset=us-ascii',
+            '',
+            'This is the mail system at host mail.digital-xorazm.uz.',
+            '',
+            "I'm sorry to have to inform you that your message could not",
+            "be delivered to one or more recipients. It's attached below.",
+            '',
+            'For further assistance, please send mail to postmaster.',
+            '',
+            '                   The mail system',
+            '',
+            "<{$failed}>: host {$remoteMta}[148.163.156.1] refused to",
+            '    talk to me: 554 Blocked - see https://ipcheck.proofpoint.com/?ip=89.249.62.68',
+            '',
+            "--{$b}",
+            'Content-Description: Delivery report',
+            'Content-Type: message/delivery-status',
+            '',
+            'Reporting-MTA: dns; mail.digital-xorazm.uz',
+            'X-Postfix-Queue-ID: 4ABCD1234',
+            'X-Postfix-Sender: rfc822; invest@digital-xorazm.uz',
+            'Arrival-Date: Sat, 10 Oct 2026 09:12:01 +0500 (+05)',
+            '',
+            "Final-Recipient: rfc822; {$failed}",
+            "Original-Recipient: rfc822;{$failed}",
+            'Action: failed',
+            'Status: 5.0.0',
+            "Remote-MTA: dns; {$remoteMta}",
+            'Diagnostic-Code: smtp; 554 Blocked - see',
+            '    https://ipcheck.proofpoint.com/?ip=89.249.62.68',
+            '',
+            "--{$b}",
+            'Content-Description: Undelivered Message Headers',
+            'Content-Type: text/rfc822-headers',
+            '',
+            'Return-Path: <invest@digital-xorazm.uz>',
+            'From: Investment team <invest@digital-xorazm.uz>',
+            "To: {$failed}",
+            "Message-ID: <{$originalId}>",
+            'Subject: Delivery center in Khorezm',
+            '',
+            "--{$b}--",
+            '',
+        ]);
+    }
+
+    public function test_postfix_reports_a_connect_time_554_as_a_policy_block(): void
+    {
+        $mail = InboundMail::parse($this->connectRefusalDsn('ceo@pp-acme.test', 'orig@invest.test', 'mx0a-00123401.pphosted.com'));
+
+        $this->assertSame('bounce', $mail->kind);
+        $this->assertSame('5.0.0', $mail->bounceStatus);
+        $this->assertSame('ceo@pp-acme.test', $mail->bounceRecipient);
+        $this->assertSame('554 Blocked - see https://ipcheck.proofpoint.com/?ip=89.249.62.68', $mail->bounceDiagnostic);
+        $this->assertSame('mx0a-00123401.pphosted.com', $mail->bounceRemoteMta);
+        $this->assertTrue($mail->isPolicyBlock(), 'refused in the greeting: our server, not the address');
+        $this->assertFalse($mail->isAddressBounce());
+    }
+
+    public function test_a_connect_time_554_holds_the_proofpoint_family_and_keeps_the_contact(): void
+    {
+        // 2026-10-10: Proofpoint answers "554 Blocked" at connect, before any recipient is named.
+        [$first, $second] = $this->sentSeries('pp-'.Str::lower(Str::random(8)).'.test');
+
+        $this->process($this->connectRefusalDsn($first->contact->email, $first->message_id_header, 'mx0b-00123401.pphosted.com'));
+
+        $letter = $first->fresh();
+        $this->assertSame(Message::APPROVED, $letter->status, 'back in the queue');
+        $this->assertSame('policy_block:5.0.0', $letter->last_error);
+        $contact = $first->contact->fresh();
+        $this->assertSame('verified', $contact->email_status, 'not a dead address');
+        $this->assertNull($contact->unsubscribed_at);
+        $this->assertFalse((bool) $contact->do_not_contact);
+        $this->assertFalse(Suppression::query()->where('email', $first->contact->email)->exists(), 'not suppressed');
+        $this->assertSame(Message::APPROVED, $second->fresh()->status, 'the series goes on');
+        $this->assertArrayHasKey('pphosted.com', app(ProviderHolds::class)->active(now()));
+        $this->assertTrue(app(RecipientProvider::class)->isHeld('ceo@ppe-other.test'), 'Proofpoint Essentials customers wait too');
+        $this->assertFalse(app(RecipientProvider::class)->isHeld('ceo@ms-other.test'));
+    }
+
+    public function test_a_refusal_by_a_backup_mx_holds_the_provider_that_refused(): void
+    {
+        // The DSN names the host that refused; when it is one of the domain's MX hosts, that host's provider is held.
+        $this->app->instance(Dns::class, new class extends Dns
+        {
+            public function mx(string $domain): array
+            {
+                return ['mx1-us1.ppe-hosted.com', $domain.'.mail.protection.outlook.com'];
+            }
+        });
+        [$first] = $this->sentSeries();
+
+        $this->process($this->connectRefusalDsn($first->contact->email, $first->message_id_header, $first->contact->company->domain.'.mail.protection.outlook.com'));
+
+        $this->assertSame(['outlook.com'], array_keys(app(ProviderHolds::class)->active(now())));
+    }
+
+    public function test_a_refusing_host_outside_the_domains_mx_is_not_trusted_for_the_provider(): void
+    {
+        [$first] = $this->sentSeries('pp-'.Str::lower(Str::random(8)).'.test');
+
+        $this->process($this->connectRefusalDsn($first->contact->email, $first->message_id_header, 'relay.somewhere-else.test'));
+
+        $this->assertSame(['pphosted.com'], array_keys(app(ProviderHolds::class)->active(now())), 'the MX-based provider');
+    }
+
     public function test_high_rate_of_dead_addresses_opens_the_breaker(): void
     {
         $letters = collect(range(1, 40))->map(fn () => $this->sentSeries()[0]);
