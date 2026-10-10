@@ -33,7 +33,7 @@ use Illuminate\Support\Facades\DB;
  *   policy block (5.7.x: the receiver refuses our server) letter back to the
  *                queue for tomorrow, contact untouched, that provider (and its
  *                ProviderFamily) held for 24 h; 3 distinct provider families
- *                a day open the breaker
+ *                a day, blocked since a person last reset the breaker, open it
  *   auto_reply / soft bounce  stored only; the series continues
  *
  * Deciding what a reply MEANS (interested / later / declined) is Claude's or a
@@ -213,7 +213,8 @@ final class InboundProcessor
         ]);
         $this->holds->hold($provider, $reason, now());
 
-        $families = $this->holds->blockingFamilies(now());
+        // Blocks a person already saw when resetting the breaker do not count again.
+        $families = $this->holds->blockingFamilies(now(), $this->control->breakerResetAt());
         if (count($families) >= self::POLICY_BLOCK_PROVIDERS) {
             $this->control->stop(Actor::system(), SendControl::BREAKER, 'receivers_refuse_our_server', ['families' => $families]);
         }

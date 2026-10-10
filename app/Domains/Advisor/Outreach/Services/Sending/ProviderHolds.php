@@ -18,7 +18,10 @@ use Illuminate\Support\Facades\DB;
  * ProviderFamily (one reputation system).
  *
  * Stored next to the global switches in outreach_send_state, key
- * `provider_holds`: {provider: {until, reason, at}}.
+ * `provider_holds`: {provider: {until, reason, at, since}} — `at` is the
+ * latest refusal, `since` when the hold began (refusals that only extend a
+ * hold keep it; holds stored before 2026-10-10 have no `since`, their `at`
+ * stands in).
  */
 final class ProviderHolds
 {
@@ -30,7 +33,7 @@ final class ProviderHolds
 
     public function __construct(private readonly AuditLogger $audit) {}
 
-    /** @return array<string, array{until: string, reason: string, at: string}> holds still in force */
+    /** @return array<string, array{until: string, reason: string, at: string, since?: string}> holds still in force */
     public function active(Carbon $now): array
     {
         return array_filter($this->read(), static fn (array $h): bool => Carbon::parse($h['until'])->greaterThan($now));
@@ -52,41 +55,50 @@ final class ProviderHolds
 
     /**
      * Distinct provider families refusing our server right now (active
-     * policy-block holds): what the breaker counts.
+     * policy-block holds) whose block began after `$after`: what the breaker
+     * counts. A family's block began with the earliest of its active holds.
      *
      * @return array<int, string>
      */
-    public function blockingFamilies(Carbon $now): array
+    public function blockingFamilies(Carbon $now, ?Carbon $after = null): array
     {
-        $families = [];
+        $began = [];
         foreach ($this->active($now) as $provider => $hold) {
-            if (str_starts_with($hold['reason'], self::POLICY_BLOCK)) {
-                $families[ProviderFamily::of((string) $provider)] = true;
+            if (! str_starts_with($hold['reason'], self::POLICY_BLOCK)) {
+                continue;
             }
+            $family = ProviderFamily::of((string) $provider);
+            $since = Carbon::parse($hold['since'] ?? $hold['at']);
+            $began[$family] = isset($began[$family]) && $began[$family]->lessThan($since) ? $began[$family] : $since;
         }
 
-        return array_keys($families);
+        return array_keys(array_filter($began, static fn (Carbon $since): bool => $after === null || $since->greaterThan($after)));
     }
 
     /** Hold (or extend) one provider for HOURS. */
     public function hold(string $provider, string $reason, Carbon $now): void
     {
         $holds = $this->active($now);
-        $isNew = ! array_key_exists($provider, $holds);
-        $holds[$provider] = ['until' => $now->copy()->addHours(self::HOURS)->toIso8601String(), 'reason' => $reason, 'at' => $now->toIso8601String()];
+        $current = $holds[$provider] ?? null;
+        $holds[$provider] = [
+            'until' => $now->copy()->addHours(self::HOURS)->toIso8601String(),
+            'reason' => $reason,
+            'at' => $now->toIso8601String(),
+            'since' => $current['since'] ?? $current['at'] ?? $now->toIso8601String(),
+        ];
 
         DB::connection('advisor')->table('outreach_send_state')->updateOrInsert(
             ['key' => self::KEY],
             ['value' => json_encode($holds), 'updated_at' => $now->toIso8601String()],
         );
-        if ($isNew) {
+        if ($current === null) {
             $this->audit->log(Actor::system(), 'send.provider_held', 'send_state', $provider, [
                 'reason' => $reason, 'hours' => self::HOURS, 'family' => ProviderFamily::of($provider),
             ]);
         }
     }
 
-    /** @return array<string, array{until: string, reason: string, at: string}> */
+    /** @return array<string, array{until: string, reason: string, at: string, since?: string}> */
     private function read(): array
     {
         $raw = DB::connection('advisor')->table('outreach_send_state')->where('key', self::KEY)->value('value');

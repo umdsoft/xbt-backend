@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace App\Domains\Advisor\Outreach\Services\Sending;
 
+use App\Domains\Advisor\Outreach\Models\AuditEntry;
 use App\Domains\Advisor\Outreach\Services\AuditLogger;
 use App\Domains\Advisor\Outreach\Support\Actor;
+use App\Domains\Advisor\Outreach\Support\Stage;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -13,12 +16,17 @@ use Illuminate\Support\Facades\DB;
  *  - pause:   set/cleared by a person in the UI;
  *  - breaker: opened automatically on bad delivery signals, closed only by a person.
  * While either is on, nothing is sent; the queue is kept.
+ *
+ * `breaker_reset` remembers a person's last breaker reset ({at, by, reason});
+ * it is not a switch.
  */
 final class SendControl
 {
     public const PAUSE = 'pause';
 
     public const BREAKER = 'breaker';
+
+    public const BREAKER_RESET = 'breaker_reset';
 
     public function __construct(private readonly AuditLogger $audit) {}
 
@@ -52,8 +60,29 @@ final class SendControl
 
     public function clear(Actor $actor, string $key): void
     {
+        $cleared = $this->get($key);
         $this->put($key, null);
+        if ($key === self::BREAKER && $cleared !== null && $actor->via !== Stage::VIA_SYSTEM) {
+            $this->put(self::BREAKER_RESET, ['at' => now()->toIso8601String(), 'by' => $actor->userId() ?? $actor->kind(), 'reason' => $cleared['reason'] ?? null]);
+        }
         $this->audit->log($actor, "send.{$key}_off", 'send_state', $key);
+    }
+
+    /**
+     * When a person last reset the breaker (null: never). The policy-block
+     * breaker counts only refusals that began after it: the person has seen
+     * the older ones. The system's own reset of the SMTP breaker after its
+     * cool-down does not count, nobody looked then. Resets made before this
+     * was stored (2026-10-10) are read from the audit trail.
+     */
+    public function breakerResetAt(): ?Carbon
+    {
+        $at = $this->get(self::BREAKER_RESET)['at'] ?? AuditEntry::query()
+            ->where('entity', 'send_state')->where('entity_id', self::BREAKER)
+            ->where('action', 'send.'.self::BREAKER.'_off')->where('via', '!=', Stage::VIA_SYSTEM)
+            ->max('created_at');
+
+        return $at === null ? null : Carbon::parse((string) $at);
     }
 
     /** @param  array<string, mixed>|null  $value */

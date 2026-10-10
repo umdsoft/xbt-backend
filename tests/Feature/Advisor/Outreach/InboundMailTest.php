@@ -8,15 +8,20 @@ use App\Domains\Advisor\Outreach\Models\AuditEntry;
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Models\Reply;
 use App\Domains\Advisor\Outreach\Models\Suppression;
+use App\Domains\Advisor\Outreach\Services\AuditLogger;
 use App\Domains\Advisor\Outreach\Services\Inbox\InboundMail;
 use App\Domains\Advisor\Outreach\Services\Inbox\InboundProcessor;
 use App\Domains\Advisor\Outreach\Services\Sending\Dns;
+use App\Domains\Advisor\Outreach\Services\Sending\LetterSender;
 use App\Domains\Advisor\Outreach\Services\Sending\ProviderHolds;
 use App\Domains\Advisor\Outreach\Services\Sending\RecipientProvider;
 use App\Domains\Advisor\Outreach\Services\Sending\SendControl;
+use App\Domains\Advisor\Outreach\Services\Sending\SendingAdmin;
+use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\Stage;
 use App\Domains\Advisor\Outreach\Support\TakenBack;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 /**
@@ -345,6 +350,87 @@ class InboundMailTest extends OutreachTestCase
         [$third] = $this->sentSeries();
         $this->process($this->dsn($third->contact->email, '5.7.1', $third->message_id_header, self::IP_BLOCK));
         $this->assertSame(SendControl::BREAKER, app(SendControl::class)->stopReason(), 'a third provider family stops sending');
+    }
+
+    /** An anchored "not authorized" IP-block bounce for a fresh letter to `$domain` (random, without MX, if null). */
+    private function policyBlock(?string $domain = null): void
+    {
+        [$letter] = $this->sentSeries($domain);
+        $this->process($this->dsn($letter->contact->email, '5.7.1', $letter->message_id_header, self::IP_BLOCK));
+    }
+
+    private function microsoftDomain(): string
+    {
+        return 'ms-'.Str::lower(Str::random(8)).'.test';
+    }
+
+    public function test_holds_from_before_a_person_reset_the_breaker_do_not_trip_it_again(): void
+    {
+        // 2026-10-10: after the manual reset the three old holds were still active, so one new refusal re-tripped it.
+        foreach (range(1, 3) as $_) {
+            $this->policyBlock();
+        }
+        $this->assertSame(SendControl::BREAKER, app(SendControl::class)->stopReason());
+
+        $this->travel(30)->minutes();
+        app(SendingAdmin::class)->resetBreaker(Actor::ui($this->viloyat()));
+        $this->travel(30)->minutes();
+
+        $this->policyBlock();
+        $this->assertNull(app(SendControl::class)->stopReason(), 'one new refusal after the reset');
+        $this->assertCount(4, app(ProviderHolds::class)->active(now()), 'the old holds still keep their customers waiting');
+
+        $this->policyBlock();
+        $this->policyBlock();
+        $this->assertSame(SendControl::BREAKER, app(SendControl::class)->stopReason(), 'three new refusals after the reset');
+    }
+
+    public function test_a_provider_held_before_the_reset_refusing_again_is_not_a_new_refusal(): void
+    {
+        // A late DSN of a block the person already saw only extends that hold.
+        $this->policyBlock($this->microsoftDomain());
+        $this->policyBlock();
+        $this->policyBlock();
+        $this->travel(30)->minutes();
+        app(SendingAdmin::class)->resetBreaker(Actor::ui($this->viloyat()));
+        $this->travel(30)->minutes();
+
+        $this->policyBlock($this->microsoftDomain());   // outlook.com again
+        $this->policyBlock();
+
+        $this->assertNull(app(SendControl::class)->stopReason(), 'only one provider is new since the reset');
+    }
+
+    public function test_a_reset_made_before_resets_were_stored_still_counts(): void
+    {
+        // Resets before 2026-10-10 left only the audit entry "send.breaker_off".
+        foreach (range(1, 3) as $_) {
+            $this->policyBlock();
+        }
+        $this->travel(30)->minutes();
+        DB::connection('advisor')->table('outreach_send_state')->where('key', SendControl::BREAKER)->update(['value' => null]);
+        app(AuditLogger::class)->log(Actor::ui($this->viloyat()), 'send.breaker_off', 'send_state', SendControl::BREAKER);
+        $this->travel(30)->minutes();
+
+        $this->policyBlock();
+
+        $this->assertNull(app(SendControl::class)->stopReason());
+    }
+
+    public function test_the_automatic_reset_of_the_smtp_breaker_does_not_forgive_refusals(): void
+    {
+        // Nobody looked at the provider holds when the SMTP breaker reopened itself after its cool-down.
+        $this->policyBlock();
+        $this->policyBlock();
+        $control = app(SendControl::class);
+        $control->stop(Actor::system(), SendControl::BREAKER, LetterSender::SMTP_BREAKER_REASON);
+        $this->travel(31)->minutes();
+        $control->clear(Actor::system(), SendControl::BREAKER);
+        $this->travel(1)->minutes();
+
+        $this->policyBlock();
+
+        $this->assertSame(SendControl::BREAKER, $control->stopReason(), 'three providers refused us since the last reset by a person');
     }
 
     public function test_high_rate_of_dead_addresses_opens_the_breaker(): void
