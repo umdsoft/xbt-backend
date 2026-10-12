@@ -118,6 +118,22 @@ class SendPaceTest extends OutreachTestCase
         $this->assertRealGapAverages(180);
     }
 
+    public function test_faster_than_one_a_minute_leaves_pacing_to_the_batch_and_the_hourly_cap(): void
+    {
+        // Owner 2026-10-12: as fast as the day's cap allows. At 150 an hour the
+        // interval is 24 s, shorter than the minute tick: a rest would let only
+        // one letter out per tick (about 60 an hour). The per-run batch and the
+        // hourly cap do the pacing instead.
+        config(['outreach.send.always_open' => true, 'outreach.send.hourly_min' => 150]);
+        $this->mailbox('2026-09-29');
+        $pace = app(SendPace::class);
+
+        $this->assertSame(150, $pace->hourlyCap($this->now));
+        foreach (range(1, 200) as $_) {
+            $this->assertSame(0, $pace->gapSeconds($this->now));
+        }
+    }
+
     private function assertRealGapAverages(int $seconds): void
     {
         $pace = app(SendPace::class);

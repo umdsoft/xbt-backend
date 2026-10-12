@@ -65,6 +65,13 @@ class SendPace
         $mailboxes = max(1, $this->usable()->count());
         $interval = 3600 * $mailboxes / max(1, (int) $this->hourlyCap($now));
 
+        // Faster than one letter a minute per mailbox: any rest would let a
+        // mailbox send only once per tick. The per-run batch and the hourly
+        // cap pace the letters instead.
+        if ($interval < self::TICK_SECONDS) {
+            return 0;
+        }
+
         // The dispatcher looks once a minute, so a rest ending at 10:01:30
         // really ends at 10:02: rounding up adds half a tick on average.
         // Taking it off keeps the real average gap on the hourly pace.
