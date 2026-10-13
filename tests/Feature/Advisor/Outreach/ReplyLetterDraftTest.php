@@ -198,6 +198,18 @@ class ReplyLetterDraftTest extends OutreachTestCase
         $this->ok('draft_reply_letter', ['reply_id' => $reply->id, 'body' => "Dear Jane,\n\nThe details are on ".self::PORTAL." as before. Would Tuesday at 10:00 suit you?\n\nKind regards,"]);
     }
 
+    public function test_update_draft_cannot_bypass_the_reply_letter_rules(): void
+    {
+        $reply = $this->repliedLead($this->owner);
+        $this->ok('draft_reply_letter', ['reply_id' => $reply->id, 'body' => self::ANSWER]);
+        $letter = $this->answerOf($reply);
+
+        $error = $this->refused('update_draft', ['message_id' => $letter->id, 'body' => self::ANSWER."\nUmid Testov"]);
+
+        $this->assertSame('not_editable', $error['reason']);
+        $this->assertSame(self::ANSWER, $letter->fresh()->body);
+    }
+
     public function test_an_approved_answer_cannot_be_replaced_and_a_sent_one_closes_the_reply(): void
     {
         $reply = $this->repliedLead($this->owner);

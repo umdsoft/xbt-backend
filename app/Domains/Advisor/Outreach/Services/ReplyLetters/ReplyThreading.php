@@ -6,6 +6,7 @@ namespace App\Domains\Advisor\Outreach\Services\ReplyLetters;
 
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Models\Reply;
+use Illuminate\Support\Facades\Log;
 use Symfony\Component\Mime\Address;
 use Throwable;
 
@@ -27,6 +28,8 @@ final class ReplyThreading
         $reply = $letter->reply_id === null ? null : Reply::query()->find($letter->reply_id);
         $parent = self::usable($reply?->imap_message_id);
         if ($reply === null || $parent === null) {
+            Log::warning('outreach.reply_letter_unthreaded', ['message_id' => $letter->id, 'reply_id' => $letter->reply_id]);
+
             return null;
         }
 

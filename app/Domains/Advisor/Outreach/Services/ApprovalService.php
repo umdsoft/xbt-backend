@@ -117,6 +117,11 @@ final class ApprovalService
         return DB::connection('advisor')->transaction(function () use ($actor, $messageId, $subject, $body): Message {
             $message = $this->lockMessage($actor, $messageId);
 
+            if ($message->isReplyLetter()) {
+                // Reviewed, edited and approved in «Жавоблар» (ReplyLetterService), with its own text rules.
+                throw new RuleViolation(RuleViolation::NOT_EDITABLE, 'Жавоб хати «Жавоблар» бўлимида таҳрирланади.', ['check' => 'reply_letter']);
+            }
+
             if (! in_array($message->status, [Message::DRAFT, Message::APPROVED, Message::REJECTED], true)) {
                 throw new RuleViolation(RuleViolation::IRREVERSIBLE, 'Юборилган ёки бекор қилинган хат таҳрирланмайди.', ['status' => $message->status]);
             }

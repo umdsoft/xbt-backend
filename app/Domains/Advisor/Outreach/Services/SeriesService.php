@@ -211,6 +211,11 @@ final class SeriesService
             // Lock first so a person cannot approve between this check and the edit.
             $message = $this->lockMessage($actor, $messageId);
 
+            if ($message->isReplyLetter()) {
+                // Its own rules (no signature, no new link, "Re:" subject) live in draft_reply_letter.
+                throw new RuleViolation(RuleViolation::NOT_EDITABLE, 'Жавоб хати draft_reply_letter орқали қайта ёзилади.', ['check' => 'reply_letter']);
+            }
+
             if (! in_array($message->status, self::REVISABLE, true)) {
                 throw new RuleViolation(
                     RuleViolation::NOT_EDITABLE,
