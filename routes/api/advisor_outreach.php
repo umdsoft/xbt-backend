@@ -10,6 +10,7 @@ use App\Domains\Advisor\Outreach\Http\Controllers\LetterPreviewController;
 use App\Domains\Advisor\Outreach\Http\Controllers\MailController;
 use App\Domains\Advisor\Outreach\Http\Controllers\McpTokenController;
 use App\Domains\Advisor\Outreach\Http\Controllers\ReferenceController;
+use App\Domains\Advisor\Outreach\Http\Controllers\ReplyDraftRequestController;
 use App\Domains\Advisor\Outreach\Http\Controllers\SanctionsReviewController;
 use App\Domains\Advisor\Outreach\Http\Controllers\SendingController;
 use App\Domains\Advisor\Outreach\Http\Controllers\UnsubscribeController;
@@ -56,6 +57,9 @@ Route::middleware(['auth:sanctum', 'advisor'])
 
         // Incoming mail, series, meetings, opt-out, sanctions (docs/outreach/API-contract.md "Mail").
         Route::get('/replies', [InboxController::class, 'index'])->name('replies.index');
+        // «AI билан жавоб тайёрлаш» (outreach.approve): before /replies/{id}.
+        Route::get('/replies/draft-request', [ReplyDraftRequestController::class, 'show'])->name('replies.draft-request');
+        Route::post('/replies/draft-request', [ReplyDraftRequestController::class, 'store'])->name('replies.draft-request.store');
         Route::get('/replies/{id}', [InboxController::class, 'show'])->name('replies.show');
         Route::post('/replies/{id}/classify', [InboxController::class, 'classify'])->name('replies.classify');
         Route::post('/replies/{id}/handled', [InboxController::class, 'handled'])->name('replies.handled');
@@ -87,6 +91,18 @@ Route::middleware(['auth:sanctum', 'advisor'])
 Mcp::web(config('outreach.mcp.path'), OutreachServer::class)
     ->middleware([AuthenticateMcpToken::class, 'throttle:outreach-mcp'])
     ->name('api.outreach.mcp');
+
+/*
+ * Office-PC poller for «AI билан жавоб тайёрлаш» (ReplyDraftRequest): cheap REST, authenticated ONLY by an outreach
+ * MCP token whose owner has outreach.approve; polled every 5 minutes by run-reply-drafts.ps1.
+ */
+Route::middleware([AuthenticateMcpToken::class, 'throttle:30,1'])
+    ->prefix('outreach/agent')
+    ->name('api.outreach.agent.')
+    ->group(function () {
+        Route::get('/reply-draft-request', [ReplyDraftRequestController::class, 'poll'])->name('reply-draft-request');
+        Route::post('/reply-draft-request/take', [ReplyDraftRequestController::class, 'take'])->name('reply-draft-request.take');
+    });
 
 /*
  * Public one-click unsubscribe from outreach letters (RFC 8058). Signed URL,

@@ -126,7 +126,7 @@ class McpMailToolsTest extends OutreachTestCase
         $names = collect($this->rpc('tools/list')->assertOk()->json('result.tools'))->pluck('name')->sort()->values()->all();
 
         $this->assertSame([
-            'classify_reply', 'create_series', 'dedupe_check', 'draft_reply_letter', 'get_company', 'get_pipeline', 'get_stats', 'get_thread',
+            'classify_reply', 'create_series', 'dedupe_check', 'draft_reply_letter', 'finish_reply_draft_request', 'get_company', 'get_pipeline', 'get_stats', 'get_thread',
             'list_approvals', 'list_countries', 'list_replies', 'list_undeliverable', 'log_touch', 'mark_sanctions', 'mark_unsubscribed', 'save_meeting',
             'set_stage', 'update_draft', 'upsert_companies', 'upsert_company', 'upsert_contact', 'upsert_contacts', 'upsert_country',
         ], $names);
