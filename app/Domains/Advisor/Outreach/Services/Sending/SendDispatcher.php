@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domains\Advisor\Outreach\Services\Sending;
 
 use App\Domains\Advisor\Outreach\Models\Message;
+use App\Domains\Advisor\Outreach\Models\Sender;
 use App\Domains\Advisor\Outreach\Models\SendLogEntry;
 use App\Domains\Advisor\Outreach\Services\AuditLogger;
 use App\Domains\Advisor\Outreach\Support\Actor;
@@ -21,6 +22,10 @@ use Illuminate\Support\Str;
  *
  * The claim (approved -> sending) is an atomic conditional UPDATE, so two
  * overlapping runs can never send the same letter twice.
+ *
+ * Reply letters (letter_kind `reply`) never count toward or wait for the cold
+ * caps: they are sent on approval (sendReplyLetter) or, if that could not
+ * happen, first thing in the next tick that may send.
  */
 final class SendDispatcher
 {
@@ -29,6 +34,12 @@ final class SendDispatcher
     private const PROVIDER_RECHECK_HOURS = 3;
 
     private const SMTP_BREAKER_COOLDOWN_MINUTES = 30;
+
+    /** At most this many waiting reply letters per tick (they are few: one per answered reply). */
+    private const REPLY_LETTERS_PER_TICK = 20;
+
+    /** sendReplyLetter(): sending is off, the letter stays approved. */
+    public const MODE_OFF = 'mode_off';
 
     public function __construct(
         private readonly SendGuard $guard,
@@ -47,6 +58,13 @@ final class SendDispatcher
         $this->retrySmtpBreaker($now);
         if (! $this->enabled() || $this->control->stopReason() !== null) {
             return $counts;
+        }
+
+        // Approved reply letters first, outside every cold-sequence cap (they normally went out on approval;
+        // these waited for a pause, the breaker, mode off or an SMTP retry).
+        foreach ($this->dueReplyLetters($now) as $letter) {
+            $outcome = $this->sendReplyLetter($letter, $now);
+            $counts[$outcome] = ($counts[$outcome] ?? 0) + 1;
         }
 
         $batch = max(1, (int) config('outreach.send.batch', 10));
@@ -82,7 +100,7 @@ final class SendDispatcher
             return null;
         }
 
-        $used = Message::query()
+        $used = Message::query()->sequenceLetters()
             ->whereIn('status', [Message::SENDING, Message::SENT, Message::REPLIED, Message::BOUNCED, Message::SEND_UNKNOWN])
             ->where('claimed_at', '>', $now->copy()->subHour()->format('Y-m-d H:i:sP'))
             ->count();
@@ -105,6 +123,60 @@ final class SendDispatcher
         if (Carbon::parse((string) $breaker['at'])->addMinutes(self::SMTP_BREAKER_COOLDOWN_MINUTES)->lessThanOrEqualTo($now)) {
             $this->control->clear(Actor::system(), SendControl::BREAKER);
         }
+    }
+
+    /**
+     * Sends one approved reply letter now (owner design 2026-10-13): through SendGuard and the same claim, SMTP
+     * path, send log and Sent copy as every letter, but outside the daily, hourly, warm-up and per-domain caps and
+     * the recipient's business hours — a person just approved a 1:1 answer. Returns `mode_off` while sending is off
+     * (the letter stays approved), else the guard's action or LetterSender's outcome.
+     */
+    public function sendReplyLetter(Message $letter, Carbon $now): string
+    {
+        $letter = $letter->fresh(['contact.company.country']);
+        if ($letter === null || ! $letter->isReplyLetter()) {
+            return 'not_a_reply_letter';
+        }
+        if (! $this->enabled()) {
+            return self::MODE_OFF;
+        }
+
+        $decision = $this->guard->check($letter);
+        if (! $decision->allowsSending()) {
+            return $this->apply($letter, $decision, $now);
+        }
+
+        $sender = $this->replySender($letter);
+        if ($sender === null) {
+            $this->recordHoldOnce($letter, 'no_sender');
+
+            return 'no_sender';
+        }
+        if (! $this->claim($letter, $sender->id, $now)) {
+            return 'claimed_elsewhere';
+        }
+
+        return $this->letters->deliver($letter->fresh(['contact.company.country']), $sender, $now);
+    }
+
+    /** The mailbox our conversation with this contact came from, if still usable; else the first usable one. Caps do not apply. */
+    private function replySender(Message $letter): ?Sender
+    {
+        $usable = Sender::query()->where('active', true)->whereNull('paused_at')->orderBy('email')->get();
+        $previous = Message::query()->where('contact_id', $letter->contact_id)->whereNotNull('sender_id')
+            ->whereNotNull('sent_at')->orderByDesc('sent_at')->value('sender_id');
+
+        return $usable->firstWhere('id', $previous) ?? $usable->first();
+    }
+
+    /** @return Collection<int, Message> */
+    private function dueReplyLetters(Carbon $now)
+    {
+        return Message::query()->replyLetters()
+            ->where('status', Message::APPROVED)
+            ->where(fn (Builder $q) => $q->whereNull('scheduled_for')->orWhere('scheduled_for', '<=', $now->format('Y-m-d H:i:sP')))
+            ->orderBy('approved_at')->orderBy('id')
+            ->limit(self::REPLY_LETTERS_PER_TICK)->get();
     }
 
     private function handle(Message $message, Carbon $now): string
@@ -198,7 +270,7 @@ final class SendDispatcher
     /** @return Collection<int, Message> */
     private function due(Carbon $now, int $limit)
     {
-        return Message::query()->with('contact.company.country')
+        return Message::query()->with('contact.company.country')->sequenceLetters()
             ->where('status', Message::APPROVED)
             ->where(fn (Builder $q) => $q->whereNull('scheduled_for')->orWhere('scheduled_for', '<=', $now->format('Y-m-d H:i:sP')))
             // A bulk approval gives many letters the same approved_at: the id keeps the order stable.
@@ -211,7 +283,7 @@ final class SendDispatcher
         $domain = strtolower(substr((string) strrchr((string) $email, '@'), 1));
         $day = $this->pool->day($now);
 
-        return Message::query()
+        return Message::query()->sequenceLetters()
             ->whereIn('status', [Message::SENDING, Message::SENT, Message::REPLIED, Message::BOUNCED, Message::SEND_UNKNOWN])
             ->where('claimed_at', '>=', $day->format('Y-m-d H:i:sP'))
             ->whereHas('contact', fn (Builder $c) => $c->whereRaw("lower(split_part(email, '@', 2)) = ?", [$domain]))

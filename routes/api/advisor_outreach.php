@@ -59,6 +59,9 @@ Route::middleware(['auth:sanctum', 'advisor'])
         Route::get('/replies/{id}', [InboxController::class, 'show'])->name('replies.show');
         Route::post('/replies/{id}/classify', [InboxController::class, 'classify'])->name('replies.classify');
         Route::post('/replies/{id}/handled', [InboxController::class, 'handled'])->name('replies.handled');
+        // Reply letters («Жавоб хатлари»): approve = send now (outreach.approve, UI only); cancel drops the draft.
+        Route::post('/replies/{id}/answer/approve', [InboxController::class, 'approveAnswer'])->name('replies.answer.approve');
+        Route::post('/replies/{id}/answer/cancel', [InboxController::class, 'cancelAnswer'])->name('replies.answer.cancel');
         Route::get('/companies/{id}/thread', [InboxController::class, 'thread'])->name('companies.thread');
         Route::post('/companies/{id}/sanctions', [MailController::class, 'sanctions'])->name('companies.sanctions');
         // Bulk review of the screening's possible matches (viloyat; clear only, never hit; no MCP tool).

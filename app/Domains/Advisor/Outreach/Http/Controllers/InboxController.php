@@ -6,8 +6,11 @@ namespace App\Domains\Advisor\Outreach\Http\Controllers;
 
 use App\Domains\Advisor\Outreach\Http\InboxPresenter;
 use App\Domains\Advisor\Outreach\Http\OutreachPresenter;
+use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Models\Reply;
 use App\Domains\Advisor\Outreach\Services\OutreachGate;
+use App\Domains\Advisor\Outreach\Services\ReplyLetters\ReplyLetterRules;
+use App\Domains\Advisor\Outreach\Services\ReplyLetters\ReplyLetterService;
 use App\Domains\Advisor\Outreach\Services\ReplyService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -20,11 +23,15 @@ use Illuminate\Validation\Rule;
  */
 class InboxController extends OutreachController
 {
+    /** `answer` filter of the inbox: reply letter states (InboxPresenter::answer). */
+    private const ANSWER_FILTERS = ['needed', 'draft', 'queued', 'sent'];
+
     public function __construct(
         OutreachGate $gate,
         OutreachPresenter $present,
         private readonly ReplyService $replies,
         private readonly InboxPresenter $inbox,
+        private readonly ReplyLetterService $letters,
     ) {
         parent::__construct($gate, $present);
     }
@@ -38,6 +45,7 @@ class InboxController extends OutreachController
             'kind' => ['nullable', Rule::in(Reply::KINDS)],
             'classification' => ['nullable', Rule::in(Reply::CLASSIFICATIONS)],
             'company_id' => ['nullable', 'uuid'],
+            'answer' => ['nullable', Rule::in(self::ANSWER_FILTERS)],
             'since' => ['nullable', 'date'],
             'page' => ['nullable', 'integer', 'min:1'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
@@ -50,6 +58,7 @@ class InboxController extends OutreachController
             ->when($f['classification'] ?? null, fn (Builder $q, string $v) => $q->where('classification', $v))
             ->when($f['company_id'] ?? null, fn (Builder $q, string $v) => $q->where('company_id', $v))
             ->when($f['since'] ?? null, fn (Builder $q, string $v) => $q->where('received_at', '>=', $v))
+            ->when($f['answer'] ?? null, fn (Builder $q, string $v) => $this->answerFilter($q, $v))
             ->orderByDesc('received_at')
             ->paginate($this->perPage($request));
 
@@ -83,6 +92,42 @@ class InboxController extends OutreachController
         $reply = $this->replies->markHandled($this->actor($request), $id);
 
         return response()->json(['reply' => $this->inbox->replies(collect([$reply]))[0]]);
+    }
+
+    /** Approve the reply letter (with the person's edits) and send it now — `outreach.approve`, UI only. */
+    public function approveAnswer(Request $request, string $id): JsonResponse
+    {
+        $data = $request->validate(ReplyLetterService::approveRules());
+        $actor = $this->actor($request);
+        $result = $this->letters->approveAndSend($actor, $id, $data['subject'], $data['body'], $data['body_hash']);
+
+        return response()->json([
+            'reply' => $this->inbox->replies(collect([$this->replies->find($actor, $id)]))[0],
+            'outcome' => $result['outcome'],
+        ]);
+    }
+
+    /** Drop the reply letter draft (or an approved answer still waiting). */
+    public function cancelAnswer(Request $request, string $id): JsonResponse
+    {
+        $actor = $this->actor($request);
+        $this->letters->cancel($actor, $id);
+
+        return response()->json(['reply' => $this->inbox->replies(collect([$this->replies->find($actor, $id)]))[0]]);
+    }
+
+    /** @param  Builder<Reply>  $q */
+    private function answerFilter(Builder $q, string $state): Builder
+    {
+        $live = fn (array $statuses) => fn ($m) => $m->selectRaw('1')->from('outreach_messages')
+            ->whereColumn('outreach_messages.reply_id', 'outreach_replies.id')->whereIn('outreach_messages.status', $statuses);
+
+        return match ($state) {
+            'needed' => ReplyLetterRules::needingAnswer($q),
+            'draft' => $q->whereExists($live([Message::DRAFT])),
+            'queued' => $q->whereExists($live([Message::APPROVED, Message::SENDING])),
+            default => $q->whereExists($live([Message::SENT, Message::REPLIED])),   // sent
+        };
     }
 
     public function thread(Request $request, string $id): JsonResponse

@@ -230,7 +230,10 @@ final class InboundProcessor
         }
     }
 
-    /** Cancel every not-yet-sent letter to this contact. */
+    /**
+     * Cancel every not-yet-sent letter to this contact. A reply keeps pending reply letters (answers a person is
+     * reviewing); an unsubscribe or a bounce cancels them too (SendGuard would refuse them anyway).
+     */
     private function stopSeries(?Message $letter, ?Contact $contact, string $why): void
     {
         $contactId = $contact?->id ?? $letter?->contact_id;
@@ -239,6 +242,7 @@ final class InboundProcessor
         }
 
         $cancelled = Message::query()->where('contact_id', $contactId)
+            ->when($why === 'replied', fn ($q) => $q->sequenceLetters())
             ->whereIn('status', [Message::DRAFT, Message::APPROVED])
             ->update(['status' => Message::CANCELLED, 'last_error' => 'series_stopped:'.$why]);
 
@@ -288,7 +292,9 @@ final class InboundProcessor
     private function matchLetter(InboundMail $mail): ?Message
     {
         return $mail->references === [] ? null
-            : Message::query()->with('contact')->whereIn('message_id_header', $mail->references)->orderByDesc('sequence_step')->first();
+            // Our latest letter in the thread: a reply letter (step 0) answers after the sequence steps it quotes.
+            : Message::query()->with('contact')->whereIn('message_id_header', $mail->references)
+                ->orderByRaw('letter_kind = ? desc', [Message::KIND_REPLY])->orderByDesc('sequence_step')->orderByRaw('sent_at desc nulls last')->first();
     }
 
     /** Fallback: a reply from a known contact address (e.g. sent from another client). */

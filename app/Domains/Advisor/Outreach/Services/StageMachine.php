@@ -168,7 +168,7 @@ final class StageMachine
 
     private function hasDraft(Company $company): bool
     {
-        return Message::query()
+        return Message::query()->sequenceLetters()
             ->where('status', Message::DRAFT)
             ->whereIn('contact_id', Contact::query()->active()->where('company_id', $company->id)->select('id'))
             ->exists();

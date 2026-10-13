@@ -9,7 +9,9 @@ use App\Domains\Advisor\Outreach\Support\LetterTiers;
 use App\Domains\Advisor\Outreach\Models\Company;
 use App\Domains\Advisor\Outreach\Models\Contact;
 use App\Domains\Advisor\Outreach\Models\Message;
+use App\Domains\Advisor\Outreach\Models\Reply;
 use App\Domains\Advisor\Outreach\Models\Suppression;
+use App\Domains\Advisor\Outreach\Services\ReplyLetters\ReplyLetterRules;
 use App\Domains\Advisor\Outreach\Support\Stage;
 
 /**
@@ -59,12 +61,38 @@ final class SendGuard
             return GuardDecision::cancel('orphaned');
         }
 
+        if ($message->isReplyLetter()) {
+            return $this->recipientDecision($contact)
+                ?? $this->companyDecision($company, tierApplies: false)
+                ?? $this->replyDecision($message)
+                ?? $this->switchDecision()
+                ?? GuardDecision::send();
+        }
+
         return $this->recipientDecision($contact)
             ?? $this->companyDecision($company)
             ?? $this->seriesDecision($message, $company)
             ?? $this->switchDecision()
             ?? ($this->providers->isHeld((string) $contact->email) ? GuardDecision::hold(self::PROVIDER_HELD) : null)
             ?? GuardDecision::send();
+    }
+
+    /**
+     * A reply letter (owner design 2026-10-13) answers a person who wrote to us, so the series rules (a replied
+     * lead stops automation) do not apply to it, nor does the lead's tier (a targeting filter for cold letters) or a
+     * provider hold (a 1:1 answer inside a thread that provider just delivered to us). Every "never" rule above
+     * still does. Here: the reply must still be one that may be answered (not since classified declined & co).
+     */
+    private function replyDecision(Message $message): ?GuardDecision
+    {
+        $reply = $message->reply_id === null ? null : Reply::query()->find($message->reply_id);
+
+        return match (true) {
+            $reply === null => GuardDecision::cancel('reply_missing'),
+            $reply->kind !== 'reply' => GuardDecision::cancel('reply_not_answerable'),
+            $reply->classification !== null && ! in_array($reply->classification, ReplyLetterRules::ANSWERABLE_CLASSES, true) => GuardDecision::cancel('reply_not_answerable'),
+            default => null,
+        };
     }
 
     /** 3–4. The person agreed not to be contacted / must not be. */
@@ -86,7 +114,7 @@ final class SendGuard
     }
 
     /** 5–6. Sanctions, lead state, fit, country. */
-    private function companyDecision(Company $company): ?GuardDecision
+    private function companyDecision(Company $company, bool $tierApplies = true): ?GuardDecision
     {
         return match (true) {
             $company->sanctions_status === 'hit' || $company->stage === Stage::BLOCKED_SANCTIONS => GuardDecision::cancel('sanctions_hit'),
@@ -94,7 +122,7 @@ final class SendGuard
             $company->country === null || $company->country->excluded => GuardDecision::cancel('country_excluded'),
             // Owner decision 2026-10-02: never an email to a blocked country's company, whatever was approved.
             BlockedCountries::blocks($company->country_code) => GuardDecision::cancel(BlockedCountries::REASON),
-            ! LetterTiers::allows($company->tier) => GuardDecision::cancel('low_tier'),
+            $tierApplies && ! LetterTiers::allows($company->tier) => GuardDecision::cancel('low_tier'),
             // Owner decision 2026-09-27: only companies checked as clear are mailed; unchecked ones wait.
             $company->sanctions_status !== 'clear' => GuardDecision::hold('sanctions_unchecked'),
             default => null,

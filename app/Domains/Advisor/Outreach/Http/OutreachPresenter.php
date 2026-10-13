@@ -146,6 +146,8 @@ final class OutreachPresenter
             'sanctions_checked_at' => $company?->sanctions_checked_at?->toIso8601String(),
             'series_id' => $m->series_id,
             'sequence_step' => $m->sequence_step,
+            'letter_kind' => $m->letter_kind ?? Message::KIND_SEQUENCE,
+            'reply_id' => $m->reply_id,
             'language' => $m->language,
             'subject' => $m->subject,
             'body' => $m->body,

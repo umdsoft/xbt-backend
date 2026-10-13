@@ -97,7 +97,9 @@ final class StatsTimeline
 
     private function letters($companies): Builder
     {
+        // Cold-sequence letters only: reply letters answer people and are not outreach volume.
         return $this->table('outreach_messages as x')
+            ->where('x.letter_kind', Message::KIND_SEQUENCE)
             ->join('outreach_contacts as xc', 'xc.id', '=', 'x.contact_id')
             ->whereIn('xc.company_id', $companies);
     }

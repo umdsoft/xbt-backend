@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace App\Domains\Advisor\Outreach\Services\Sending;
 
 use App\Domains\Advisor\Outreach\Models\Message;
+use App\Domains\Advisor\Outreach\Models\Reply;
 use App\Domains\Advisor\Outreach\Models\Sender;
 use App\Domains\Advisor\Outreach\Models\SendLogEntry;
 use App\Domains\Advisor\Outreach\Services\AuditLogger;
+use App\Domains\Advisor\Outreach\Services\ReplyLetters\ReplyThreading;
 use App\Domains\Advisor\Outreach\Services\StageMachine;
 use App\Domains\Advisor\Outreach\Support\Actor;
 use App\Domains\Advisor\Outreach\Support\Stage;
@@ -115,9 +117,10 @@ final class LetterSender
         $headers->addTextHeader('List-Unsubscribe', '<'.$unsubscribeUrl.'>');
         $headers->addTextHeader('List-Unsubscribe-Post', 'List-Unsubscribe=One-Click');
 
-        if ($previous = $this->threadParent($message)) {
-            $headers->addIdHeader('In-Reply-To', $previous);
-            $headers->addIdHeader('References', $previous);
+        $thread = $this->thread($message);
+        if ($thread !== null) {
+            $headers->addIdHeader('In-Reply-To', $thread['in_reply_to']);
+            $headers->addIdHeader('References', $thread['references']);
         }
 
         if ($test) {
@@ -125,15 +128,24 @@ final class LetterSender
         }
     }
 
-    /** Follow-ups continue the thread of the first letter. */
-    private function threadParent(Message $message): ?string
+    /**
+     * Follow-ups continue the thread of the first letter; a reply letter answers the reply it was written for.
+     *
+     * @return array{in_reply_to: string, references: array<int, string>|string}|null
+     */
+    private function thread(Message $message): ?array
     {
+        if ($message->isReplyLetter()) {
+            return ReplyThreading::headers($message);
+        }
         if ($message->sequence_step <= 1 || $message->series_id === null) {
             return null;
         }
 
-        return Message::query()->where('series_id', $message->series_id)
+        $first = Message::query()->where('series_id', $message->series_id)
             ->where('sequence_step', 1)->value('message_id_header');
+
+        return $first === null ? null : ['in_reply_to' => $first, 'references' => $first];
     }
 
     private function onSent(Message $message, Sender $sender, string $messageId, Carbon $now): void
@@ -147,12 +159,18 @@ final class LetterSender
             ])->save();
 
             $this->log($message, $sender, self::SENT, null, null, null);
-            $this->audit->log(Actor::system(), 'message.sent', 'message', $message->id, ['sender' => $sender->email, 'step' => $message->sequence_step]);
+            $this->audit->log(Actor::system(), 'message.sent', 'message', $message->id, ['sender' => $sender->email, 'step' => $message->sequence_step, 'letter_kind' => $message->letter_kind]);
 
             // Warm-up counts from the mailbox's first REAL letter (test mode
             // only reaches our own inbox and builds no reputation).
             if (config('outreach.send.mode') === 'live') {
                 Sender::startWarmup($sender->id, $now->copy()->setTimezone((string) config('outreach.send.cap_timezone', 'Asia/Tashkent')));
+            }
+
+            if ($message->isReplyLetter()) {
+                $this->markAnswered($message, $now);
+
+                return;   // an answer in a conversation: no stage move, no follow-ups
             }
 
             $company = $message->contact->company()->lockForUpdate()->first();
@@ -164,6 +182,16 @@ final class LetterSender
                 $this->scheduleFollowUps($message, $now);
             }
         });
+    }
+
+    /** The reply this letter answered is dealt with (ReplyService's "handled"). */
+    private function markAnswered(Message $letter, Carbon $now): void
+    {
+        $reply = Reply::query()->lockForUpdate()->find($letter->reply_id);
+        if ($reply !== null && $reply->handled_at === null) {
+            $reply->forceFill(['handled_at' => $now])->save();
+            $this->audit->log(Actor::system(), 'reply.handled', 'reply', $reply->id, ['answered_by_message' => $letter->id]);
+        }
     }
 
     /** Follow-ups are due N days after the first letter actually went out. */

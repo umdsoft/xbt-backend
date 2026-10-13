@@ -9,6 +9,7 @@ use App\Domains\Advisor\Outreach\Models\Contact;
 use App\Domains\Advisor\Outreach\Models\Meeting;
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Models\Reply;
+use App\Domains\Advisor\Outreach\Services\ReplyLetters\ReplyLetterRules;
 use Illuminate\Support\Collection;
 
 /**
@@ -46,12 +47,76 @@ final class InboxPresenter
         $companies = Company::query()->whereIn('id', $replies->map($companyOf)->filter()->unique()->values())->get()->keyBy('id');
         $contacts = Contact::query()->whereIn('id', $replies->map($contactOf)->filter()->unique()->values())->get()->keyBy('id');
 
-        return $replies->map(fn (Reply $r): array => $this->reply(
-            $r,
-            $textLimit,
-            $companies->get((string) $companyOf($r)),
-            $contacts->get((string) $contactOf($r)),
-        ))->values()->all();
+        $answers = Message::query()->replyLetters()->whereIn('reply_id', $replies->pluck('id'))
+            ->orderByDesc('created_at')->get()->groupBy('reply_id');
+
+        return $replies->map(function (Reply $r) use ($textLimit, $companies, $contacts, $companyOf, $contactOf, $answers): array {
+            $company = $companies->get((string) $companyOf($r));
+            $contact = $contacts->get((string) $contactOf($r));
+
+            return $this->reply($r, $textLimit, $company, $contact)
+                + ['answer' => $this->answer($r, $contact, $company, $answers->get($r->id, collect()))];
+        })->values()->all();
+    }
+
+    /**
+     * The reply letter state of a reply (owner design 2026-10-13):
+     *   needed   may be answered and has no answer yet («Жавоб керак»)
+     *   draft    Claude's (or a person's) draft waits for review («Қоралама тайёр»)
+     *   queued   approved, waiting for sending to be possible (paused, off, SMTP retry)
+     *   sending  on the wire right now
+     *   sent     the answer went out («Юборилди»)
+     *   failed   the last answer could not be delivered; a new draft may be written
+     *   handled  a person marked the reply dealt with, without a letter
+     *   null     not a reply that gets an answer (auto-reply, bounce, declined, ...)
+     *
+     * @param  Collection<int, Message>  $letters  the reply's letters, newest first
+     * @return array{state: ?string, letter: ?array<string, mixed>, refusal: ?string}
+     */
+    private function answer(Reply $r, ?Contact $contact, ?Company $company, Collection $letters): array
+    {
+        $live = $letters->first(fn (Message $m): bool => ! in_array($m->status, Message::RELEASED, true));
+        $last = $live ?? $letters->first(fn (Message $m): bool => $m->status === Message::FAILED);
+        $refusal = ReplyLetterRules::refusal($r, $contact, $company)[0] ?? null;
+
+        $state = match (true) {
+            $live !== null => match ($live->status) {
+                Message::DRAFT => 'draft',
+                Message::APPROVED => 'queued',
+                Message::SENDING => 'sending',
+                Message::SENT, Message::REPLIED => 'sent',
+                default => 'failed',   // bounced, send_unknown
+            },
+            $refusal !== null => null,
+            $r->handled_at !== null => 'handled',
+            $last !== null => 'failed',
+            default => 'needed',
+        };
+
+        return [
+            'state' => $state,
+            'refusal' => $refusal,
+            'letter' => $last === null ? null : $this->answerLetter($last, $contact),
+        ];
+    }
+
+    /** @return array<string, mixed> */
+    private function answerLetter(Message $m, ?Contact $contact): array
+    {
+        return [
+            'id' => $m->id,
+            'status' => $m->status,
+            'subject' => $m->subject,
+            'body' => $m->body,
+            'body_hash' => $m->body_hash,
+            'language' => $m->language,
+            'drafted_by' => $m->drafted_by,
+            'to_email' => $contact?->email,
+            'approved_at' => $m->approved_at?->toIso8601String(),
+            'sent_at' => $m->sent_at?->toIso8601String(),
+            'last_error' => $m->last_error,
+            'updated_at' => $m->updated_at?->toIso8601String(),
+        ];
     }
 
     /** @return array<string, mixed> */
@@ -111,6 +176,8 @@ final class InboxPresenter
             'contact_id' => $m->contact_id,
             'series_id' => $m->series_id,
             'sequence_step' => $m->sequence_step,
+            'letter_kind' => $m->letter_kind ?? Message::KIND_SEQUENCE,
+            'reply_id' => $m->reply_id,
             'language' => $m->language,
             'status' => $m->status,
             'subject' => $m->subject,

@@ -49,7 +49,7 @@ final class UndeliveredReconciler
      */
     public function candidates(ReconcileWindow $window): array
     {
-        $contacts = Message::query()->select('contact_id')->where(fn (Builder $q) => $q
+        $contacts = Message::query()->sequenceLetters()->select('contact_id')->where(fn (Builder $q) => $q
             ->where(fn (Builder $sent) => $sent->where('status', Message::SENT)
                 ->where('sent_at', '>=', $window->from->format('Y-m-d H:i:sP'))->where('sent_at', '<', $window->to->format('Y-m-d H:i:sP')))
             ->orWhere(fn (Builder $approved) => $approved->where('status', Message::APPROVED)->where('body', 'not like', '%'.LetterTemplates::PORTAL_MARK.'%'))
@@ -68,7 +68,7 @@ final class UndeliveredReconciler
      */
     public function withoutLink(): array
     {
-        $counts = Message::query()->whereIn('status', [Message::APPROVED, Message::DRAFT])
+        $counts = Message::query()->sequenceLetters()->whereIn('status', [Message::APPROVED, Message::DRAFT])
             ->where('body', 'not like', '%'.LetterTemplates::PORTAL_MARK.'%')
             ->selectRaw('status, count(*) as n')->groupBy('status')->pluck('n', 'status');
 

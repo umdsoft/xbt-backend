@@ -26,4 +26,16 @@ class Suppression extends Model
     protected $table = 'outreach_suppressions';
 
     protected $fillable = ['email', 'domain', 'reason', 'source_message_id'];
+
+    /** Whether this address, or its whole domain, must never be mailed. */
+    public static function covers(string $email): bool
+    {
+        $email = strtolower(trim($email));
+        $domain = substr((string) strrchr($email, '@'), 1);
+
+        return self::query()
+            ->where('email', $email)
+            ->when($domain !== '', fn ($q) => $q->orWhere('domain', $domain))
+            ->exists();
+    }
 }

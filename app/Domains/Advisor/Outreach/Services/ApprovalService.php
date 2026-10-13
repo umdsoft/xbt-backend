@@ -171,6 +171,7 @@ final class ApprovalService
         $company = $contact->company;
 
         $problem = match (true) {
+            $message->isReplyLetter() => ['reply_letter', 'Жавоб хати «Жавоблар» бўлимида тасдиқланади ва юборилади.'],
             $message->status !== Message::DRAFT => ['not_draft', 'Фақат қоралама тасдиқланади.'],
             ! hash_equals($message->currentHash(), $bodyHash) => ['text_changed', 'Хат матни ўзгарган — қайта кўриб чиқинг.'],
             ! $contact->isActive() => ['contact_inactive', 'Контакт фаол эмас (боғланилмасин/обунадан чиққан/email нотўғри).'],

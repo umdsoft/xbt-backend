@@ -7,6 +7,7 @@ namespace App\Domains\Advisor\Outreach\Mcp;
 use App\Domains\Advisor\Outreach\Mcp\Tools\ClassifyReply;
 use App\Domains\Advisor\Outreach\Mcp\Tools\CreateSeries;
 use App\Domains\Advisor\Outreach\Mcp\Tools\DedupeCheck;
+use App\Domains\Advisor\Outreach\Mcp\Tools\DraftReplyLetter;
 use App\Domains\Advisor\Outreach\Mcp\Tools\GetCompany;
 use App\Domains\Advisor\Outreach\Mcp\Tools\GetPipeline;
 use App\Domains\Advisor\Outreach\Mcp\Tools\GetStats;
@@ -56,6 +57,8 @@ use Laravel\Mcp\Server\Attributes\Version;
 
     Mail loop: the server's local-AI pipeline screens sanctions and drafts the series by itself for verified, sanctions-clear companies (it runs every 2 hours) -> a person approves in the web UI -> the server sends. Do not call create_series for a company that has no letters yet: the pipeline drafts it. Use create_series only for a replacement contact of an undeliverable letter (see above) or when the user asks for a specific letter. Revise rejected drafts with update_draft (list_approvals shows the reason). Read incoming mail with list_replies (unclassified=true) and get_thread, then classify_reply. Record opt-outs with mark_unsubscribed and meetings with save_meeting. get_company shows one lead in full; upsert_companies loads up to 50 leads per call.
 
+    Reply letters («Жавоб хатлари»): when the user asks to answer replies ("жавобларга хат тайёрла"), call list_replies(needs_answer=true), read each conversation with get_thread, and draft one personal answer per reply with draft_reply_letter. Answer what the person actually wrote (questions, proposed call times), keep it short and professional in their language, give one concrete next step (2-3 call slots in their time zone, or one clarifying question), and never invent facts, numbers, incentives or commitments beyond the thread and our approved letters. No signature (the template adds it), no attachments, no new links. A person reviews, edits and approves each answer in the web UI; the server then sends it in the same thread.
+
     Rules enforced by the server (errors carry a machine `reason`):
     - Only target countries are accepted; excluded countries are refused.
     - Companies of blocked countries (owner decision 2026-10-02: Russia and Belarus, sanctions risk) are never accepted (reason country_blocked) and never written to: do not research or record them. Their existing leads are archived by the server (closed_restricted, «Чекланган давлат»).
@@ -85,6 +88,8 @@ class OutreachServer extends Server
         ListUndeliverable::class,
         GetThread::class,
         ClassifyReply::class,
+        // Reply letters (owner design 2026-10-13): drafts only; a person approves and the server sends.
+        DraftReplyLetter::class,
         MarkUnsubscribed::class,
         MarkSanctions::class,
         SaveMeeting::class,

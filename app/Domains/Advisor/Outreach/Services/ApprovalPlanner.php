@@ -149,7 +149,7 @@ final class ApprovalPlanner
             $room += max(0, $cap - $used);
         }
 
-        $queued = Message::query()->where('status', Message::APPROVED)
+        $queued = Message::query()->sequenceLetters()->where('status', Message::APPROVED)
             ->where(fn (Builder $q) => $q
                 ->where(fn (Builder $first) => $first->whereNull('scheduled_for')->where('sequence_step', '<=', 1))
                 ->orWhere('scheduled_for', '<', $this->tonight($now)))
@@ -168,6 +168,7 @@ final class ApprovalPlanner
             ->leftJoin('outreach_messages as p', fn ($j) => $j->on('p.series_id', '=', 'm.series_id')
                 ->on('p.sequence_step', '=', DB::raw('m.sequence_step - 1')))
             ->where('m.status', Message::DRAFT)
+            ->where('m.letter_kind', Message::KIND_SEQUENCE)   // reply letters are reviewed in «Жавоблар»
             ->whereIn('c.id', $this->gate->scope(Company::query(), $actor)->select('id'))   // only leads the actor may see
             ->when($filters['country'] ?? null, fn (Builder $q, string $v) => $q->where('c.country_code', strtoupper($v)))
             ->when($filters['tier'] ?? null, fn (Builder $q, string $v) => $q->where('c.tier', $v))

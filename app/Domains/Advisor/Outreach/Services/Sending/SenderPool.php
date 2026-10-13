@@ -30,9 +30,13 @@ final class SenderPool
             ->first()['sender'] ?? null;
     }
 
+    /**
+     * Cold-sequence letters this mailbox spent on that day. Reply letters are left out on purpose (owner design
+     * 2026-10-13): they are few, answer people who wrote to us, and must never wait for the warm-up cap.
+     */
     public function usedOn(Sender $sender, Carbon $day): int
     {
-        return Message::query()
+        return Message::query()->sequenceLetters()
             ->where('sender_id', $sender->id)
             ->whereIn('status', self::SPENT)
             ->where('claimed_at', '>=', $day->copy()->startOfDay()->format('Y-m-d H:i:sP'))

@@ -34,7 +34,7 @@ class ListApprovals extends OutreachTool
             $gate->require($this->actor(), OutreachGate::VIEW);
             $companies = $gate->scope(Company::query(), $this->actor())->select('id');
 
-            $messages = Message::query()->with('contact.company.country')
+            $messages = Message::query()->with('contact.company.country')->sequenceLetters()
                 ->where('status', $f['status'] ?? Message::DRAFT)
                 ->whereHas('contact', fn (Builder $c) => $c->whereIn('company_id', $companies))
                 ->orderBy('created_at')->limit($f['limit'] ?? 50)->get();

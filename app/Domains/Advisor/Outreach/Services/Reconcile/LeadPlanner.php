@@ -42,7 +42,7 @@ final class LeadPlanner
         $company->loadMissing('country');
         $refusal = self::refusal($company, $window);
         $contacts = Contact::query()->where('company_id', $company->id)->orderBy('created_at')->orderBy('id')->get();
-        $letters = Message::query()->whereIn('contact_id', $contacts->pluck('id'))->orderBy('created_at')->orderBy('id')->get();
+        $letters = Message::query()->sequenceLetters()->whereIn('contact_id', $contacts->pluck('id'))->orderBy('created_at')->orderBy('id')->get();
 
         [$cancels, $drafts, $notes, $lost] = [[], [], [], false];
         foreach ($contacts as $contact) {
