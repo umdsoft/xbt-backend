@@ -261,7 +261,7 @@ final class ReplyLetterService
     /** @return array{0: Reply, 1: ?Contact, 2: ?Company} the reply (locked) and the lead it belongs to */
     private function lockReply(Actor $actor, string $replyId): array
     {
-        $reply = $this->replies->find($actor, $replyId, lock: true);
+        $reply = $this->replies->find($actor, $replyId, lock: true, forWrite: true);
         $links = $this->replies->links($reply);
         $company = $links['company_id'] === null ? null : Company::query()->with('country')->find($links['company_id']);
         $contact = $links['contact_id'] === null ? null : Contact::query()->find($links['contact_id']);
@@ -269,7 +269,7 @@ final class ReplyLetterService
             $contact = null;   // a link that does not fit the lead is no recipient
         }
 
-        // Writing to a lead needs ownership (or all-leads rights), not only the inbox view.
+        // Belt and braces: writing needs ownership (or all-leads rights), never only the read-only thread view.
         if ($company !== null && ! $this->gate->canAccess($actor, $company)) {
             throw new RuleViolation(RuleViolation::NOT_FOUND, 'Хат топилмади.');
         }

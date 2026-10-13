@@ -161,6 +161,18 @@ return [
         static fn (string $code): bool => preg_match('/^[A-Z]{2}$/', $code) === 1,
     ))),
 
+    /*
+     * Operator districts (owner decision 2026-10-13): the district advisor (advisor_tuman) of these districts works
+     * leads like the viloyat advisor — every lead, approving letters and reply letters, classifying replies — but
+     * gets nothing outside outreach and neither the sending controls (outreach.send_admin) nor MCP tokens
+     * (outreach.mcp). master.districts.soato_code values, comma list; Shovot is 1733230. Empty: none.
+     * Resolved in App\Domains\Advisor\Support\AdvisorAccess.
+     */
+    'operator_districts' => array_values(array_unique(array_filter(
+        array_map('trim', explode(',', (string) env('OUTREACH_OPERATOR_DISTRICTS', ''))),
+        static fn (string $code): bool => preg_match('/^\d{7}$/', $code) === 1,
+    ))),
+
     'pipeline' => [
         // Off until the owner approves the letter texts and turns it on.
         'enabled' => (bool) env('OUTREACH_PIPELINE_ENABLED', false),

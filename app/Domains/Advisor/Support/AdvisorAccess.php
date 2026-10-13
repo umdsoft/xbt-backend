@@ -64,9 +64,22 @@ class AdvisorAccess
             'plan.view', 'plan.progress',
             'monitoring.view', 'monitoring.enter',
             // Xorijiy investorlar (outreach CRM): o'z lidlarini yuritadi; barcha lid
-            // kartalari va statistikani faqat ko'radi (observe, 2026-09-29); tasdiq/MCP YO'Q.
-            'outreach.view', 'outreach.manage', 'outreach.observe',
+            // kartalari va statistikani faqat ko'radi (observe, 2026-09-29); barcha lidlarning
+            // javoblari va yozishmasini faqat o'qiydi (observe_threads, 2026-10-13); tasdiq/MCP YO'Q.
+            'outreach.view', 'outreach.manage', 'outreach.observe', 'outreach.observe_threads',
         ],
+    ];
+
+    /**
+     * Operator tumani (config outreach.operator_districts, owner decision 2026-10-13): shu tuman maslahatchisi
+     * lidlar bilan viloyat kabi ishlaydi — FAQAT outreach ruxsatlari qo'shiladi. Yuborish sozlamalari
+     * (outreach.send_admin) va MCP (outreach.mcp) viloyatda qoladi; `*` hech qachon berilmaydi.
+     *
+     * @var array<int, string>
+     */
+    private const OPERATOR_GRANTS = [
+        'outreach.view', 'outreach.manage', 'outreach.observe', 'outreach.observe_threads',
+        'outreach.all', 'outreach.approve',
     ];
 
     /**
@@ -80,6 +93,9 @@ class AdvisorAccess
 
     /** @var array<string, ?Advisor> */
     private array $advisorCache = [];
+
+    /** @var array<string, ?string> district id => soato_code */
+    private array $soatoCache = [];
 
     /**
      * Foydalanuvchining advisor tizimidagi roli (markaziy user_system_access'dan).
@@ -121,8 +137,29 @@ class AdvisorAccess
     public function permissionsFor(User $user): array
     {
         $role = $this->roleFor($user);
+        $perms = $role === null ? [] : (self::PERMISSIONS[$role] ?? []);
 
-        return $role === null ? [] : (self::PERMISSIONS[$role] ?? []);
+        if ($role === 'advisor_tuman' && $this->isOutreachOperator($user)) {
+            $perms = array_values(array_unique([...$perms, ...self::OPERATOR_GRANTS]));
+        }
+
+        return $perms;
+    }
+
+    /** Tuman maslahatchisi operator tumanidami (outreach.operator_districts, soato_code bo'yicha)? */
+    public function isOutreachOperator(User $user): bool
+    {
+        $codes = (array) config('outreach.operator_districts', []);
+        $districtId = $this->advisorFor($user)?->district_id;
+        if ($codes === [] || $districtId === null) {
+            return false;
+        }
+
+        if (! array_key_exists($districtId, $this->soatoCache)) {
+            $this->soatoCache[$districtId] = DB::connection('master')->table('districts')->where('id', $districtId)->value('soato_code');
+        }
+
+        return in_array((string) $this->soatoCache[$districtId], $codes, true);
     }
 
     /**

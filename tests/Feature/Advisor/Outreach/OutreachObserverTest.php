@@ -55,7 +55,7 @@ class OutreachObserverTest extends OutreachTestCase
         $this->assertNull($daily->json('pace'), 'the sending pace stays with approvers');
     }
 
-    public function test_foreign_lead_cannot_be_changed_and_its_letters_stay_hidden(): void
+    public function test_foreign_lead_cannot_be_changed_and_its_thread_is_read_only(): void
     {
         $observer = $this->tuman();
         $company = $this->company($this->viloyat());
@@ -69,9 +69,10 @@ class OutreachObserverTest extends OutreachTestCase
 
         $api->postJson(self::BASE.'/companies/'.$company->id.'/stage', ['to' => Stage::VERIFIED])->assertNotFound();
         $api->postJson(self::BASE.'/contacts', ['company_id' => $company->id, 'full_name' => 'X', 'email' => 'x@'.$company->domain])->assertNotFound();
-        $api->getJson(self::BASE.'/companies/'.$company->id.'/thread')->assertNotFound();
+        // Owner decision 2026-10-13 (outreach.observe_threads): the thread and replies are readable, never actionable.
+        $api->getJson(self::BASE.'/companies/'.$company->id.'/thread')->assertOk();
         $api->get(self::BASE.'/messages/'.$letter->id.'/preview')->assertNotFound();
-        $this->assertSame(0, $api->getJson(self::BASE.'/replies')->assertOk()->json('meta.total'));
+        $this->assertSame(0, $api->getJson(self::BASE.'/replies?needs_attention=1')->assertOk()->json('meta.total'));
 
         $this->assertSame(Stage::FOUND, $company->fresh()->stage);
     }

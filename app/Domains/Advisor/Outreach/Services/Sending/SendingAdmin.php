@@ -18,7 +18,7 @@ use Illuminate\Support\Str;
 
 /**
  * Human controls over sending (PLAN-send.md §8–§9), UI only, viloyat
- * (`outreach.approve`): pause/resume, reset the breaker, manage the mailbox
+ * (`outreach.send_admin`): pause/resume, reset the breaker, manage the mailbox
  * pool, take a letter back out of the queue, decide ambiguous deliveries.
  */
 final class SendingAdmin
@@ -189,7 +189,8 @@ final class SendingAdmin
         if ($actor->via !== Stage::VIA_UI) {
             throw new RuleViolation(RuleViolation::FORBIDDEN, 'Юборишни фақат инсон интерфейс орқали бошқаради.');
         }
-        $this->gate->require($actor, OutreachGate::APPROVE);
+        // Its own permission (owner decision 2026-10-13): an operator district approves letters, but sending stays viloyat's.
+        $this->gate->require($actor, OutreachGate::SEND_ADMIN);
     }
 
     private function lock(string $id): Message

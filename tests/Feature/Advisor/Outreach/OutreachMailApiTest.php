@@ -40,11 +40,13 @@ class OutreachMailApiTest extends OutreachTestCase
         $own = $this->replyFor($tuman);
         $foreign = $this->replyFor($this->tuman());
 
-        $ids = collect($this->actingAs($tuman, 'sanctum')->getJson(self::BASE.'/replies?per_page=100')->assertOk()->json('data'))->pluck('id');
-        $this->assertTrue($ids->contains($own->id));
-        $this->assertFalse($ids->contains($foreign->id));
+        // Owner decision 2026-10-13 (outreach.observe_threads): other leads' replies are readable, never actionable.
+        $rows = collect($this->actingAs($tuman, 'sanctum')->getJson(self::BASE.'/replies?per_page=100')->assertOk()->json('data'))->keyBy('id');
+        $this->assertTrue($rows[$own->id]['can_act']);
+        $this->assertFalse($rows[$foreign->id]['can_act']);
 
-        $this->actingAs($tuman, 'sanctum')->getJson(self::BASE.'/replies/'.$foreign->id)->assertNotFound()->assertJsonPath('reason', 'not_found');
+        $this->actingAs($tuman, 'sanctum')->getJson(self::BASE.'/replies/'.$foreign->id)->assertOk()->assertJsonPath('reply.can_act', false);
+        $this->actingAs($tuman, 'sanctum')->postJson(self::BASE.'/replies/'.$foreign->id.'/classify', ['classification' => 'later'])->assertNotFound()->assertJsonPath('reason', 'not_found');
         $this->actingAs($tuman, 'sanctum')->getJson(self::BASE.'/replies/'.$own->id)->assertOk()
             ->assertJsonPath('reply.untrusted_text', '<script>alert(1)</script> We are interested.')
             ->assertJsonPath('reply.needs_classification', true);
@@ -80,7 +82,9 @@ class OutreachMailApiTest extends OutreachTestCase
         $this->actingAs($tuman, 'sanctum')->getJson(self::BASE.'/companies/'.$reply->company_id.'/thread')
             ->assertOk()->assertJsonPath('items.0.type', 'letter')->assertJsonPath('items.1.type', 'reply')
             ->assertJsonStructure(['company' => ['id'], 'contacts', 'items', 'meetings', 'truncated']);
-        $this->actingAs($this->tuman(), 'sanctum')->getJson(self::BASE.'/companies/'.$reply->company_id.'/thread')->assertNotFound();
+        // Another district advisor reads it (observe_threads, 2026-10-13); a role without it does not.
+        $this->actingAs($this->tuman(), 'sanctum')->getJson(self::BASE.'/companies/'.$reply->company_id.'/thread')->assertOk();
+        $this->actingAs($this->bolinma(), 'sanctum')->getJson(self::BASE.'/companies/'.$reply->company_id.'/thread')->assertForbidden();
     }
 
     public function test_series_create_by_a_person(): void

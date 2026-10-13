@@ -80,13 +80,29 @@ final class ReplyService
     }
 
     /**
-     * Replies of leads the actor may access. A reply is matched to a lead by
-     * company_id, or (when the poller could not set it) through the letter it
-     * answers. Unmatched replies are visible to viloyat only.
+     * Replies the actor may READ: those of leads it may act on (writeScope) and, with
+     * `outreach.observe_threads` (owner decision 2026-10-13), every reply matched to a lead. Unmatched replies are
+     * visible to viloyat only.
      *
      * @return Builder<Reply>
      */
     public function scope(Actor $actor): Builder
+    {
+        if (! $this->gate->actorSeesAll($actor) && $this->gate->observesThreads($actor)) {
+            return Reply::query()->where(fn (Builder $w) => $w->whereNotNull('company_id')->orWhereNotNull('message_id'));
+        }
+
+        return $this->writeScope($actor);
+    }
+
+    /**
+     * Replies of leads the actor may act on. A reply is matched to a lead by
+     * company_id, or (when the poller could not set it) through the letter it
+     * answers. Unmatched replies are viloyat's.
+     *
+     * @return Builder<Reply>
+     */
+    public function writeScope(Actor $actor): Builder
     {
         if ($this->gate->actorSeesAll($actor)) {
             return Reply::query();
@@ -102,9 +118,10 @@ final class ReplyService
             ->orWhere(fn (Builder $x) => $x->whereNull('company_id')->whereIn('message_id', $letters)));
     }
 
-    public function find(Actor $actor, string $id, bool $lock = false): Reply
+    /** A reply the actor may read; with $forWrite one of a lead it may act on (others answer not_found). */
+    public function find(Actor $actor, string $id, bool $lock = false, bool $forWrite = false): Reply
     {
-        $query = $this->scope($actor);
+        $query = $forWrite ? $this->writeScope($actor) : $this->scope($actor);
         $reply = Str::isUuid($id) ? ($lock ? $query->lockForUpdate() : $query)->find($id) : null;
 
         return $reply ?? throw new RuleViolation(RuleViolation::NOT_FOUND, 'Хат топилмади.');
@@ -132,7 +149,7 @@ final class ReplyService
         }
 
         return DB::connection('advisor')->transaction(function () use ($actor, $id, $classification, $summary): array {
-            $reply = $this->find($actor, $id, lock: true);
+            $reply = $this->find($actor, $id, lock: true, forWrite: true);
             $from = $reply->classification;
 
             if ($from === $classification) {
@@ -165,7 +182,7 @@ final class ReplyService
         $this->gate->require($actor, OutreachGate::MANAGE);
 
         return DB::connection('advisor')->transaction(function () use ($actor, $id): Reply {
-            $reply = $this->find($actor, $id, lock: true);
+            $reply = $this->find($actor, $id, lock: true, forWrite: true);
             if ($reply->handled_at === null) {
                 $reply->forceFill(['handled_at' => now()])->save();
                 $this->audit->log($actor, 'reply.handled', 'reply', $reply->id);
@@ -184,7 +201,7 @@ final class ReplyService
     public function thread(Actor $actor, string $companyId, ?string $contactId = null): array
     {
         $this->gate->require($actor, OutreachGate::VIEW);
-        $company = $this->gate->company($actor, $companyId);
+        $company = $this->gate->threadCompany($actor, $companyId);   // read-only for observers (observe_threads)
         $contacts = $company->contacts()->orderBy('created_at')->get();
 
         if ($contactId !== null && ! $contacts->contains('id', $contactId)) {

@@ -191,17 +191,20 @@ class ReplyInboxTest extends OutreachTestCase
         $this->assertSame(RuleViolation::IRREVERSIBLE, $this->refusal(fn () => $this->service()->classify(Actor::ui($this->owner), $reply->id, 'later')));
     }
 
-    public function test_tuman_sees_only_own_replies_and_foreign_is_not_found(): void
+    public function test_tuman_acts_only_on_own_replies_and_reads_the_others(): void
     {
         $mine = $this->tuman();
         $own = $this->repliedLead($mine);
         $foreign = $this->repliedLead($this->tuman());
 
-        $ids = $this->service()->scope(Actor::ui($mine))->pluck('id')->all();
-        $this->assertContains($own->id, $ids);
-        $this->assertNotContains($foreign->id, $ids);
+        $writable = $this->service()->writeScope(Actor::ui($mine))->pluck('id')->all();
+        $this->assertContains($own->id, $writable);
+        $this->assertNotContains($foreign->id, $writable);
         $this->assertSame(RuleViolation::NOT_FOUND, $this->refusal(fn () => $this->service()->classify(Actor::ui($mine), $foreign->id, 'interested')));
-        $this->assertSame(RuleViolation::NOT_FOUND, $this->refusal(fn () => $this->service()->thread(Actor::ui($mine), $foreign->company_id)));
+        $this->assertSame(RuleViolation::NOT_FOUND, $this->refusal(fn () => $this->service()->markHandled(Actor::ui($mine), $foreign->id)));
+        // Read-only (outreach.observe_threads, owner decision 2026-10-13).
+        $this->assertContains($foreign->id, $this->service()->scope(Actor::ui($mine))->pluck('id')->all());
+        $this->assertSame($foreign->company_id, $this->service()->thread(Actor::ui($mine), $foreign->company_id)['company']->id);
     }
 
     public function test_reply_linked_only_by_message_is_scoped_through_the_letter(): void

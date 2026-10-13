@@ -53,7 +53,9 @@ class InboxController extends OutreachController
 
         $page = $this->replies->scope($actor)
             ->when($request->boolean('unclassified'), fn (Builder $q) => $q->whereNull('classification'))
-            ->when($request->boolean('needs_attention'), fn (Builder $q) => $q->where('classification', 'interested')->whereNull('handled_at'))
+            // «Эътибор талаб»: only what this advisor may act on (observers read others' replies, never act on them).
+            ->when($request->boolean('needs_attention'), fn (Builder $q) => $q->where('classification', 'interested')->whereNull('handled_at')
+                ->whereIn('id', $this->replies->writeScope($actor)->select('id')))
             ->when($f['kind'] ?? null, fn (Builder $q, string $v) => $q->where('kind', $v))
             ->when($f['classification'] ?? null, fn (Builder $q, string $v) => $q->where('classification', $v))
             ->when($f['company_id'] ?? null, fn (Builder $q, string $v) => $q->where('company_id', $v))
@@ -63,7 +65,7 @@ class InboxController extends OutreachController
             ->paginate($this->perPage($request));
 
         return response()->json([
-            'data' => $this->inbox->replies($page->getCollection()),
+            'data' => $this->inbox->replies($page->getCollection(), null, $actor),
             'meta' => $this->meta($page),
         ]);
     }
@@ -72,16 +74,17 @@ class InboxController extends OutreachController
     {
         $actor = $this->authorizeTo($request, OutreachGate::VIEW);
 
-        return response()->json(['reply' => $this->inbox->replies(collect([$this->replies->find($actor, $id)]))[0]]);
+        return response()->json(['reply' => $this->inbox->replies(collect([$this->replies->find($actor, $id)]), null, $actor)[0]]);
     }
 
     public function classify(Request $request, string $id): JsonResponse
     {
         $data = $request->validate(ReplyService::classifyRules());
-        $result = $this->replies->classify($this->actor($request), $id, $data['classification'], $data['summary'] ?? null);
+        $actor = $this->actor($request);
+        $result = $this->replies->classify($actor, $id, $data['classification'], $data['summary'] ?? null);
 
         return response()->json([
-            'reply' => $this->inbox->replies(collect([$result['reply']]))[0],
+            'reply' => $this->inbox->replies(collect([$result['reply']]), null, $actor)[0],
             'changed' => $result['changed'],
             'effects' => $result['effects'],
         ]);
@@ -89,9 +92,10 @@ class InboxController extends OutreachController
 
     public function handled(Request $request, string $id): JsonResponse
     {
-        $reply = $this->replies->markHandled($this->actor($request), $id);
+        $actor = $this->actor($request);
+        $reply = $this->replies->markHandled($actor, $id);
 
-        return response()->json(['reply' => $this->inbox->replies(collect([$reply]))[0]]);
+        return response()->json(['reply' => $this->inbox->replies(collect([$reply]), null, $actor)[0]]);
     }
 
     /** Approve the reply letter (with the person's edits) and send it now — `outreach.approve`, UI only. */
@@ -102,7 +106,7 @@ class InboxController extends OutreachController
         $result = $this->letters->approveAndSend($actor, $id, $data['subject'], $data['body'], $data['body_hash']);
 
         return response()->json([
-            'reply' => $this->inbox->replies(collect([$this->replies->find($actor, $id)]))[0],
+            'reply' => $this->inbox->replies(collect([$this->replies->find($actor, $id)]), null, $actor)[0],
             'outcome' => $result['outcome'],
         ]);
     }
@@ -113,7 +117,7 @@ class InboxController extends OutreachController
         $actor = $this->actor($request);
         $this->letters->cancel($actor, $id);
 
-        return response()->json(['reply' => $this->inbox->replies(collect([$this->replies->find($actor, $id)]))[0]]);
+        return response()->json(['reply' => $this->inbox->replies(collect([$this->replies->find($actor, $id)]), null, $actor)[0]]);
     }
 
     /** @param  Builder<Reply>  $q */
@@ -135,6 +139,6 @@ class InboxController extends OutreachController
         $actor = $this->authorizeTo($request, OutreachGate::VIEW);
         $f = $request->validate(['contact_id' => ['nullable', 'uuid']]);
 
-        return response()->json($this->inbox->thread($this->replies->thread($actor, $id, $f['contact_id'] ?? null)));
+        return response()->json($this->inbox->thread($this->replies->thread($actor, $id, $f['contact_id'] ?? null), null, $actor));
     }
 }
