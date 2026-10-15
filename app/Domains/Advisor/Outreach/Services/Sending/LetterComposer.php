@@ -6,6 +6,7 @@ namespace App\Domains\Advisor\Outreach\Services\Sending;
 
 use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Models\Sender;
+use App\Domains\Advisor\Outreach\Services\Letters\LetterTemplates;
 use Illuminate\Support\Facades\URL;
 
 /**
@@ -26,6 +27,9 @@ final class LetterComposer
     /** How far from the end of the text a signature is looked for. */
     private const SIGNATURE_LINES = 6;
 
+    /** A last paragraph this short is the closing phrase ("Kind regards,"): the portal sentence goes before it. */
+    private const CLOSING_MAX = 40;
+
     /**
      * Signed one-click unsubscribe URL for the List-Unsubscribe header (RFC 8058):
      * mail clients show it as their own "Unsubscribe" button. The letter itself
@@ -34,6 +38,35 @@ final class LetterComposer
     public function unsubscribeUrl(Message $message): string
     {
         return URL::signedRoute('api.outreach.unsubscribe', ['contact' => $message->contact_id]);
+    }
+
+    /**
+     * The approved body as it goes out: every letter carries the IT portal link
+     * (owner decision 2026-10-15, "our presentation"). A body without it gets the
+     * language's portal sentence (step 1 and reply letters / follow-up / last note)
+     * before its short closing line, or at the end. Template, not approved text:
+     * the approval hash is unchanged.
+     */
+    public function body(Message $message): string
+    {
+        $body = rtrim(str_replace(["\r\n", "\r"], "\n", (string) $message->body));
+        if (LetterTemplates::hasPortalLink($body)) {
+            return $body;
+        }
+
+        $lang = LetterTemplates::has((string) $message->language) ? (string) $message->language : 'en';
+        $lines = LetterTemplates::portalLines($lang);
+        $portal = $lines[max(0, min(2, (int) $message->sequence_step - 1))];
+
+        $paragraphs = preg_split("/\n\s*\n/u", $body) ?: [$body];
+        $last = trim((string) end($paragraphs));
+        if (count($paragraphs) > 1 && mb_strlen($last) <= self::CLOSING_MAX && ! str_contains($last, "\n")) {
+            array_splice($paragraphs, -1, 0, [$portal]);
+
+            return implode("\n\n", $paragraphs);
+        }
+
+        return $body."\n\n".$portal;
     }
 
     /** Body + signature + the reply-to-decline sentence in the letter's language. */
@@ -45,7 +78,7 @@ final class LetterComposer
             ? $contact
             : implode("\n", array_filter([$id['name'], $id['title'], $id['organization'], $id['address'], $contact]));
 
-        return rtrim((string) $message->body)."\n\n--\n".$signature
+        return $this->body($message)."\n\n--\n".$signature
             ."\n\n".LetterLabels::for($message->language)['reply_opt_out']."\n";
     }
 
@@ -61,8 +94,8 @@ final class LetterComposer
             'lang' => LetterLabels::primary($message->language),
             'labels' => LetterLabels::for($message->language),
             'subject' => (string) $message->subject,
-            'preheader' => LetterBody::firstSentence((string) $message->body),
-            'paragraphs' => LetterBody::paragraphs((string) $message->body),
+            'preheader' => LetterBody::firstSentence($this->body($message)),
+            'paragraphs' => LetterBody::paragraphs($this->body($message)),
             'identity' => $id,
             'signedInText' => self::signedInText($message, $id),
             'contactEmail' => (string) $contactEmail,

@@ -121,7 +121,8 @@ class LetterHtmlTest extends OutreachTestCase
 
         // Plain text: body, signature with the contact email, then the reply-to-decline sentence (no link).
         $this->assertSame(
-            "Dear Jane,\n\nWe would like to invite you.\n\nKind regards\n\n--\n"
+            // The composer adds the portal sentence before the closing (owner 2026-10-15, LetterPortalLinkTest).
+            "Dear Jane,\n\nWe would like to invite you.\n\nMore about Khorezm, the IT Park benefits and how to start: https://it.digital-xorazm.uz/en/\n\nKind regards\n\n--\n"
             ."Test Sender\nAdvisor to the Governor\nKhorezm Regional Government\n1 Al-Khorezmi St, Urgench\n".self::SENDER
             ."\n\n".LetterLabels::for('en')['reply_opt_out']."\n",
             $email->getTextBody(),
