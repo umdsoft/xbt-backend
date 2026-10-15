@@ -167,6 +167,18 @@ class ReplyLetterSendTest extends OutreachTestCase
         $this->assertSame(self::ANSWER, $edit->payload_json['previous_body']);
     }
 
+    public function test_the_person_may_add_a_new_link_such_as_a_meeting(): void
+    {
+        // Owner 2026-10-15: a person sets up a Google Meet and sends its link; the
+        // "no new links" rule guards Claude's drafts, not the person's own text.
+        $reply = $this->draftedAnswer();
+        $edited = "Dear Jane,\n\nThank you. Let us meet on Friday, 23 October at 14:00 Tashkent time.\nGoogle Meet: https://meet.google.com/qui-iewu-wzw\n\nKind regards,";
+
+        $this->approve($reply, null, $edited)->assertOk()->assertJsonPath('outcome.status', 'sent');
+
+        $this->assertStringContainsString('https://meet.google.com/qui-iewu-wzw', $this->outbox()[0]->getTextBody());
+    }
+
     public function test_a_draft_claude_replaced_after_the_person_opened_it_is_not_approved(): void
     {
         $reply = $this->draftedAnswer();

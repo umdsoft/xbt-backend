@@ -198,6 +198,18 @@ class ReplyLetterDraftTest extends OutreachTestCase
         $this->ok('draft_reply_letter', ['reply_id' => $reply->id, 'body' => "Dear Jane,\n\nThe details are on ".self::PORTAL." as before. Would Tuesday at 10:00 suit you?\n\nKind regards,"]);
     }
 
+    public function test_claude_may_reuse_a_link_the_other_side_sent_but_not_invent_one(): void
+    {
+        $reply = $this->repliedLead($this->owner);
+        $reply->forceFill(['body_text' => 'Happy to talk. Join us here: https://teams.microsoft.com/l/meetup-join/abc123 on Thursday.'])->save();
+
+        $invented = "Dear Jane,\n\nPlease join https://meet.google.com/aaa-bbbb-ccc on Thursday.\n\nKind regards,";
+        $error = $this->refused('draft_reply_letter', ['reply_id' => $reply->id, 'body' => $invented]);
+        $this->assertContains('link_not_used_before', $error['context']['problems'] ?? []);
+
+        $this->ok('draft_reply_letter', ['reply_id' => $reply->id, 'body' => "Dear Jane,\n\nThank you, we will join https://teams.microsoft.com/l/meetup-join/abc123 on Thursday.\n\nKind regards,"]);
+    }
+
     public function test_update_draft_cannot_bypass_the_reply_letter_rules(): void
     {
         $reply = $this->repliedLead($this->owner);

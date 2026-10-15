@@ -114,10 +114,11 @@ final class ReplyLetterRules
     /**
      * Problem codes of a reply letter's text; empty = acceptable.
      *
-     * @param  array<int, string>  $allowedUrls  normalized (self::normalizeUrl)
+     * @param  array<int, string>|null  $allowedUrls  normalized (self::normalizeUrl); null = any link
+     *                                               (a person's own text: the rule guards Claude's drafts)
      * @return array<int, string>
      */
-    public static function textProblems(string $subject, string $body, array $allowedUrls): array
+    public static function textProblems(string $subject, string $body, ?array $allowedUrls): array
     {
         if (! mb_check_encoding($subject.$body, 'UTF-8')) {
             return ['not_utf8'];
@@ -134,7 +135,7 @@ final class ReplyLetterRules
             $problems[] = 'placeholder_left';
         }
 
-        foreach (self::urls($body) as $url) {
+        foreach ($allowedUrls === null ? [] : self::urls($body) as $url) {
             if (! in_array(self::normalizeUrl($url), $allowedUrls, true)) {
                 $problems[] = 'link_not_used_before';
                 break;
@@ -145,13 +146,15 @@ final class ReplyLetterRules
     }
 
     /**
-     * Links a reply letter may carry: those our letters to this contact already used, and the IT portal.
+     * Links Claude's draft may carry: those our letters to this contact already used, the IT portal, and
+     * links the other side sent in their replies (e.g. their own meeting link).
      *
      * @return array<int, string> normalized
      */
     public static function allowedUrls(Contact $contact): array
     {
-        $bodies = Message::query()->where('contact_id', $contact->id)->whereNotNull('sent_at')->pluck('body');
+        $bodies = Message::query()->where('contact_id', $contact->id)->whereNotNull('sent_at')->pluck('body')
+            ->merge(Reply::query()->where('contact_id', $contact->id)->where('kind', 'reply')->pluck('body_text'));
         $urls = [LetterTemplates::PORTAL_URL];
         foreach ($bodies as $body) {
             $urls = [...$urls, ...self::urls((string) $body)];

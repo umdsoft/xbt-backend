@@ -121,7 +121,7 @@ final class ReplyLetterService
             $anchor = $reply->message_id === null ? null : Message::query()->find($reply->message_id);
             $subject = ReplyLetterRules::subject($subject, $reply, $anchor);
             $body = $this->normalizeBody($body);
-            $this->assertText($subject, $body, $contact);
+            $this->assertText($subject, $body, $contact, byPerson: true);
             $this->applyEdit($actor, $letter, $subject, $body);
 
             $letter->forceFill([
@@ -295,9 +295,11 @@ final class ReplyLetterService
         }
     }
 
-    private function assertText(string $subject, string $body, Contact $contact): void
+    /** $byPerson: the approver's own text may carry any link (e.g. a meeting they set up); Claude's may not. */
+    private function assertText(string $subject, string $body, Contact $contact, bool $byPerson = false): void
     {
-        $problems = ReplyLetterRules::textProblems($subject, $body, ReplyLetterRules::allowedUrls($contact));
+        $allowed = $byPerson ? null : ReplyLetterRules::allowedUrls($contact);
+        $problems = ReplyLetterRules::textProblems($subject, $body, $allowed);
         if ($problems !== []) {
             throw new RuleViolation(RuleViolation::INVALID_INPUT, 'Хат матни қоидаларга мос эмас: '.implode(', ', $problems).'.', ['problems' => $problems]);
         }
