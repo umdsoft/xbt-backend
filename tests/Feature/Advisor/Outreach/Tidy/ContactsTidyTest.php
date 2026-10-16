@@ -60,12 +60,17 @@ class ContactsTidyTest extends OutreachTestCase
                 };
             }
         });
-        // Every domain takes mail except the "nomx" ones.
+        // Every domain takes mail except the "nomx" ones; only "withmx" domains have an MX record of their own.
         $this->app->instance(MailHost::class, new class extends MailHost
         {
             public function receivesMail(string $domain): bool
             {
                 return ! str_contains($domain, 'nomx');
+            }
+
+            public function hasMx(string $domain): bool
+            {
+                return str_contains($domain, 'withmx');
             }
         });
     }
@@ -147,9 +152,9 @@ class ContactsTidyTest extends OutreachTestCase
         return $this->audits($lead->id, 'company.tidy_unread')->last()->payload_json;
     }
 
-    private function tidy(int $batch = 300, ?Carbon $until = null): TidySummary
+    private function tidy(int $batch = 300, ?Carbon $until = null, bool $ignoreAge = false): TidySummary
     {
-        return app(ContactsTidy::class)->run($batch, $until ?? now()->addHour());
+        return app(ContactsTidy::class)->run($batch, $until ?? now()->addHour(), $ignoreAge);
     }
 
     /** @return Collection<int, AuditEntry> */
@@ -803,5 +808,138 @@ class ContactsTidyTest extends OutreachTestCase
 
         $this->assertSame(1, $summary->skipped);
         $this->assertCount(0, $this->audits($lead->id, 'company.tidy_unread'));
+    }
+
+    // ── Owner request 2026-10-16: unstick «Топилди» leads whose sheet address was never verified ─────────────────
+
+    public function test_an_unverified_sheet_address_published_on_the_own_site_is_verified(): void
+    {
+        $lead = $this->lead();
+        $sheet = $this->contact($lead, ['email' => 'info@'.$lead->domain, 'email_status' => 'unknown', 'full_name' => 'Info']);
+        $this->fakeSites($this->site($lead, ['/' => self::TEXT.'<p>Write to info@'.$lead->domain.'</p>']));
+
+        $summary = $this->tidy();
+
+        $this->assertSame(1, $summary->emails);
+        $this->assertSame(0, $summary->skipped);
+        $fresh = $sheet->fresh();
+        $this->assertSame('verified', $fresh->email_status);
+        $this->assertNotNull($fresh->verified_at);
+        $this->assertSame(1, Contact::query()->where('company_id', $lead->id)->count(), 'no second contact');
+        $audit = $this->audits($sheet->id, 'contact.verified')->sole();
+        $this->assertSame('system', $audit->actor);
+        $this->assertSame('published_on_own_site', $audit->payload_json['reason']);
+        $this->assertSame(Stage::FOUND, $lead->fresh()->stage);
+        $this->assertTrue(app(PipelineQueries::class)->toVerify()->whereKey($lead->id)->exists(), 'VerifyStep takes it on');
+    }
+
+    public function test_a_published_address_of_another_lead_or_an_invalid_one_still_waits_for_a_person(): void
+    {
+        $other = $this->lead(['stage' => Stage::VERIFIED]);
+        $lead = $this->lead();
+        $this->contact($other, ['email' => 'info@'.$lead->domain, 'email_status' => 'unknown']);
+        $this->contact($lead, ['email' => 'sales@'.$lead->domain, 'email_status' => 'invalid']);
+        $this->fakeSites($this->site($lead, ['/' => self::TEXT.'<p>info@'.$lead->domain.' sales@'.$lead->domain.'</p>']));
+
+        $summary = $this->tidy();
+
+        $this->assertSame(1, $summary->skipped);
+        $this->assertSame(0, Contact::query()->whereIn('email', ['info@'.$lead->domain, 'sales@'.$lead->domain])->where('email_status', 'verified')->count());
+        $this->assertSame(Stage::FOUND, $lead->fresh()->stage);
+    }
+
+    public function test_an_own_domain_address_with_mx_is_verified_without_reading_the_site(): void
+    {
+        $lead = $this->lead(['domain' => 'withmx-'.Str::lower(Str::random(8)).'.test']);
+        $sheet = $this->contact($lead, ['email' => 'hello@mail.'.$lead->domain, 'email_status' => 'unknown']);
+        $this->fakeSites();
+
+        $summary = $this->tidy();
+
+        $this->assertSame(1, $summary->emails);
+        $this->assertSame('verified', $sheet->fresh()->email_status);
+        $this->assertSame('own_domain_mx', $this->audits($sheet->id, 'contact.verified')->sole()->payload_json['reason']);
+        Http::assertNotSent(fn (Request $r): bool => str_contains($r->url(), $lead->domain));
+        $this->assertTrue(app(PipelineQueries::class)->toVerify()->whereKey($lead->id)->exists());
+    }
+
+    public function test_free_mail_another_domain_or_no_mx_is_not_verified_and_the_site_is_read(): void
+    {
+        $free = $this->lead(['domain' => 'withmx-'.Str::lower(Str::random(8)).'.test']);
+        $this->contact($free, ['email' => 'acme.withmx@gmail.com', 'email_status' => 'unknown']);
+        $mismatch = $this->lead(['domain' => 'withmx-'.Str::lower(Str::random(8)).'.test']);
+        $this->contact($mismatch, ['email' => 'info@withmx-elsewhere.test', 'email_status' => 'unknown']);
+        $noMx = $this->lead();
+        $this->contact($noMx, ['email' => 'info@'.$noMx->domain, 'email_status' => 'unknown']);
+        $this->fakeSites();
+
+        $this->tidy();
+
+        foreach ([$free, $mismatch, $noMx] as $lead) {
+            $this->assertSame(0, Contact::query()->where('company_id', $lead->id)->where('email_status', 'verified')->count());
+            $this->assertCount(0, AuditEntry::query()->where('action', 'contact.verified')->whereIn('entity_id', Contact::query()->where('company_id', $lead->id)->pluck('id'))->get());
+            Http::assertSent(fn (Request $r): bool => str_contains($r->url(), $lead->domain));
+            $this->assertArchived($lead, 'no_site'); // the site read decides as before
+        }
+    }
+
+    public function test_the_own_domain_rule_can_be_switched_off(): void
+    {
+        config(['outreach.tidy.verify_own_domain' => false]);
+        $lead = $this->lead(['domain' => 'withmx-'.Str::lower(Str::random(8)).'.test']);
+        $sheet = $this->contact($lead, ['email' => 'info@'.$lead->domain, 'email_status' => 'unknown']);
+        $this->fakeSites();
+
+        $this->tidy();
+
+        $this->assertSame('unknown', $sheet->fresh()->email_status);
+        Http::assertSent(fn (Request $r): bool => str_contains($r->url(), $lead->domain));
+    }
+
+    public function test_now_reads_young_leads_but_archives_them_only_on_a_readable_site_without_an_email(): void
+    {
+        $withEmail = $this->lead(days: 0.5);
+        $noEmail = $this->lead(days: 0.5);
+        $missing = $this->lead(days: 0.5);
+        $dead = $this->lead(['domain' => 'dead-'.Str::lower(Str::random(8)).'.test'], days: 0.5);
+        $blocked = $this->lead(['domain' => 'blocked-'.Str::lower(Str::random(8)).'.test'], days: 0.5);
+        $moved = $this->lead(['domain' => 'moved-'.Str::lower(Str::random(8)).'.test'], days: 0.5);
+        $this->fakeSites(
+            $this->site($withEmail, ['/' => self::TEXT.'<p>sales@'.$withEmail->domain.'</p>']),
+            $this->site($noEmail, ['/' => self::TEXT]),
+        );
+
+        $summary = $this->tidy(ignoreAge: true);
+
+        $this->assertSame(1, $summary->emails);
+        $this->assertSame(Stage::FOUND, $withEmail->fresh()->stage);
+        $this->assertSame(1, Contact::query()->where('company_id', $withEmail->id)->where('email_status', 'verified')->count());
+        $this->assertArchived($noEmail, 'no_email_on_site');
+        foreach ([$missing, $dead, $blocked, $moved] as $unsure) {
+            $this->assertSame(Stage::FOUND, $unsure->fresh()->stage, $unsure->domain);
+            $this->assertCount(0, $this->audits($unsure->id, 'company.tidy_unread'), 'no night counted for a young lead');
+        }
+    }
+
+    public function test_now_keeps_the_rules_for_leads_old_enough(): void
+    {
+        $old = $this->lead();
+        $this->fakeSites();
+
+        $this->tidy(ignoreAge: true);
+
+        $this->assertArchived($old, 'no_site');
+    }
+
+    public function test_without_now_young_leads_stay_untouched(): void
+    {
+        $young = $this->lead(days: 1);
+        $this->contact($young, ['email' => 'info@'.$young->domain, 'email_status' => 'unknown']);
+        $this->fakeSites($this->site($young, ['/' => self::TEXT.'<p>info@'.$young->domain.'</p>']));
+
+        $this->tidy();
+
+        Http::assertNotSent(fn (Request $r): bool => str_contains($r->url(), $young->domain));
+        $this->assertSame('unknown', Contact::query()->where('company_id', $young->id)->sole()->email_status);
     }
 }

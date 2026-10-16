@@ -20,6 +20,7 @@ use App\Domains\Advisor\Outreach\Support\RuleViolation;
 use App\Domains\Advisor\Outreach\Support\Stage;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -43,6 +44,13 @@ use Throwable;
  *    them only on evidence that came after them, and stops the run before a streak is written.
  *  - Every archive is audited twice: company.stage_changed (StageMachine, the reason) and company.tidy_archived (the
  *    reason and its precise cause: status, HTTP status, target host, nights), which `--reopen-since` undoes by.
+ *  - An unverified address of the lead itself (unknown status, active) on the company's own domain or a subdomain is
+ *    verified (contact.verified, owner request 2026-10-16): without reading the site when its domain has an MX record
+ *    (own_domain_mx, switch outreach.tidy.verify_own_domain), or when the site publishes it (published_on_own_site).
+ *    Free-mail and foreign domains, another lead's address or an invalid one are never verified this way.
+ *  - `run(..., ignoreAge: true)` (`--now`) also takes leads younger than MIN_AGE_DAYS for that run; such a young lead
+ *    is archived only when its site was read and shows no email (no_email_on_site). Every unsure case (no site, a
+ *    moved, unreachable, blocked or unresolvable site) leaves it in found and counts no night.
  *  - A lead whose address cannot be recorded, or that changed during the run, is skipped; a person decides.
  *  - One lead's unexpected error is reported and the run goes on.
  * Every write is the system's, through ContactService and StageMachine, audited. Nothing is drafted, approved or sent.
@@ -91,12 +99,28 @@ final class ContactsTidy
     /** Untrusted strings (page URLs, errors) are cut to this length in audits. */
     private const AUDIT_TEXT = 300;
 
+    /** Why an address of the lead was verified (contact.verified). */
+    public const VERIFIED_PUBLISHED = 'published_on_own_site';
+
+    public const VERIFIED_OWN_DOMAIN_MX = 'own_domain_mx';
+
+    /** Mail providers anyone can sign up at: such an address never says the company runs it. */
+    private const FREE_MAIL = [
+        'gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.jp', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com',
+        'icloud.com', 'me.com', 'aol.com', 'gmx.de', 'gmx.net', 'web.de', 'mail.ru', 'yandex.ru', 'yandex.com',
+        'proton.me', 'protonmail.com', 'zoho.com', 'qq.com', '163.com', '126.com', 'naver.com', 'daum.net',
+    ];
+
+    /** This run also takes leads younger than MIN_AGE_DAYS (`--now`); set by run() for its duration only. */
+    private bool $ignoreAge = false;
+
     public function __construct(
         private readonly ContactFinder $finder,
         private readonly ContactService $contacts,
         private readonly StageMachine $stages,
         private readonly AuditLogger $audit,
         private readonly Canary $canary,
+        private readonly MailHost $mail,
     ) {}
 
     /**
@@ -110,16 +134,13 @@ final class ContactsTidy
      *
      * @return Builder<Company>
      */
-    public function eligible(Carbon $now): Builder
+    public function eligible(Carbon $now, bool $ignoreAge = false): Builder
     {
-        $cutoff = (new Company)->fromDateTime($now->copy()->subDays(self::MIN_AGE_DAYS));
-
         return Company::query()
             ->where('stage', Stage::FOUND)
             // A blocked country's lead is archived as closed_restricted, not searched (owner decision 2026-10-02).
             ->whereNotIn('country_code', BlockedCountries::all())
-            ->where(fn (Builder $q) => $q->where('stage_changed_at', '<=', $cutoff)
-                ->orWhere(fn (Builder $q) => $q->whereNull('stage_changed_at')->where('created_at', '<=', $cutoff)))
+            ->when(! $ignoreAge, fn (Builder $q) => self::oldEnough($q, $now))
             ->whereDoesntHave('contacts', fn (Builder $c) => $c->active()->withVerifiedEmail())
             ->whereNotExists(fn ($audit) => $audit->from('outreach_audit_log as reopened')
                 ->where('reopened.entity', 'company')
@@ -132,10 +153,35 @@ final class ContactsTidy
     }
 
     /**
+     * In «Топилди» for MIN_AGE_DAYS: stage_changed_at, or created_at for rows without one (see eligible()).
+     *
+     * @param  Builder<Company>  $query
+     * @return Builder<Company>
+     */
+    private static function oldEnough(Builder $query, Carbon $now): Builder
+    {
+        $cutoff = (new Company)->fromDateTime($now->copy()->subDays(self::MIN_AGE_DAYS));
+
+        return $query->where(fn (Builder $q) => $q->where('stage_changed_at', '<=', $cutoff)
+            ->orWhere(fn (Builder $q) => $q->whereNull('stage_changed_at')->where('created_at', '<=', $cutoff)));
+    }
+
+    /**
      * @param  int  $batch  at most this many leads, best ICP score first; the rest wait for the next night
      * @param  Carbon  $until  no lead is started after this moment
+     * @param  bool  $ignoreAge  `--now`: also leads younger than MIN_AGE_DAYS, archived only on a readable site without an email
      */
-    public function run(int $batch, Carbon $until): TidySummary
+    public function run(int $batch, Carbon $until, bool $ignoreAge = false): TidySummary
+    {
+        $this->ignoreAge = $ignoreAge;
+        try {
+            return $this->runLeads($batch, $until);
+        } finally {
+            $this->ignoreAge = false;
+        }
+    }
+
+    private function runLeads(int $batch, Carbon $until): TidySummary
     {
         $outcomes = [
             self::EMAIL, ...TidySummary::ARCHIVE_REASONS, self::UNREACHABLE, self::BLOCKED, self::NO_DNS_WAITING, self::SKIPPED, self::FAILED,
@@ -143,7 +189,7 @@ final class ContactsTidy
         $counts = array_fill_keys($outcomes, 0);
         $streak = new UnreadStreak($this->writeUnread(...), $this->canary->answers(...));
         $stopped = null;
-        $leads = $this->eligible(Carbon::now())
+        $leads = $this->eligible(Carbon::now(), $this->ignoreAge)
             ->orderByRaw('icp_score desc nulls last')->orderBy('created_at')->orderBy('id')
             ->limit(max(1, $batch))->get();
 
@@ -188,9 +234,14 @@ final class ContactsTidy
     /** @return array<int, string> the outcomes of this lead and of the held leads its answer settled */
     private function tidyOne(Company $company, UnreadStreak $streak): array
     {
+        $young = false;
         try {
-            [$outcome, $answered] = $this->tidy($company);
+            $young = $this->isYoung($company);
+            [$outcome, $answered] = $this->tidy($company, $young);
         } catch (SiteUnreachable $e) {
+            if ($young) {
+                return [$this->skipped($company, 'young_unread')];
+            }
             [$outcome, $answered] = [new Unread(Unread::UNREACHABLE, ['error' => mb_substr($e->getMessage(), 0, self::AUDIT_TEXT)]), false];
         } catch (Throwable $e) {
             report($e); // one bad lead (a bug, a DB error) must not stop the run
@@ -211,28 +262,50 @@ final class ContactsTidy
      *
      * @throws SiteUnreachable
      */
-    private function tidy(Company $company): array
+    private function tidy(Company $company, bool $young): array
     {
+        $own = $this->ownDomainAddress($company);
+        if ($own !== null) {
+            return [$this->verify($company, $own, self::VERIFIED_OWN_DOMAIN_MX) ? self::EMAIL : self::SKIPPED, false];
+        }
+
         $result = $this->finder->find((string) $company->domain);
         $site = $result->site;
+        $unsure = fn (string $why): string => $this->skipped($company, $why);   // a young lead (--now) is never archived on doubt
 
         return [match (true) {
+            $young && in_array($site->status, [PageStatus::NoDns, PageStatus::NonPublic, PageStatus::Blocked], true) => $unsure('young_unread'),
             $site->status === PageStatus::NoDns => new Unread(Unread::NO_DNS, $site->details()),
             $site->status === PageStatus::NonPublic => new Unread(Unread::NON_PUBLIC, $site->details()),
             $site->status === PageStatus::Blocked => new Unread(Unread::BLOCKED, $site->details()),
+            $young && ($site->status === PageStatus::MovedOffSite || ! $site->readable()) => $unsure('young_no_site'),
             $site->status === PageStatus::MovedOffSite => $this->archive($company, self::SITE_MOVED, $site->details()),
             ! $site->readable() => $this->archive($company, self::NO_SITE, $site->details()),
-            default => $this->decide($company, $result),
+            default => $this->decide($company, $result, $young),
         }, $site->answered()];
     }
 
-    /** A site that was read: record its best new address, or archive the lead when it shows none. */
-    private function decide(Company $company, FinderResult $result): string
+    /**
+     * A site that was read: verify the lead's own unverified address it publishes, else record its best new address,
+     * or archive the lead when it shows none.
+     */
+    private function decide(Company $company, FinderResult $result, bool $young): string
     {
         if ($result->emails === []) {
+            $thin = $result->site->status === PageStatus::Thin;
+            if ($thin && $young) {
+                return $this->skipped($company, 'young_no_site');
+            }
             $details = $result->site->details() + ['pages' => $this->pageUrls($result->site)];
 
-            return $this->archive($company, $result->site->status === PageStatus::Thin ? self::NO_SITE : self::NO_EMAIL, $details);
+            return $this->archive($company, $thin ? self::NO_SITE : self::NO_EMAIL, $details);
+        }
+        $published = $this->publishedOwnAddress($company, $result->emails);
+        if ($published !== null) {
+            [$contact, $email] = $published;
+
+            return $this->verify($company, $contact, self::VERIFIED_PUBLISHED, ['source_url' => mb_substr($email->pageUrl, 0, self::AUDIT_TEXT)])
+                ? self::EMAIL : self::SKIPPED;
         }
         $email = $this->firstUnknown($result->emails);
         if ($email === null) {
@@ -241,6 +314,108 @@ final class ContactsTidy
         }
 
         return $this->record($company, $email) ? self::EMAIL : self::SKIPPED;
+    }
+
+    /**
+     * Rule own_domain_mx: an unverified address of the lead on the company's own domain whose domain has an MX record.
+     */
+    private function ownDomainAddress(Company $company): ?Contact
+    {
+        if (! (bool) config('outreach.tidy.verify_own_domain', true)) {
+            return null;
+        }
+
+        foreach ($this->unverifiedOwnAddresses($company) as $contact) {
+            if ($this->mail->hasMx(self::hostOf((string) $contact->email))) {
+                return $contact;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Rule published_on_own_site: the first address the site shows that is an unverified address of this lead.
+     *
+     * @param  array<int, SiteEmail>  $emails
+     * @return array{0: Contact, 1: SiteEmail}|null
+     */
+    private function publishedOwnAddress(Company $company, array $emails): ?array
+    {
+        $own = $this->unverifiedOwnAddresses($company)->keyBy(fn (Contact $c): string => strtolower((string) $c->email));
+        foreach ($emails as $email) {
+            if ($own->has(strtolower($email->email))) {
+                return [$own->get(strtolower($email->email)), $email];
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Active contacts of the lead with an unknown (or unset) email status whose address is on the company's own domain
+     * or a subdomain of it, never a free-mail one.
+     *
+     * @return Collection<int, Contact>
+     */
+    private function unverifiedOwnAddresses(Company $company): Collection
+    {
+        $domain = preg_replace('/^www\./', '', strtolower(trim((string) $company->domain)));
+        if ($domain === '' || in_array($domain, self::FREE_MAIL, true)) {
+            return collect();
+        }
+
+        return Contact::query()->where('company_id', $company->id)
+            ->where('do_not_contact', false)->whereNull('unsubscribed_at')
+            ->where(fn (Builder $q) => $q->whereNull('email_status')->orWhere('email_status', 'unknown'))
+            ->whereNotNull('email')->where('email', '!=', '')
+            ->orderBy('created_at')->orderBy('id')->get()
+            ->filter(function (Contact $c) use ($domain): bool {
+                $host = self::hostOf((string) $c->email);
+
+                return ! in_array($host, self::FREE_MAIL, true) && ($host === $domain || str_ends_with($host, '.'.$domain));
+            })->values();
+    }
+
+    private static function hostOf(string $email): string
+    {
+        return strtolower(substr((string) strrchr($email, '@'), 1));
+    }
+
+    /**
+     * Verify the lead's own address, if the lead is still eligible and the contact still unverified and active.
+     *
+     * @param  array<string, mixed>  $details  for the audit
+     */
+    private function verify(Company $company, Contact $contact, string $reason, array $details = []): bool
+    {
+        try {
+            $verified = DB::connection('advisor')->transaction(function () use ($company, $contact, $reason, $details): bool {
+                if ($this->lockEligible($company) === null) {
+                    return false;
+                }
+                $locked = Contact::query()->where('company_id', $company->id)->lockForUpdate()->find($contact->id);
+                if ($locked === null || $locked->do_not_contact || $locked->unsubscribed_at !== null
+                    || ! in_array($locked->email_status, [null, 'unknown'], true)) {
+                    return false;
+                }
+                $this->contacts->upsert(Actor::system(), ['company_id' => $company->id, 'contact_id' => $locked->id, 'email_status' => 'verified']);
+                $this->audit->log(Actor::system(), 'contact.verified', 'contact', $locked->id, [
+                    'company_id' => $company->id, 'email' => $locked->email, 'reason' => $reason,
+                ] + $details);
+
+                return true;
+            });
+        } catch (RuleViolation $e) {
+            $this->skipped($company, $e->reason);
+
+            return false;
+        }
+        if (! $verified) {
+            $this->skipped($company, 'changed');
+        }
+
+        return $verified;
     }
 
     /** @param  array<int, SiteEmail>  $emails */
@@ -389,7 +564,13 @@ final class ContactsTidy
     /** The lead, locked, if it is still one the tidy may change (a person or the pipeline may have moved it). */
     private function lockEligible(Company $company): ?Company
     {
-        return $this->eligible(Carbon::now())->whereKey($company->id)->lockForUpdate()->first();
+        return $this->eligible(Carbon::now(), $this->ignoreAge)->whereKey($company->id)->lockForUpdate()->first();
+    }
+
+    /** Younger than MIN_AGE_DAYS: only possible in a `--now` run. */
+    private function isYoung(Company $company): bool
+    {
+        return $this->ignoreAge && ! self::oldEnough(Company::query()->whereKey($company->id), Carbon::now())->exists();
     }
 
     private function skipped(Company $company, string $reason): string

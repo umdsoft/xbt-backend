@@ -17,6 +17,9 @@ use Illuminate\Support\Facades\Log;
  * 01:00 Asia/Tashkent (routes/console.php); on unless OUTREACH_TIDY_ENABLED=false. Takes at most
  * outreach.tidy.batch leads and starts none after outreach.tidy.minutes; the rest wait for the next night.
  * Only one run at a time, also when started by hand next to the scheduler. Never drafts, approves or sends.
+ * `--now` (owner request 2026-10-16) also takes leads younger than 3 days for this run only; a young lead is archived
+ * only when its site was read and shows no email, every unsure case leaves it in found. `--batch=N` overrides
+ * outreach.tidy.batch for this run.
  * `--reopen-since="YYYY-MM-DD HH:MM"` (Asia/Tashkent) undoes a bad night instead of running: every lead the tidy
  * archived since then goes back to found (TidyReopener); with `--dry-run` it only lists them.
  */
@@ -29,7 +32,9 @@ final class ContactsTidyCommand extends Command
 
     protected $signature = 'outreach:contacts-tidy
         {--reopen-since= : Instead of a run: move every lead the tidy archived since "YYYY-MM-DD HH:MM" (Asia/Tashkent) back to found}
-        {--dry-run : With --reopen-since: only list those leads}';
+        {--dry-run : With --reopen-since: only list those leads}
+        {--now : This run only: also leads in «Топилди» for less than 3 days (archived only on a readable site without an email)}
+        {--batch= : This run only: at most N leads instead of OUTREACH_TIDY_BATCH}';
 
     protected $description = 'Outreach: find an email on the site of «Топилди» leads without one, or archive them (closed_no_contact).';
 
@@ -42,6 +47,13 @@ final class ContactsTidyCommand extends Command
         if ((bool) $this->option('dry-run')) {
             // There is no preview of a tidy run: refusing is safer than archiving what the operator meant to preview.
             $this->error('--dry-run only works with --reopen-since; a tidy run has no dry run.');
+
+            return self::FAILURE;
+        }
+
+        $batch = $this->batch();
+        if ($batch === null) {
+            $this->error('--batch must be a whole number of 1 or more.');
 
             return self::FAILURE;
         }
@@ -61,7 +73,7 @@ final class ContactsTidyCommand extends Command
         }
 
         try {
-            $summary = $tidy->run(max(1, (int) config('outreach.tidy.batch')), Carbon::now()->addMinutes($minutes));
+            $summary = $tidy->run($batch, Carbon::now()->addMinutes($minutes), (bool) $this->option('now'));
         } finally {
             $lock->release();
         }
@@ -70,6 +82,17 @@ final class ContactsTidyCommand extends Command
         Log::info('outreach.tidy.finished', $summary->toArray());
 
         return self::SUCCESS;
+    }
+
+    /** --batch for this run, else the setting; null when --batch is not a whole number of 1 or more. */
+    private function batch(): ?int
+    {
+        $option = $this->option('batch');
+        if ($option === null) {
+            return max(1, (int) config('outreach.tidy.batch'));
+        }
+
+        return preg_match('/^[1-9]\d{0,5}$/', (string) $option) === 1 ? (int) $option : null;
     }
 
     /** Undo a bad night: works whether the tidy is enabled or not. */

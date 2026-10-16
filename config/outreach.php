@@ -249,6 +249,9 @@ return [
         'batch' => (int) env('OUTREACH_TIDY_BATCH', 300),
         // Wall-clock budget of a run, minutes: no lead is started after it.
         'minutes' => (int) env('OUTREACH_TIDY_MINUTES', 240),
+        // An unverified address of the lead on the company's own domain (or a subdomain) whose domain has an MX
+        // record is verified without reading the site (owner request 2026-10-16, reason own_domain_mx).
+        'verify_own_domain' => (bool) env('OUTREACH_TIDY_VERIFY_OWN_DOMAIN', true),
     ],
 
     /*

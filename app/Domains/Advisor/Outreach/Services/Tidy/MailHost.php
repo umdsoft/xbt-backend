@@ -22,6 +22,15 @@ class MailHost
     }
 
     /**
+     * Whether the domain has a mail exchange of its own: a non-null MX record (no A/AAAA fallback). The stricter
+     * test for an address nobody saw published (ContactsTidy, own_domain_mx).
+     */
+    public function hasMx(string $domain): bool
+    {
+        return array_filter($this->lookup($domain, DNS_MX), static fn (array $r): bool => trim((string) ($r['target'] ?? ''), '. ') !== '') !== [];
+    }
+
+    /**
      * dns_get_record cannot tell a failed lookup from a missing name: both read as no record. The site of the
      * domain was read a moment before, so the resolver worked.
      *

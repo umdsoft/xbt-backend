@@ -206,6 +206,32 @@ class ContactsTidyCommandTest extends OutreachTestCase
     {
         $config = require base_path('config/outreach.php');
 
-        $this->assertSame(['enabled' => true, 'batch' => 300, 'minutes' => 240], $config['tidy']);
+        $this->assertSame(['enabled' => true, 'batch' => 300, 'minutes' => 240, 'verify_own_domain' => true], $config['tidy']);
+    }
+
+    public function test_now_takes_young_leads_and_batch_overrides_the_setting_for_one_run(): void
+    {
+        config(['outreach.tidy.enabled' => true, 'outreach.tidy.batch' => 1]);
+        $young = [];
+        foreach (range(1, 3) as $i) {
+            $company = $this->company($this->viloyat(), ['domain' => 'cmd-young-'.Str::lower(Str::random(8)).'.test']);
+            $company->forceFill(['created_at' => now()->subHours(2), 'stage_changed_at' => now()->subHours(2)])->save();
+            $young[] = $company;
+        }
+
+        $this->artisan('outreach:contacts-tidy')->assertSuccessful();
+        Http::assertNothingSent();
+
+        $this->artisan('outreach:contacts-tidy', ['--now' => true, '--batch' => 2])->assertSuccessful();
+        // A young lead whose home page is missing is left in found (unsure), but its site was read.
+        $read = collect($young)->filter(fn (Company $c): bool => Http::recorded(fn ($r): bool => str_contains($r->url(), $c->domain))->isNotEmpty());
+        $this->assertCount(2, $read, '--batch=2 for this run, not the setting 1');
+        collect($young)->each(fn (Company $c) => $this->assertSame(Stage::FOUND, $c->fresh()->stage));
+    }
+
+    public function test_batch_must_be_a_positive_number(): void
+    {
+        $this->artisan('outreach:contacts-tidy', ['--batch' => '0'])->expectsOutputToContain('--batch')->assertFailed();
+        $this->artisan('outreach:contacts-tidy', ['--batch' => 'many'])->assertFailed();
     }
 }
