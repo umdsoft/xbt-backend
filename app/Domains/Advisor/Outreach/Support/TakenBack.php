@@ -9,8 +9,8 @@ use Illuminate\Database\Eloquent\Builder;
 
 /**
  * Letters outreach:reconcile-undelivered took back (2026-10-09): cancelled, their reason in `last_error`. None of them
- * reached anyone, so a lead that holds only such letters still counts as never written to (PipelineQueries) and the
- * pipeline drafts it afresh. Not part of UndeliverableLetters' «set aside» reasons on purpose.
+ * reached anyone: like every cancelled letter they do not count as written to (PipelineQueries::unwrittenContacts), so
+ * the pipeline drafts such a lead afresh. Not part of UndeliverableLetters' «set aside» reasons on purpose.
  *
  *   undelivered:mail_server_offline  marked sent, but the mail server never delivered it (kept its sent_at)
  *   superseded:reconcile             not sent yet; replaced by a new draft or no longer due

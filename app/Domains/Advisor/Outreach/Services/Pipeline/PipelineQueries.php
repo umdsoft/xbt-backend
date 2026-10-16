@@ -7,9 +7,10 @@ namespace App\Domains\Advisor\Outreach\Services\Pipeline;
 use App\Domains\Advisor\Outreach\Support\BlockedCountries;
 use App\Domains\Advisor\Outreach\Support\LetterTiers;
 use App\Domains\Advisor\Outreach\Models\Company;
+use App\Domains\Advisor\Outreach\Models\Contact;
+use App\Domains\Advisor\Outreach\Models\Message;
 use App\Domains\Advisor\Outreach\Services\Letters\LetterTemplates;
 use App\Domains\Advisor\Outreach\Support\Stage;
-use App\Domains\Advisor\Outreach\Support\TakenBack;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -19,6 +20,19 @@ use Illuminate\Support\Facades\DB;
  */
 final class PipelineQueries
 {
+    /** A letter on its way, or one a person rejected and still decides on: the lead waits. */
+    private const LIVE = [Message::DRAFT, Message::APPROVED, Message::SENDING, Message::REJECTED];
+
+    /**
+     * Letters that reached the contact or may have (send_unknown, a person decides), or that its address refused
+     * (bounced, failed): that contact is never drafted again. A cancelled letter never went out, whatever its reason
+     * (the RU/BY archive, a stopped series, the reconcile's take-back, Support\TakenBack), and does not count.
+     */
+    private const SPENT = [Message::SENT, Message::REPLIED, Message::SEND_UNKNOWN, Message::BOUNCED, Message::FAILED];
+
+    /** Reasons of cancelled letters that say the contact answered (InboundProcessor::stopSeries). */
+    private const ANSWERED = ['series_stopped:replied', 'series_stopped:unsubscribed'];
+
     /**
      * Facts to read again: no usable site (no_site/thin) found on another domain than the lead's current one, so a
      * domain corrected in the CRM is read again. Facts stored before facts.domain existed count as another domain.
@@ -125,7 +139,44 @@ final class PipelineQueries
     public function waitingSanctions(): Builder
     {
         return $this->withFacts($this->ready([Stage::VERIFIED, Stage::SANCTIONS_REVIEW]))->where('sanctions_status', '!=', 'clear')
-            ->whereDoesntHave('contacts.messages', fn (Builder $m) => TakenBack::except($m));
+            ->where(fn (Builder $q) => $this->neverWrittenTo($q));
+    }
+
+    /**
+     * Contacts a series may go to (owner intent 2026-10-16): active, a verified address, and nothing ever spent on
+     * them (SPENT), no cancelled letter saying they answered, no reply or opt-out from them. DraftStep picks among
+     * exactly these.
+     *
+     * @param  Builder<Contact>  $contacts
+     * @return Builder<Contact>
+     */
+    public static function unwrittenContacts(Builder $contacts): Builder
+    {
+        return $contacts->active()
+            ->where('email_status', 'verified')->whereNotNull('email')->where('email', '!=', '')
+            ->whereDoesntHave('messages', fn (Builder $m) => $m->where(fn (Builder $q) => $q
+                ->whereIn('status', self::SPENT)->orWhereIn('last_error', self::ANSWERED)))
+            ->whereNotExists(fn ($r) => $r->selectRaw('1')->from('outreach_replies')
+                ->whereColumn('outreach_replies.contact_id', 'outreach_contacts.id')
+                ->whereIn('outreach_replies.kind', ['reply', 'unsubscribe']));
+    }
+
+    /**
+     * Nobody has actually been written to on a working contact: one unwrittenContacts() is left, no letter of the
+     * lead is live (LIVE), and nobody at the lead replied or opted out (a conversation is a person's, never a new
+     * cold series to a colleague).
+     *
+     * @param  Builder<Company>  $leads
+     * @return Builder<Company>
+     */
+    private function neverWrittenTo(Builder $leads): Builder
+    {
+        return $leads
+            ->whereHas('contacts', fn (Builder $c) => self::unwrittenContacts($c))
+            ->whereDoesntHave('contacts.messages', fn (Builder $m) => $m->whereIn('status', [...self::LIVE, Message::REPLIED]))
+            ->whereNotExists(fn ($r) => $r->selectRaw('1')->from('outreach_replies')
+                ->whereColumn('outreach_replies.company_id', 'outreach_companies.id')
+                ->whereIn('outreach_replies.kind', ['reply', 'unsubscribe']));
     }
 
     /** @return Builder<Company> */
@@ -158,9 +209,8 @@ final class PipelineQueries
     {
         return $this->withFacts($this->ready())
             ->where('sanctions_status', 'clear')
-            ->whereHas('contacts', fn (Builder $c) => $c->active()->where('email_status', 'verified')->whereNotNull('email'))
-            // Letters the reconcile took back reached nobody (Support\TakenBack): such a lead is drafted afresh.
-            ->whereDoesntHave('contacts.messages', fn (Builder $m) => TakenBack::except($m));
+            // Cancelled letters reached nobody (incl. the reconcile's take-backs, Support\TakenBack): drafted afresh.
+            ->where(fn (Builder $q) => $this->neverWrittenTo($q));
     }
 
     /**

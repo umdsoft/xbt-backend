@@ -257,7 +257,8 @@ final class DraftStep
     }
 
     /**
-     * The best active verified contact by role. A contact whose email or email domain is suppressed (the list
+     * The best contact a series may go to (PipelineQueries::unwrittenContacts: never a bounced, answered or already
+     * written address), by role. A contact whose email or email domain is suppressed (the list
      * SeriesService::assertDraftable checks) is skipped while another one is left. When all are suppressed the
      * best one is still returned, so SeriesService refuses it and the lead is parked for a person instead of
      * being picked again every run.
@@ -268,10 +269,7 @@ final class DraftStep
         $suppressed = "exists (select 1 from outreach_suppressions s where s.email = lower(outreach_contacts.email)
             or s.domain = substring(lower(outreach_contacts.email) from '@([^@]*)$'))";
 
-        return Contact::query()->active()
-            ->where('company_id', $company->id)
-            ->where('email_status', 'verified')
-            ->whereNotNull('email')
+        return PipelineQueries::unwrittenContacts(Contact::query()->where('company_id', $company->id))
             ->orderByRaw($suppressed) // false (not suppressed) sorts first
             ->orderByRaw("array_position({$order}, role_type) nulls last")
             ->orderBy('created_at')->orderBy('id')
