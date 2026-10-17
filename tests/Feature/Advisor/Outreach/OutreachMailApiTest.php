@@ -54,6 +54,34 @@ class OutreachMailApiTest extends OutreachTestCase
         $this->actingAs($this->bolinma(), 'sanctum')->getJson(self::BASE.'/replies')->assertForbidden();
     }
 
+    public function test_inbox_boxes_keep_auto_replies_and_bounces_out_of_the_mail_list(): void
+    {
+        $viloyat = $this->viloyat();
+        $api = $this->actingAs($viloyat, 'sanctum');
+        $before = $api->getJson(self::BASE.'/replies')->assertOk()->json('meta.boxes');
+        $mine = [
+            'mail' => [$this->replyFor($viloyat)->id, $this->replyFor($viloyat, ['kind' => 'unsubscribe', 'classification' => 'unsubscribe'])->id],
+            // A reply a person reclassified as an auto-reply leaves the mail list too.
+            'auto' => [$this->replyFor($viloyat, ['kind' => 'auto_reply', 'classification' => 'auto_reply'])->id, $this->replyFor($viloyat, ['classification' => 'auto_reply'])->id],
+            'bounce' => [$this->replyFor($viloyat, ['kind' => 'bounce', 'classification' => 'bounce'])->id],
+        ];
+        $all = array_merge(...array_values($mine));
+        $listed = fn (string $q) => collect($api->getJson(self::BASE.'/replies?per_page=100'.$q)->assertOk()->json('data'))
+            ->pluck('id')->intersect($all)->sort()->values()->all();
+
+        foreach ($mine as $box => $ids) {
+            $this->assertSame(collect($ids)->sort()->values()->all(), $listed('&box='.$box), $box);
+        }
+        $this->assertSame(collect($all)->sort()->values()->all(), $listed(''));
+
+        // Tab badges: per-box totals in the actor's scope, whatever box is open.
+        $this->assertSame(
+            ['mail' => $before['mail'] + 2, 'auto' => $before['auto'] + 2, 'bounce' => $before['bounce'] + 1],
+            $api->getJson(self::BASE.'/replies?box=bounce')->assertOk()->json('meta.boxes'),
+        );
+        $api->getJson(self::BASE.'/replies?box=spam')->assertUnprocessable();
+    }
+
     public function test_classify_from_ui_then_attention_list_then_handled(): void
     {
         $viloyat = $this->viloyat();

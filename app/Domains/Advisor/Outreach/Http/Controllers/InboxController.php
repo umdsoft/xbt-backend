@@ -12,6 +12,7 @@ use App\Domains\Advisor\Outreach\Services\OutreachGate;
 use App\Domains\Advisor\Outreach\Services\ReplyLetters\ReplyLetterRules;
 use App\Domains\Advisor\Outreach\Services\ReplyLetters\ReplyLetterService;
 use App\Domains\Advisor\Outreach\Services\ReplyService;
+use App\Domains\Advisor\Outreach\Support\Actor;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -43,6 +44,7 @@ class InboxController extends OutreachController
             'unclassified' => ['nullable', 'boolean'],
             'needs_attention' => ['nullable', 'boolean'],
             'kind' => ['nullable', Rule::in(Reply::KINDS)],
+            'box' => ['nullable', Rule::in(Reply::BOXES)],
             'classification' => ['nullable', Rule::in(Reply::CLASSIFICATIONS)],
             'company_id' => ['nullable', 'uuid'],
             'answer' => ['nullable', Rule::in(self::ANSWER_FILTERS)],
@@ -57,6 +59,7 @@ class InboxController extends OutreachController
             ->when($request->boolean('needs_attention'), fn (Builder $q) => $q->where('classification', 'interested')->whereNull('handled_at')
                 ->whereIn('id', $this->replies->writeScope($actor)->select('id')))
             ->when($f['kind'] ?? null, fn (Builder $q, string $v) => $q->where('kind', $v))
+            ->when($f['box'] ?? null, fn (Builder $q, string $v) => $q->whereRaw('('.Reply::BOX_SQL.') = ?', [$v]))
             ->when($f['classification'] ?? null, fn (Builder $q, string $v) => $q->where('classification', $v))
             ->when($f['company_id'] ?? null, fn (Builder $q, string $v) => $q->where('company_id', $v))
             ->when($f['since'] ?? null, fn (Builder $q, string $v) => $q->where('received_at', '>=', $v))
@@ -66,7 +69,7 @@ class InboxController extends OutreachController
 
         return response()->json([
             'data' => $this->inbox->replies($page->getCollection(), null, $actor),
-            'meta' => $this->meta($page),
+            'meta' => $this->meta($page) + ['boxes' => $this->boxCounts($actor, $f['company_id'] ?? null)],
         ]);
     }
 
@@ -134,6 +137,19 @@ class InboxController extends OutreachController
     }
 
     /** @param  Builder<Reply>  $q */
+    /** Tab badges: how many rows of the actor's scope fall in each inbox box. */
+    private function boxCounts(Actor $actor, ?string $companyId): array
+    {
+        $counts = $this->replies->scope($actor)
+            ->when($companyId, fn (Builder $q, string $v) => $q->where('company_id', $v))
+            ->reorder()
+            ->selectRaw(Reply::BOX_SQL.' AS box, COUNT(*) AS n')
+            ->groupByRaw(Reply::BOX_SQL)
+            ->pluck('n', 'box');
+
+        return collect(Reply::BOXES)->mapWithKeys(fn (string $b) => [$b => (int) ($counts[$b] ?? 0)])->all();
+    }
+
     private function answerFilter(Builder $q, string $state): Builder
     {
         $live = fn (array $statuses) => fn ($m) => $m->selectRaw('1')->from('outreach_messages')

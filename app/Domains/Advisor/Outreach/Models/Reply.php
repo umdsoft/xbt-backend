@@ -30,6 +30,13 @@ class Reply extends Model
 
     public const CLASSIFICATIONS = ['interested', 'later', 'declined', 'auto_reply', 'unsubscribe', 'bounce', 'other'];
 
+    /** Inbox tabs: real mail apart from auto-replies and bounces (by kind, or by what a person classified it as). */
+    public const BOXES = ['mail', 'auto', 'bounce'];
+
+    /** SQL naming the inbox box of a row; bounce wins over auto, everything else is mail. */
+    public const BOX_SQL = "CASE WHEN kind = 'bounce' OR classification = 'bounce' THEN 'bounce'"
+        ." WHEN kind = 'auto_reply' OR classification = 'auto_reply' THEN 'auto' ELSE 'mail' END";
+
     protected $fillable = [
         'message_id', 'company_id', 'contact_id', 'kind', 'from_email', 'received_at', 'subject', 'body_text',
         'imap_message_id', 'in_reply_to', 'classification', 'summary', 'classified_at', 'classified_via', 'handled_at',
