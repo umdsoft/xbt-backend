@@ -235,4 +235,34 @@ class ReplyLetterDraftTest extends OutreachTestCase
         $letter->forceFill(['status' => Message::SENT, 'sent_at' => now()])->save();
         $this->assertSame('not_draftable', $this->refused('draft_reply_letter', ['reply_id' => $reply->id, 'body' => self::ANSWER])['reason']);
     }
+
+    public function test_claude_never_overwrites_a_draft_a_person_wrote(): void
+    {
+        $reply = $this->repliedLead($this->owner);
+        $this->actingAs($this->owner, 'sanctum')->postJson('/api/advisor/outreach/replies/'.$reply->id.'/answer/write', ['body' => self::ANSWER])->assertOk();
+
+        $error = $this->refused('draft_reply_letter', ['reply_id' => $reply->id, 'body' => "Dear Jane,\n\nA different answer from Claude about a call next week.\n\nKind regards,"]);
+
+        $this->assertSame('not_draftable', $error['reason']);
+        $this->assertSame('person_draft', $error['context']['check'] ?? null);
+        $this->assertSame(self::ANSWER, $this->answerOf($reply)->body);
+
+        // Once the person cancels it, Claude may draft again; and Claude may replace its own draft.
+        $this->actingAs($this->owner, 'sanctum')->postJson('/api/advisor/outreach/replies/'.$reply->id.'/answer/cancel')->assertOk();
+        $this->ok('draft_reply_letter', ['reply_id' => $reply->id, 'body' => self::ANSWER]);
+        $this->ok('draft_reply_letter', ['reply_id' => $reply->id, 'body' => "Dear Jane,\n\nThank you. Would Thursday at 10:00 your time suit you?\n\nKind regards,"]);
+    }
+
+    public function test_list_replies_reads_given_replies_even_with_a_draft(): void
+    {
+        $reply = $this->repliedLead($this->owner);
+        $other = $this->repliedLead($this->owner);
+        $this->ok('draft_reply_letter', ['reply_id' => $reply->id, 'body' => self::ANSWER]);
+
+        $rows = collect($this->ok('list_replies', ['ids' => [$reply->id]])['replies']);
+
+        $this->assertSame([$reply->id], $rows->pluck('id')->all());
+        $this->assertSame('draft', $rows->first()['answer']['state']);
+        $this->assertNotContains($other->id, $rows->pluck('id'));
+    }
 }

@@ -66,6 +66,8 @@ Route::middleware(['auth:sanctum', 'advisor'])
         // Reply letters («Жавоб хатлари»): approve = send now (outreach.approve, UI only); cancel drops the draft.
         Route::post('/replies/{id}/answer/approve', [InboxController::class, 'approveAnswer'])->name('replies.answer.approve');
         Route::post('/replies/{id}/answer/cancel', [InboxController::class, 'cancelAnswer'])->name('replies.answer.cancel');
+        // Written by hand (outreach.approve, UI only): create/replace the person's draft; send=true approves and sends it.
+        Route::post('/replies/{id}/answer/write', [InboxController::class, 'writeAnswer'])->name('replies.answer.write');
         Route::get('/companies/{id}/thread', [InboxController::class, 'thread'])->name('companies.thread');
         Route::post('/companies/{id}/sanctions', [MailController::class, 'sanctions'])->name('companies.sanctions');
         // Bulk review of the screening's possible matches (viloyat; clear only, never hit; no MCP tool).

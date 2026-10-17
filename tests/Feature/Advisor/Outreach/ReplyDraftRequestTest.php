@@ -157,4 +157,66 @@ class ReplyDraftRequestTest extends OutreachTestCase
         $this->agent('POST', '/take')->assertForbidden();
         $this->requestState()->assertForbidden();
     }
+
+    // ── Scoped to replies («AI билан ёзиш» on one reply, owner request 2026-10-17) ─────────────────────────────
+
+    private function askFor(string $replyId): TestResponse
+    {
+        return $this->actingAs($this->approver, 'sanctum')->postJson(self::BASE.'/replies/draft-request', ['reply_id' => $replyId]);
+    }
+
+    private function stateFor(string $replyId): ?string
+    {
+        return $this->actingAs($this->approver, 'sanctum')->getJson(self::BASE.'/replies/draft-request?reply_id='.$replyId)
+            ->assertOk()->json('reply_status');
+    }
+
+    public function test_requests_for_single_replies_merge_and_the_pc_gets_their_ids(): void
+    {
+        $a = $this->repliedLead($this->approver);
+        $b = $this->repliedLead($this->approver);
+        $c = $this->repliedLead($this->approver);
+
+        $id = $this->askFor($a->id)->assertOk()->assertJsonPath('request.reply_ids', [$a->id])->json('request.id');
+        $this->askFor($b->id)->assertOk()->assertJsonPath('request.id', $id)->assertJsonPath('request.reply_ids', [$a->id, $b->id]);
+
+        $this->assertSame('pending', $this->stateFor($a->id));
+        $this->assertNull($this->stateFor($c->id));
+        $this->agent('GET')->assertOk()->assertJsonPath('pending', true)->assertJsonPath('reply_ids', [$a->id, $b->id]);
+
+        $this->agent('POST', '/take')->assertOk()->assertJsonPath('request.reply_ids', [$a->id, $b->id]);
+        $this->assertSame('picked', $this->stateFor($b->id));
+
+        // A reply asked for while Claude writes is queued, never lost: the PC takes it after the finish.
+        $this->askFor($c->id)->assertOk();
+        $this->assertSame('pending', $this->stateFor($c->id));
+        $this->agent('GET')->assertJsonPath('pending', false);
+        $this->assertFalse($this->tool('finish_reply_draft_request', ['id' => $id, 'drafted' => 2, 'skipped' => 0])['error']);
+        $this->agent('GET')->assertJsonPath('pending', true)->assertJsonPath('reply_ids', [$c->id]);
+        $this->assertNull($this->stateFor($a->id), 'done for a');
+    }
+
+    public function test_an_all_request_covers_single_ones_and_a_single_one_never_narrows_it(): void
+    {
+        $a = $this->repliedLead($this->approver);
+
+        $this->askFor($a->id);
+        $this->ask()->assertOk()->assertJsonPath('request.reply_ids', null);   // all replaces the scope
+        $this->askFor($a->id)->assertOk()->assertJsonPath('request.reply_ids', null);
+        $this->agent('GET')->assertJsonPath('reply_ids', null);
+        $this->assertSame('pending', $this->stateFor($a->id));
+
+        // While an all-request is being written, a single reply asked for again waits in the queue.
+        $id = $this->agent('POST', '/take')->json('request.id');
+        $this->askFor($a->id)->assertOk();
+        $this->assertSame('picked', $this->stateFor($a->id));
+        $this->tool('finish_reply_draft_request', ['id' => $id, 'drafted' => 1, 'skipped' => 0]);
+        $this->agent('GET')->assertJsonPath('pending', true)->assertJsonPath('reply_ids', [$a->id]);
+    }
+
+    public function test_a_scoped_request_is_for_a_reply_the_approver_may_act_on(): void
+    {
+        $this->askFor('00000000-0000-0000-0000-000000000000')->assertNotFound();
+        $this->actingAs($this->approver, 'sanctum')->postJson(self::BASE.'/replies/draft-request', ['reply_id' => 'nope'])->assertStatus(422);
+    }
 }

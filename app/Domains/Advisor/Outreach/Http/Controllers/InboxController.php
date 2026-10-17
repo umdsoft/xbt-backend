@@ -111,6 +111,19 @@ class InboxController extends OutreachController
         ]);
     }
 
+    /** Write the answer by hand (create or replace the draft as the person's); with send=true approve and send it now. */
+    public function writeAnswer(Request $request, string $id): JsonResponse
+    {
+        $data = $request->validate(ReplyLetterService::writeRules());
+        $actor = $this->actor($request);
+        $result = $this->letters->write($actor, $id, $data['subject'] ?? null, $data['body'], (bool) ($data['send'] ?? false));
+
+        return response()->json([
+            'reply' => $this->inbox->replies(collect([$this->replies->find($actor, $id)]), null, $actor)[0],
+            'outcome' => $result['outcome'],
+        ]);
+    }
+
     /** Drop the reply letter draft (or an approved answer still waiting). */
     public function cancelAnswer(Request $request, string $id): JsonResponse
     {

@@ -72,7 +72,41 @@ final class ReplyLetterService
     {
         $this->gate->require($actor, OutreachGate::MANAGE);
 
-        return DB::connection('advisor')->transaction(function () use ($actor, $data): Message {
+        return $this->saveDraft($actor, $data, byPerson: false);
+    }
+
+    /** @return array<string, mixed> */
+    public static function writeRules(): array
+    {
+        return [
+            'subject' => ['nullable', 'string', 'max:'.ReplyLetterRules::SUBJECT_MAX],
+            'body' => ['required', 'string', 'max:'.ReplyLetterRules::BODY_MAX],
+            'send' => ['nullable', 'boolean'],
+        ];
+    }
+
+    /**
+     * A person writes the answer by hand in «Жавоблар» (owner request 2026-10-17): UI only, `outreach.approve`, on a
+     * lead they may act on. Creates or replaces the draft as the person's (Claude never overwrites it); with $send it
+     * is approved and sent at once, exactly as approveAndSend (a second click finds it approved or sent and is refused).
+     *
+     * @return array{letter: Message, outcome: array{status: string, reason: ?string}|null}
+     */
+    public function write(Actor $actor, string $replyId, ?string $subject, string $body, bool $send): array
+    {
+        $this->requireApprover($actor);
+        $letter = $this->saveDraft($actor, ['reply_id' => $replyId, 'subject' => $subject, 'body' => $body], byPerson: true);
+        if (! $send) {
+            return ['letter' => $letter, 'outcome' => null];
+        }
+
+        return $this->approveAndSend($actor, $replyId, (string) $letter->subject, (string) $letter->body, (string) $letter->body_hash);
+    }
+
+    /** @param  array{reply_id: string, subject?: ?string, body: string, language?: ?string}  $data */
+    private function saveDraft(Actor $actor, array $data, bool $byPerson): Message
+    {
+        return DB::connection('advisor')->transaction(function () use ($actor, $data, $byPerson): Message {
             [$reply, $contact, $company] = $this->lockReply($actor, (string) $data['reply_id']);
             $this->assertAnswerable($reply, $contact, $company, RuleViolation::NOT_DRAFTABLE);
 
@@ -82,11 +116,17 @@ final class ReplyLetterService
                     'check' => 'already_answered', 'message_id' => $current->id, 'status' => $current->status,
                 ]);
             }
+            if ($current !== null && ! $byPerson && $current->drafted_by === 'person') {
+                // A person's own text is theirs: Claude drafts again only after they cancel it.
+                throw new RuleViolation(RuleViolation::NOT_DRAFTABLE, 'Бу жавобга хатни инсон ёзган — уни Claude алмаштирмайди.', [
+                    'check' => 'person_draft', 'message_id' => $current->id,
+                ]);
+            }
 
             $anchor = $reply->message_id === null ? null : Message::query()->find($reply->message_id);
             $subject = ReplyLetterRules::subject($data['subject'] ?? null, $reply, $anchor);
             $body = $this->normalizeBody((string) $data['body']);
-            $this->assertText($subject, $body, $contact);
+            $this->assertText($subject, $body, $contact, $byPerson);
 
             return $current === null
                 ? $this->createDraft($actor, $reply, $contact, $anchor, $subject, $body, $data['language'] ?? null)

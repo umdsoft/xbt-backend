@@ -30,6 +30,8 @@ class ListReplies extends OutreachTool
         $f = $request->validate([
             'unclassified' => ['nullable', 'boolean'],
             'needs_answer' => ['nullable', 'boolean'],
+            'ids' => ['nullable', 'array', 'max:'.self::MAX_LIMIT],
+            'ids.*' => ['uuid'],
             'kind' => ['nullable', 'in:'.implode(',', Reply::KINDS)],
             'classification' => ['nullable', 'in:'.implode(',', Reply::CLASSIFICATIONS)],
             'since' => ['nullable', 'date'],
@@ -45,6 +47,7 @@ class ListReplies extends OutreachTool
             $query = $replies->scope($this->actor())
                 ->when($f['unclassified'] ?? false, fn (Builder $q) => $q->whereNull('classification'))
                 ->when($f['needs_answer'] ?? false, fn (Builder $q) => ReplyLetterRules::needingAnswer($q))
+                ->when($f['ids'] ?? null, fn (Builder $q, array $ids) => $q->whereIn('id', $ids))
                 ->when($f['kind'] ?? null, fn (Builder $q, string $v) => $q->where('kind', $v))
                 ->when($f['classification'] ?? null, fn (Builder $q, string $v) => $q->where('classification', $v))
                 ->when($f['since'] ?? null, fn (Builder $q, string $v) => $q->where('received_at', '>=', $v))
@@ -67,6 +70,7 @@ class ListReplies extends OutreachTool
         return [
             'unclassified' => $schema->boolean()->description('Only replies without a classification yet.'),
             'needs_answer' => $schema->boolean()->description('Only real replies still waiting for an answer letter (see draft_reply_letter).'),
+            'ids' => $schema->array()->items($schema->string())->description('Only these replies (e.g. the reply_ids of a person\'s draft request), whatever their answer state.'),
             'kind' => $schema->string()->enum(Reply::KINDS),
             'classification' => $schema->string()->enum(Reply::CLASSIFICATIONS),
             'since' => $schema->string()->format('date-time')->description('Received at or after this time.'),

@@ -58,12 +58,12 @@ final class InboxPresenter
         $answers = Message::query()->replyLetters()->whereIn('reply_id', $replies->pluck('id'))
             ->orderByDesc('created_at')->get()->groupBy('reply_id');
 
-        return $replies->map(function (Reply $r) use ($textLimit, $companies, $contacts, $companyOf, $contactOf, $answers, $actor): array {
+        return $replies->map(function (Reply $r) use ($textLimit, $companies, $contacts, $companyOf, $contactOf, $answers, $actor, $letters): array {
             $company = $companies->get((string) $companyOf($r));
             $contact = $contacts->get((string) $contactOf($r));
 
             return $this->reply($r, $textLimit, $company, $contact)
-                + ['answer' => $this->answer($r, $contact, $company, $answers->get($r->id, collect()))]
+                + ['answer' => $this->answer($r, $contact, $company, $answers->get($r->id, collect()), $letters->get($r->message_id))]
                 + ($actor === null ? [] : ['can_act' => $company !== null ? $this->gate->canAccess($actor, $company) : $this->gate->actorSeesAll($actor)]);
         })->values()->all();
     }
@@ -82,7 +82,7 @@ final class InboxPresenter
      * @param  Collection<int, Message>  $letters  the reply's letters, newest first
      * @return array{state: ?string, letter: ?array<string, mixed>, refusal: ?string}
      */
-    private function answer(Reply $r, ?Contact $contact, ?Company $company, Collection $letters): array
+    private function answer(Reply $r, ?Contact $contact, ?Company $company, Collection $letters, ?Message $anchor = null): array
     {
         $live = $letters->first(fn (Message $m): bool => ! in_array($m->status, Message::RELEASED, true));
         $last = $live ?? $letters->first(fn (Message $m): bool => $m->status === Message::FAILED);
@@ -106,6 +106,9 @@ final class InboxPresenter
             'state' => $state,
             'refusal' => $refusal,
             'letter' => $last === null ? null : $this->answerLetter($last, $contact),
+            // For a letter written by hand: the threaded subject the server would use.
+            'suggested_subject' => $live === null && $refusal === null ? ReplyLetterRules::subject(null, $r, $anchor) : null,
+            'to_email' => $contact?->email,
         ];
     }
 

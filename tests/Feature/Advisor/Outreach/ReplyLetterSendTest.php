@@ -347,4 +347,64 @@ class ReplyLetterSendTest extends OutreachTestCase
         $this->assertSame(Message::DRAFT, $pending->fresh()->status, 'a reply never cancels a pending answer');
         $this->assertSame(Stage::REPLIED, $this->companyOf($reply)->stage);
     }
+
+    // ── A letter written by hand in «Жавоблар» (owner request 2026-10-17) ────────────────────────────────────
+
+    private function write(Reply $reply, array $payload, ?User $as = null): TestResponse
+    {
+        return $this->actingAs($as ?? $this->approver, 'sanctum')->postJson(self::BASE.'/replies/'.$reply->id.'/answer/write', $payload);
+    }
+
+    public function test_a_person_writes_the_answer_by_hand_saves_it_then_replaces_it(): void
+    {
+        $reply = $this->repliedLead($this->tuman());
+        $this->actingAs($this->approver, 'sanctum')->getJson(self::BASE.'/replies/'.$reply->id)->assertOk()
+            ->assertJsonPath('reply.answer.state', 'needed')
+            ->assertJsonPath('reply.answer.suggested_subject', 'Re: '.self::FIRST_SUBJECT);
+
+        $this->write($reply, ['body' => "Dear Jane,\n\nThank you. Here is our meeting link: https://meet.example/abc\n\nKind regards,"])
+            ->assertOk()->assertJsonPath('reply.answer.state', 'draft')->assertJsonPath('outcome', null);
+        $letter = $this->answerOf($reply);
+        $this->assertSame('person', $letter->drafted_by);
+        $this->assertSame('Re: '.self::FIRST_SUBJECT, $letter->subject, 'threaded subject when none is given');
+        $this->assertTrue(AuditEntry::query()->where('action', 'reply_letter.drafted')->where('entity_id', $letter->id)->where('actor', 'user')->exists());
+
+        $this->write($reply, ['subject' => 'RE: re: '.self::FIRST_SUBJECT, 'body' => self::ANSWER])->assertOk();
+        $this->assertSame(1, Message::query()->where('reply_id', $reply->id)->count(), 'replaced in place');
+        $this->assertSame(self::ANSWER, $this->answerOf($reply)->body);
+        $this->assertSame('Re: '.self::FIRST_SUBJECT, $this->answerOf($reply)->subject);
+        $this->assertCount(0, $this->outbox());
+    }
+
+    public function test_a_hand_written_answer_is_saved_and_sent_in_one_step(): void
+    {
+        $reply = $this->repliedLead($this->tuman());
+
+        $this->write($reply, ['body' => self::ANSWER, 'send' => true])->assertOk()
+            ->assertJsonPath('outcome.status', 'sent')->assertJsonPath('reply.answer.state', 'sent');
+
+        $this->assertCount(1, $this->outbox());
+        $letter = $this->answerOf($reply);
+        $this->assertSame(Message::SENT, $letter->status);
+        $this->assertSame($this->approver->id, $letter->approved_by_user_id);
+        // A second click finds the answer sent: nothing goes twice.
+        $this->write($reply, ['body' => self::ANSWER, 'send' => true])->assertStatus(422)->assertJsonPath('reason', 'not_draftable');
+        $this->assertCount(1, $this->outbox());
+    }
+
+    public function test_writing_by_hand_needs_an_approver_and_the_rules_still_apply(): void
+    {
+        $owner = $this->tuman();
+        $own = $this->repliedLead($owner);
+        $foreign = $this->repliedLead($this->viloyat());
+
+        $this->write($own, ['body' => self::ANSWER], $owner)->assertForbidden();             // no outreach.approve
+        $this->write($foreign, ['body' => self::ANSWER], $owner)->assertForbidden();         // read-only observer
+        $this->write($own, ['body' => self::ANSWER."\nUmid Testov"])->assertStatus(422)->assertJsonPath('reason', 'invalid_input');
+        $this->write($own, ['body' => "Dear {name},\n\nThanks for your note, we would like to talk.\n\nKind regards,"])->assertStatus(422);
+        $declined = $this->repliedLead($owner, reply: ['classification' => 'declined']);
+        $this->write($declined, ['body' => self::ANSWER])->assertStatus(422)->assertJsonPath('reason', 'not_draftable');
+
+        $this->assertSame(0, Message::query()->whereIn('reply_id', [$own->id, $foreign->id, $declined->id])->count());
+    }
 }

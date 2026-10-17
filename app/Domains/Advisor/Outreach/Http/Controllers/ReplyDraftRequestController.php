@@ -37,16 +37,24 @@ class ReplyDraftRequestController extends OutreachController
     public function show(Request $request): JsonResponse
     {
         $actor = $this->authorizeTo($request, OutreachGate::APPROVE);
+        $f = $request->validate(['reply_id' => ['nullable', 'uuid']]);
 
-        return $this->payload($actor, $this->requests->current(Carbon::now()));
+        return $this->payload($actor, $this->requests->current(Carbon::now()), $f['reply_id'] ?? null);
     }
 
+    /** `reply_id` (optional): ask Claude for this one reply only («AI билан ёзиш»); it must be a reply the user may act on. */
     public function store(Request $request): JsonResponse
     {
         $actor = $this->actor($request);
-        $result = $this->requests->ask($actor, Carbon::now());
+        $f = $request->validate(['reply_id' => ['nullable', 'uuid']]);
+        $replyId = $f['reply_id'] ?? null;
+        if ($replyId !== null) {
+            $this->gate->require($actor, OutreachGate::APPROVE);
+            $this->replies->find($actor, $replyId, forWrite: true);   // not_found for a reply of someone else's lead
+        }
+        $result = $this->requests->ask($actor, Carbon::now(), $replyId);
 
-        return $this->payload($actor, $result['request']);
+        return $this->payload($actor, $result['request'], $replyId);
     }
 
     public function poll(McpSession $session): JsonResponse
@@ -60,6 +68,8 @@ class ReplyDraftRequestController extends OutreachController
             'pending' => $pending,
             'id' => $pending ? $current['id'] : null,
             'status' => $current['status'] ?? null,
+            // null = every reply that needs an answer; else draft only these
+            'reply_ids' => $pending ? ($current['reply_ids'] ?? null) : null,
             'needs_answer_count' => $pending ? $this->needsAnswer($actor) : null,
         ]);
     }
@@ -79,9 +89,10 @@ class ReplyDraftRequestController extends OutreachController
     }
 
     /** @param  array<string, mixed>|null  $current */
-    private function payload(Actor $actor, ?array $current): JsonResponse
+    private function payload(Actor $actor, ?array $current, ?string $replyId = null): JsonResponse
     {
-        return response()->json(['request' => $current, 'needs_answer' => $this->needsAnswer($actor)]);
+        return response()->json(['request' => $current, 'needs_answer' => $this->needsAnswer($actor)]
+            + ($replyId === null ? [] : ['reply_status' => $this->requests->replyStatus($replyId, Carbon::now())]));
     }
 
     private function needsAnswer(Actor $actor): int

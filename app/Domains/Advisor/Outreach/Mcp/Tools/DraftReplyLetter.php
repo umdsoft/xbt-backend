@@ -18,7 +18,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 
 #[Name('draft_reply_letter')]
 #[Description(<<<'TXT'
-Draft (or replace) the personal answer to one incoming reply. It is stored as a DRAFT only: a person reviews and edits it in the web UI («Жавоблар») and approves it there; only then is it sent, in the same email thread (Subject "Re: ...", threading headers set by the server). Calling again for the same reply replaces the draft; an answer already approved or sent cannot be replaced.
+Draft (or replace) the personal answer to one incoming reply. It is stored as a DRAFT only: a person reviews and edits it in the web UI («Жавоблар») and approves it there; only then is it sent, in the same email thread (Subject "Re: ...", threading headers set by the server). Calling again for the same reply replaces YOUR draft; a draft a person wrote by hand is never replaced (check person_draft), nor an answer already approved or sent. To work on specific replies (a person's request with reply_ids), read them with list_replies(ids=[...]).
 Find replies to answer with list_replies(needs_answer=true) and read the whole conversation with get_thread first.
 Writing rules (the server refuses violations):
 - Answer the person's actual message: their questions, the call times they proposed, what they asked for.
