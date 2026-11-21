@@ -33,7 +33,16 @@ final class SendDispatcher
 
     private const PROVIDER_RECHECK_HOURS = 3;
 
-    private const SMTP_BREAKER_COOLDOWN_MINUTES = 30;
+    /**
+     * Breakers that close themselves after this many minutes, by reason. Others
+     * (a bad lead list) wait for a person.
+     */
+    private const SELF_CLOSING_BREAKERS = [
+        LetterSender::SMTP_BREAKER_REASON => 30,
+        // Refusing gateways are held 24 h each (ProviderHolds), so after a cool-down the
+        // rest are mailed again; a new refusal opens it again (owner, 2026-11-21).
+        'receivers_refuse_our_server' => 180,
+    ];
 
     /** At most this many waiting reply letters per tick (they are few: one per answered reply). */
     private const REPLY_LETTERS_PER_TICK = 20;
@@ -55,7 +64,7 @@ final class SendDispatcher
     {
         $counts = [];
 
-        $this->retrySmtpBreaker($now);
+        $this->retrySelfClosingBreaker($now);
         if (! $this->enabled() || $this->control->stopReason() !== null) {
             return $counts;
         }
@@ -109,18 +118,19 @@ final class SendDispatcher
     }
 
     /**
-     * Our own SMTP failing (network, Mailcow restart) is usually temporary:
-     * after a cool-down the breaker closes itself and the next failures, if
-     * any, open it again. Breakers for bad lists or blocked IPs stay closed
-     * until a person looks.
+     * Our own SMTP failing (network, Mailcow restart) or a few security
+     * gateways refusing our IP is usually temporary: after a cool-down the
+     * breaker closes itself and the next failures, if any, open it again.
+     * A breaker for a bad lead list stays closed until a person looks.
      */
-    private function retrySmtpBreaker(Carbon $now): void
+    private function retrySelfClosingBreaker(Carbon $now): void
     {
         $breaker = $this->control->get(SendControl::BREAKER);
-        if ($breaker === null || ($breaker['reason'] ?? null) !== LetterSender::SMTP_BREAKER_REASON) {
+        $cooldown = self::SELF_CLOSING_BREAKERS[$breaker['reason'] ?? ''] ?? null;
+        if ($breaker === null || $cooldown === null) {
             return;
         }
-        if (Carbon::parse((string) $breaker['at'])->addMinutes(self::SMTP_BREAKER_COOLDOWN_MINUTES)->lessThanOrEqualTo($now)) {
+        if (Carbon::parse((string) $breaker['at'])->addMinutes($cooldown)->lessThanOrEqualTo($now)) {
             $this->control->clear(Actor::system(), SendControl::BREAKER);
         }
     }

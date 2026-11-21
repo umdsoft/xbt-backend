@@ -151,6 +151,20 @@ class SendDispatchTest extends OutreachTestCase
         $this->assertNull(app(SendControl::class)->stopReason());
     }
 
+    public function test_policy_block_breaker_retries_by_itself_after_three_hours(): void
+    {
+        // Several security gateways refused our IP; they are held 24 h each, so everyone else
+        // is mailed again after a cool-down instead of waiting days for a person (owner, 2026-11-21).
+        $this->sender();
+        $this->approved();
+        app(SendControl::class)->stop(Actor::system(), SendControl::BREAKER, 'receivers_refuse_our_server');
+
+        $this->assertSame([], $this->tick($this->now->copy()->addHours(2)), 'still cooling down');
+        $this->assertEquals(['sent' => 1], $this->tick($this->now->copy()->addHours(3)->addMinute()));
+        $this->assertNull(app(SendControl::class)->stopReason());
+        $this->assertNull(app(SendControl::class)->get(SendControl::BREAKER_RESET), 'a system reset is not a person looking');
+    }
+
     public function test_a_bounce_rate_breaker_waits_for_a_person(): void
     {
         $this->sender();
