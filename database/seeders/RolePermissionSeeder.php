@@ -25,6 +25,9 @@ class RolePermissionSeeder extends Seeder
 {
     private const GUARD = 'web';
 
+    /** Faqat `guvohnoma-beruvchi` (+ viloyat-admin) uchun. */
+    private const GUVOHNOMA_MANAGE = ['guvohnoma.issue', 'guvohnoma.print', 'guvohnoma.revoke', 'guvohnoma.settings'];
+
     public function run(): void
     {
         app()[PermissionRegistrar::class]->forgetCachedPermissions();
@@ -158,8 +161,11 @@ class RolePermissionSeeder extends Seeder
             'user.view', 'user.create', 'user.update',
             'audit.view',
             'dashboard.view',
-            'guvohnoma.view', 'guvohnoma.issue', 'guvohnoma.print', 'guvohnoma.revoke', 'guvohnoma.settings',
+            'guvohnoma.view',
         ]);
+
+        // v1.3: berish/chop/bekor/sozlama faqat `guvohnoma-beruvchi` da.
+        $tumanAdmin->revokePermissionTo(self::GUVOHNOMA_MANAGE);
 
         // 4. HOKIM MASLAHATCHISI — kuzatuv darajasida
         $hokimMaslahatchisi = Role::findOrCreate('hokim-maslahatchisi', self::GUARD);
@@ -222,8 +228,15 @@ class RolePermissionSeeder extends Seeder
         $kadrlar->givePermissionTo([
             'kadrlar.view', 'kadrlar.create', 'kadrlar.update', 'kadrlar.delete', 'kadrlar.export',
             'dashboard.view',
-            'guvohnoma.view', 'guvohnoma.issue', 'guvohnoma.print', 'guvohnoma.revoke', 'guvohnoma.settings',
+            'guvohnoma.view',
         ]);
+
+        $kadrlar->revokePermissionTo(self::GUVOHNOMA_MANAGE);
+
+        // 9a. GUVOHNOMA BERUVCHI (v1.3) — GLOBAL: butun viloyat bo'yicha xizmat guvohnomasi beradi.
+        // Xodim ma'lumotini TAHRIRLAY olmaydi (kadrlar.create/update/delete/export YO'Q).
+        $issuer = Role::findOrCreate('guvohnoma-beruvchi', self::GUARD);
+        $issuer->givePermissionTo(['kadrlar.view', 'guvohnoma.view', ...self::GUVOHNOMA_MANAGE]);
 
         // 10. TUMAN MUTAXASSISI — yangi rol (yoshlar yetakchilari uchun masalan)
         $tumanMutaxassis = Role::findOrCreate('tuman-mutaxassis', self::GUARD);

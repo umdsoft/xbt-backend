@@ -26,7 +26,7 @@ class ListIdCardsRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'status' => ['bail', 'nullable', 'string', Rule::in(['active', 'expired', 'revoked', 'lost'])],
+            'status' => ['bail', 'nullable', 'string', Rule::in(['active', 'expiring', 'expired', 'revoked', 'lost'])],
             'search' => ['bail', 'nullable', 'string', 'max:100'],
             'department_id' => ['bail', 'nullable', 'uuid'],
             'ids' => ['bail', 'nullable', 'array', 'max:100'],

@@ -30,7 +30,7 @@ class IdCardController extends HrController
     public function employeeCards(Employee $employee): JsonResponse
     {
         $cards = IdCard::query()
-            ->with(['employee', 'setting'])
+            ->with(['employee', 'setting', 'hokimlik'])
             ->where('employee_id', $employee->id)
             ->orderByDesc('created_at')
             ->orderByDesc('id')
@@ -72,7 +72,7 @@ class IdCardController extends HrController
         $filters = $request->validated();
         $perPage = max(1, min((int) ($filters['per_page'] ?? self::DEFAULT_PER_PAGE), self::MAX_PER_PAGE));
 
-        $query = IdCard::query()->with(['employee', 'setting'])
+        $query = IdCard::query()->with(['employee', 'setting', 'hokimlik'])
             ->when($filters['ids'] ?? null, fn (Builder $q, array $ids) => $q->whereIn('id', $ids))
             ->when($filters['status'] ?? null, fn (Builder $q, string $s) => $q->effectiveStatus($s))
             ->when($filters['department_id'] ?? null, fn (Builder $q, string $id) => $q->whereHas(

@@ -20,6 +20,7 @@ use App\Domains\Ayollar\Console\Commands\MakeAyollarUserCommand;
 use App\Domains\Ayollar\Console\Commands\PurgeAyollarDataCommand;
 use App\Domains\Ayollar\Console\Commands\RecalculateBalancesCommand;
 use App\Domains\Ayollar\Console\Commands\SeedAyollarDemoCommand;
+use App\Domains\Hr\Console\Commands\IdCardIssuerCommand;
 use App\Domains\Mahalla\Console\Commands\AddMahallaAliasCommand;
 use App\Domains\Mahalla\Console\Commands\CyrillicizeMahallaNamesCommand;
 use App\Domains\Mahalla\Console\Commands\ImportMahallaIndicatorsCommand;
@@ -50,6 +51,8 @@ Artisan::command('inspire', function () {
 // (`Illuminate\Support\Facades\Artisan`) `Kernel` kontraktiga bog'lanadi, u
 // `starting()` metodiga ega emas (u faqat konsol `Application` sinfida bor).
 ConsoleApplication::starting(function ($artisan) {
+    // HR: guvohnoma beruvchi hisobi.
+    $artisan->resolve(IdCardIssuerCommand::class);
     $artisan->resolve(MakeViewerCommand::class);
     $artisan->resolve(CyrillicizeMahallaNamesCommand::class);
     $artisan->resolve(ImportNonResidentialCommand::class);

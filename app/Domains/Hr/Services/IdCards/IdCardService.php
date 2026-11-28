@@ -22,11 +22,13 @@ class IdCardService
 {
     public const REISSUE_REASON = 'Қайта берилди';
 
+    public const RENEW_REASON = 'Муддати тугади — янгиланди';
+
     public const ARCHIVE_REASON = 'Ходим архивланди';
 
-    public function issue(Employee $employee, ?int $validityYears, HrProfile $actor): IdCard
+    public function issue(Employee $employee, ?int $validityYears, HrProfile $actor, string $reissueReason = self::REISSUE_REASON): IdCard
     {
-        return DB::connection('hr')->transaction(function () use ($employee, $validityYears, $actor): IdCard {
+        return DB::connection('hr')->transaction(function () use ($employee, $validityYears, $actor, $reissueReason): IdCard {
             // Bir vaqtda ikki marta berishni ketma-ketlashtirish (partial unique index ham himoya qiladi).
             $locked = Employee::withTrashed()->whereKey($employee->getKey())->lockForUpdate()->firstOrFail();
 
@@ -51,7 +53,7 @@ class IdCardService
                 $previous->update([
                     'status' => IdCard::STATUS_REVOKED,
                     'revoked_at' => now(),
-                    'revoke_reason' => self::REISSUE_REASON,
+                    'revoke_reason' => $reissueReason,
                 ]);
             }
 
@@ -90,6 +92,123 @@ class IdCardService
 
             return $card;
         });
+    }
+
+    /**
+     * Muddati tugagan / tugayotgan kartalarni yangilaydi (yangi karta + eskisi `revoked`).
+     * Har karta ALOHIDA hr tranzaksiyasida — biri xato bo'lsa qolganlari to'xtamaydi.
+     *
+     * @param  array<int, string>  $cardIds
+     * @return array{renewed: array<int, IdCard>, skipped: array<int, array{card_id: string, reason: string}>}
+     */
+    public function renewMany(array $cardIds, HrProfile $actor): array
+    {
+        $renewed = [];
+        $skipped = [];
+
+        foreach ($cardIds as $cardId) {
+            try {
+                $result = DB::connection('hr')->transaction(fn () => $this->renewOne($cardId, $actor));
+            } catch (ValidationException $e) {
+                $result = $this->firstMessage($e);
+            } catch (\Throwable $e) {
+                report($e);
+                $result = 'Кутилмаган хато.';
+            }
+
+            if ($result instanceof IdCard) {
+                $renewed[] = $result;
+            } else {
+                $skipped[] = ['card_id' => $cardId, 'reason' => $result];
+            }
+        }
+
+        return ['renewed' => $renewed, 'skipped' => $skipped];
+    }
+
+    /**
+     * Rasmi bor va faol kartasi yo'q xodimlarga karta beradi.
+     *
+     * @param  array<int, string>  $employeeIds
+     * @return array{issued: array<int, IdCard>, skipped: array<int, array{employee_id: string, reason: string}>}
+     */
+    public function issueBatch(array $employeeIds, ?int $validityYears, HrProfile $actor): array
+    {
+        $issued = [];
+        $skipped = [];
+
+        foreach ($employeeIds as $employeeId) {
+            try {
+                $result = DB::connection('hr')->transaction(fn () => $this->issueOne($employeeId, $validityYears, $actor));
+            } catch (ValidationException $e) {
+                $result = $this->firstMessage($e);
+            } catch (\Throwable $e) {
+                report($e);
+                $result = 'Кутилмаган хато.';
+            }
+
+            if ($result instanceof IdCard) {
+                $issued[] = $result;
+            } else {
+                $skipped[] = ['employee_id' => $employeeId, 'reason' => $result];
+            }
+        }
+
+        return ['issued' => $issued, 'skipped' => $skipped];
+    }
+
+    /** @return IdCard|string yangi karta yoki o'tkazib yuborish sababi */
+    private function renewOne(string $cardId, HrProfile $actor): IdCard|string
+    {
+        $card = IdCard::query()->whereKey($cardId)->lockForUpdate()->first();
+        if ($card === null) {
+            return 'Гувоҳнома топилмади.';
+        }
+
+        $employee = Employee::withTrashed()->whereKey($card->employee_id)->first();
+        if ($employee === null || $employee->trashed()) {
+            return 'Ходим архивда.';
+        }
+
+        if ($card->status !== IdCard::STATUS_ACTIVE) {
+            return 'Гувоҳнома бекор қилинган.';
+        }
+
+        if ($card->effectiveStatus() === IdCard::STATUS_ACTIVE && ! $card->isExpiringSoon()) {
+            return 'Муддати тугашига ҳали кўп вақт бор.';
+        }
+
+        return $this->issue($employee, null, $actor, self::RENEW_REASON);
+    }
+
+    /** @return IdCard|string */
+    private function issueOne(string $employeeId, ?int $validityYears, HrProfile $actor): IdCard|string
+    {
+        $employee = Employee::query()->whereKey($employeeId)->lockForUpdate()->first();
+        if ($employee === null) {
+            return 'Ходим топилмади ёки архивда.';
+        }
+
+        $hasActive = IdCard::query()
+            ->where('employee_id', $employee->id)
+            ->effectiveStatus(IdCard::STATUS_ACTIVE)
+            ->exists();
+        if ($hasActive) {
+            return 'Ходимда амалдаги гувоҳнома бор.';
+        }
+
+        return $this->issue($employee, $validityYears, $actor);
+    }
+
+    private function firstMessage(ValidationException $e): string
+    {
+        foreach ($e->errors() as $messages) {
+            if ($messages !== []) {
+                return (string) $messages[0];
+            }
+        }
+
+        return 'Текширув хатоси.';
     }
 
     public function revoke(IdCard $card, string $status, string $reason, HrProfile $actor): IdCard

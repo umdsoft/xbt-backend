@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace App\Domains\Hr\Http\Middleware;
 
+use App\Domains\Hr\Support\Authorization\RoleHierarchy;
 use App\Domains\Hr\Support\HrAccess;
 use App\Domains\Hr\Support\Tenant\TenantContext;
 use Closure;
@@ -15,7 +16,7 @@ use Symfony\Component\HttpFoundation\Response;
  *
  * Logika (xbt EnsureTenantAccess bilan bir xil):
  *  - Markaziy foydalanuvchidan HR profil aniqlanadi.
- *  - Super-admin / viloyat-admin — global rejim (barcha tenantlar);
+ *  - Super-admin / viloyat-admin / guvohnoma-beruvchi — global rejim (barcha tenantlar);
  *    ?tenant=UUID orqali bitta tenantga o'tishi mumkin.
  *  - Boshqa rollar — faqat o'z hokimligi.
  *
@@ -42,7 +43,7 @@ class EnsureHrContext
             abort(403, 'HR профили топилмади.');
         }
 
-        $isCrossTenantAdmin = $actor->hasRole('super-admin') || $actor->hasRole('viloyat-admin');
+        $isCrossTenantAdmin = RoleHierarchy::isGlobal($actor);
 
         if ($isCrossTenantAdmin) {
             $requestedTenant = $request->query('tenant');

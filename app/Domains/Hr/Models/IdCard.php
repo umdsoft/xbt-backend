@@ -33,6 +33,9 @@ class IdCard extends Model
 
     public const EFFECTIVE_EXPIRED = 'expired';
 
+    /** Filtr qiymati (saqlanmaydi): active va muddati `expiry_warning_days` ichida tugaydi. */
+    public const FILTER_EXPIRING = 'expiring';
+
     protected $connection = 'hr';
 
     protected $table = 'employee_id_cards';
@@ -73,12 +76,38 @@ class IdCard extends Model
         return $this->status;
     }
 
-    /** Filtr: active|expired|revoked|lost (effective_status bo'yicha). */
+    public static function warningDays(): int
+    {
+        return max(0, (int) config('hr.id_card.expiry_warning_days', 30));
+    }
+
+    /** Muddat tugashigacha qolgan kun (active/expired uchun; manfiy = o'tgan), boshqasida null. */
+    public function daysLeft(): ?int
+    {
+        if (! in_array($this->effectiveStatus(), [self::STATUS_ACTIVE, self::EFFECTIVE_EXPIRED], true)) {
+            return null;
+        }
+
+        return (int) today()->diffInDays($this->expires_at->copy()->startOfDay(), false);
+    }
+
+    /** Active va muddati tugashiga ogohlantirish kunlari qolgan. */
+    public function isExpiringSoon(): bool
+    {
+        $left = $this->daysLeft();
+
+        return $this->effectiveStatus() === self::STATUS_ACTIVE && $left !== null && $left <= self::warningDays();
+    }
+
+    /** Filtr: active|expired|expiring|revoked|lost (effective_status bo'yicha). */
     public function scopeEffectiveStatus(Builder $query, string $status): Builder
     {
         return match ($status) {
             self::STATUS_ACTIVE => $query->where('status', self::STATUS_ACTIVE)->whereDate('expires_at', '>=', today()),
             self::EFFECTIVE_EXPIRED => $query->where('status', self::STATUS_ACTIVE)->whereDate('expires_at', '<', today()),
+            self::FILTER_EXPIRING => $query->where('status', self::STATUS_ACTIVE)
+                ->whereDate('expires_at', '>=', today())
+                ->whereDate('expires_at', '<=', today()->addDays(self::warningDays())),
             default => $query->where('status', $status),
         };
     }

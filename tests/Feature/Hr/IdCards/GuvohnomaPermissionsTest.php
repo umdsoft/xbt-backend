@@ -20,8 +20,10 @@ class GuvohnomaPermissionsTest extends TestCase
     {
         return [
             'viloyat-admin' => ['viloyat-admin', self::ALL],
-            'tuman-admin' => ['tuman-admin', self::ALL],
-            'kadrlar-xodimi' => ['kadrlar-xodimi', self::ALL],
+            // v1.3: berish/chop/bekor/sozlama faqat guvohnoma-beruvchi (+ viloyat-admin) da.
+            'tuman-admin' => ['tuman-admin', ['guvohnoma.view']],
+            'kadrlar-xodimi' => ['kadrlar-xodimi', ['guvohnoma.view']],
+            'guvohnoma-beruvchi' => ['guvohnoma-beruvchi', self::ALL],
             'hokim-maslahatchisi' => ['hokim-maslahatchisi', ['guvohnoma.view']],
             'hokim-orinbosari' => ['hokim-orinbosari', ['guvohnoma.view']],
             'axborot-tahlil' => ['axborot-tahlil', ['guvohnoma.view']],

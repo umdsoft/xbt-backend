@@ -26,6 +26,7 @@ final class RoleHierarchy
     public const RANK = [
         'super-admin' => 100,
         'viloyat-admin' => 90,
+        'guvohnoma-beruvchi' => 80, // global rol — tuman-admin (70) uni tayinlay olmaydi
         'tuman-admin' => 70,
         'hokim-orinbosari' => 50,
         'kotibyat-mudiri' => 45,
@@ -38,6 +39,20 @@ final class RoleHierarchy
         'tashkilot-admin' => 15,
         'tashkilot-xodimi' => 10,
     ];
+
+    /**
+     * Global rollar: tenant tanlamasdan barcha hokimliklarni ko'radi (`?tenant=` bilan toraytiriladi).
+     * Amallar baribir rol ruxsatlari bilan cheklanadi.
+     *
+     * @var array<int, string>
+     */
+    public const GLOBAL_ROLES = ['super-admin', 'viloyat-admin', 'guvohnoma-beruvchi'];
+
+    /** Foydalanuvchi global (cross-tenant) rolga egami? */
+    public static function isGlobal(HrProfile $user): bool
+    {
+        return $user->hasAnyRole(self::GLOBAL_ROLES);
+    }
 
     /** Bitta rol nomining darajasi (noma'lum rol → 0). */
     public static function rankOf(string $role): int

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domains\Hr\Policies\Concerns;
 
 use App\Domains\Hr\Models\HrProfile;
+use App\Domains\Hr\Support\Authorization\RoleHierarchy;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -19,7 +20,7 @@ trait ChecksTenantAccess
      */
     protected function sameTenant(HrProfile $user, Model $model): bool
     {
-        if ($user->hasRole('super-admin') || $user->hasRole('viloyat-admin')) {
+        if (RoleHierarchy::isGlobal($user)) {
             return true;
         }
 
@@ -32,6 +33,6 @@ trait ChecksTenantAccess
 
     protected function isCrossTenantAdmin(HrProfile $user): bool
     {
-        return $user->hasRole('super-admin') || $user->hasRole('viloyat-admin');
+        return RoleHierarchy::isGlobal($user);
     }
 }

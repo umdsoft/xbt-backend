@@ -20,7 +20,7 @@ class TenantController extends HrController
     public function switch(Request $request): JsonResponse
     {
         abort_unless(
-            $this->actor()->hasRole('super-admin') || $this->actor()->hasRole('viloyat-admin'),
+            RoleHierarchy::isGlobal($this->actor()),
             403,
         );
 

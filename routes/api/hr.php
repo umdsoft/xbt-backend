@@ -16,6 +16,7 @@ use App\Domains\Hr\Http\Controllers\Api\EmployeeController;
 use App\Domains\Hr\Http\Controllers\Api\ExportController;
 use App\Domains\Hr\Http\Controllers\Api\HokimYordamchisiController;
 use App\Domains\Hr\Http\Controllers\Api\IdCards\IdCardController;
+use App\Domains\Hr\Http\Controllers\Api\IdCards\IdCardIssuerController;
 use App\Domains\Hr\Http\Controllers\Api\IdCards\IdCardSettingsController;
 use App\Domains\Hr\Http\Controllers\Api\IdCards\IdCardVerifyController;
 use App\Domains\Hr\Http\Controllers\Api\ItemDocumentController;
@@ -228,6 +229,8 @@ Route::middleware(['auth:sanctum', 'system.access:xbt', 'hr.context'])
     ->group(function () {
         Route::middleware('hr.can:guvohnoma.view')->group(function () {
             Route::get('employees/{employee}/id-cards', [IdCardController::class, 'employeeCards'])->withTrashed()->name('employees.id-cards.index');
+            // Statik yo'llar `{card}` yo'llaridan OLDIN.
+            Route::get('id-cards/stats', [IdCardIssuerController::class, 'stats'])->name('id-cards.stats');
             Route::get('id-cards', [IdCardController::class, 'index'])->name('id-cards.index');
             Route::get('id-cards/{card}/logo', [IdCardController::class, 'logo'])->name('id-cards.logo');
             Route::get('id-cards/{card}/signature', [IdCardController::class, 'signature'])->name('id-cards.signature');
@@ -237,6 +240,11 @@ Route::middleware(['auth:sanctum', 'system.access:xbt', 'hr.context'])
             Route::get('id-card-settings/logo', [IdCardSettingsController::class, 'logo'])->name('id-card-settings.logo');
             Route::get('id-card-settings/signature', [IdCardSettingsController::class, 'signature'])->name('id-card-settings.signature');
             Route::get('id-card-settings/seal', [IdCardSettingsController::class, 'seal'])->name('id-card-settings.seal');
+        });
+        Route::middleware('hr.can:guvohnoma.issue')->group(function () {
+            Route::get('id-cards/candidates', [IdCardIssuerController::class, 'candidates'])->name('id-cards.candidates');
+            Route::post('id-cards/renew', [IdCardIssuerController::class, 'renew'])->name('id-cards.renew');
+            Route::post('id-cards/issue-batch', [IdCardIssuerController::class, 'issueBatch'])->name('id-cards.issue-batch');
         });
         Route::post('employees/{employee}/id-cards', [IdCardController::class, 'issue'])
             ->withTrashed()->middleware('hr.can:guvohnoma.issue')->name('employees.id-cards.store');

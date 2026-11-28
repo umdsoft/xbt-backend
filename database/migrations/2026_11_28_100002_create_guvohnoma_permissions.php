@@ -27,8 +27,8 @@ return new class extends Migration
 
         return [
             'viloyat-admin' => $all,
-            'tuman-admin' => $all,
-            'kadrlar-xodimi' => $all,
+            'tuman-admin' => self::VIEW, // v1.3: berish/chop/bekor/sozlama faqat guvohnoma-beruvchi
+            'kadrlar-xodimi' => self::VIEW,
             'hokim-maslahatchisi' => self::VIEW,
             'hokim-orinbosari' => self::VIEW,
             'axborot-tahlil' => self::VIEW,
