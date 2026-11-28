@@ -88,11 +88,11 @@ class ValidationRulesService
             'birth_date' => ['required', 'date', 'before:-16 years'],
             // Туғилган жойи — тўлиқ, қисқартиришсиз (миграция изоҳига мувофиқ)
             'birth_place' => ['nullable', 'string', 'max:255', new NoAbbreviationValidator],
-            'birth_region_id' => ['required', 'string', 'exists:regions,id'],
+            'birth_region_id' => ['bail', 'required', 'string', 'exists:regions,id'],
             // Туман танланган вилоятга тегишли бўлиши шарт (иерархия бузилмаслиги учун).
-            'birth_district_id' => ['required', 'string', 'exists:districts,id', function (string $attribute, mixed $value, Closure $fail): void {
+            'birth_district_id' => ['bail', 'required', 'string', 'exists:districts,id', function (string $attribute, mixed $value, Closure $fail): void {
                 $regionId = request()->input('birth_region_id');
-                if ($regionId !== null && ! District::where('id', $value)->where('region_id', $regionId)->exists()) {
+                if (is_string($regionId) && ! District::where('id', $value)->where('region_id', $regionId)->exists()) {
                     $fail('Танланган туман танланган вилоятга тегишли эмас.');
                 }
             }],
@@ -113,13 +113,13 @@ class ValidationRulesService
             'passport_number' => ['nullable', 'digits:7'],
 
             // Хизмат
-            'department_id' => ['nullable', 'string', function (string $attribute, mixed $value, Closure $fail) use ($excludeId): void {
+            'department_id' => ['bail', 'nullable', 'uuid', function (string $attribute, mixed $value, Closure $fail) use ($excludeId): void {
                 $error = app(EmployeeTenantService::class)->departmentError((string) $value, $excludeId);
                 if ($error !== null) {
                     $fail($error);
                 }
             }],
-            'position_id' => ['nullable', 'string', function (string $attribute, mixed $value, Closure $fail) use ($excludeId): void {
+            'position_id' => ['bail', 'nullable', 'uuid', function (string $attribute, mixed $value, Closure $fail) use ($excludeId): void {
                 $departmentId = request()->input('department_id');
                 $error = app(EmployeeTenantService::class)->positionError(
                     (string) $value,

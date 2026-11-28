@@ -8,6 +8,7 @@ use App\Domains\Hr\Models\Department;
 use App\Domains\Hr\Models\Employee;
 use App\Domains\Hr\Models\Position;
 use App\Domains\Hr\Support\Tenant\TenantContext;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -27,6 +28,8 @@ class EmployeeTenantService
      */
     public function resolveForCreate(?string $departmentId): string
     {
+        $this->assertTenantResolvable();
+
         $tenantId = $this->context->id();
         $departmentRoot = $departmentId !== null && $departmentId !== ''
             ? $this->rootIdOfDepartment($departmentId)
@@ -53,6 +56,8 @@ class EmployeeTenantService
      */
     public function allowedTenant(?string $employeeId = null): ?string
     {
+        $this->assertTenantResolvable();
+
         if ($this->context->id() !== null) {
             return $this->context->id();
         }
@@ -104,6 +109,18 @@ class EmployeeTenantService
         }
 
         return null;
+    }
+
+    /**
+     * Fail-closed: глобал бўлмаган фойдаланувчининг tenant'и NULL бўлса — рад этилади.
+     *
+     * @throws AuthorizationException
+     */
+    private function assertTenantResolvable(): void
+    {
+        if ($this->context->id() === null && ! $this->context->isGlobal()) {
+            throw new AuthorizationException('Ҳокимлик аниқланмаган: амал рад этилди.');
+        }
     }
 
     private function rootIdOfDepartment(string $departmentId): ?string

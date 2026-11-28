@@ -43,6 +43,31 @@ class EmployeeCreateTest extends EmployeeApiTestCase
             ->assertJsonValidationErrors('department_id');
     }
 
+    public function test_array_department_id_gets_422_not_500(): void
+    {
+        $this->asAdmin($this->rootA)->postJson($this->url('employees'), $this->payload([
+            'department_id' => ['x'],
+        ]))->assertStatus(422)->assertJsonValidationErrors('department_id');
+    }
+
+    public function test_non_uuid_department_id_gets_422(): void
+    {
+        $this->asAdmin($this->rootA)->postJson($this->url('employees'), $this->payload([
+            'department_id' => 'abc',
+        ]))->assertStatus(422)->assertJsonValidationErrors('department_id');
+    }
+
+    public function test_non_uuid_and_array_position_id_get_422(): void
+    {
+        $this->asAdmin($this->rootA)->postJson($this->url('employees'), $this->payload([
+            'position_id' => 'abc',
+        ]))->assertStatus(422)->assertJsonValidationErrors('position_id');
+
+        $this->asAdmin($this->rootA)->postJson($this->url('employees'), $this->payload([
+            'position_id' => ['x'],
+        ]))->assertStatus(422)->assertJsonValidationErrors('position_id');
+    }
+
     public function test_department_of_other_tenant_is_rejected(): void
     {
         $this->asAdmin($this->rootB)->postJson($this->url('employees'), $this->payload([
