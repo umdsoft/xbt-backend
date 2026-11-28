@@ -32,8 +32,13 @@ class IdCardPresenter
             'snap_position' => $card->snap_position,
             'snap_department' => $card->snap_department,
             'snap_organization' => $card->snap_organization,
+            'snap_signer_title' => $card->snap_signer_title,
+            'snap_signer_name' => $card->snap_signer_name,
             'verify_url' => self::verifyUrl($card->verify_token),
             'photo_url' => '/api/hr/employees/'.$card->employee_id.'/photo',
+            'logo_url' => self::hasLogo($card->setting)
+                ? '/api/hr/id-cards/'.$card->id.'/logo'
+                : null,
             'printed_count' => $card->printed_count,
             'last_printed_at' => $card->last_printed_at?->toIso8601String(),
             'created_at' => $card->created_at?->toIso8601String(),
@@ -63,10 +68,15 @@ class IdCardPresenter
             'signer_title' => $settings->signer_title,
             'signer_name' => $settings->signer_name,
             'validity_years' => $settings->validity_years,
-            'logo_url' => $settings->logo_path !== null && $settings->logo_path !== ''
+            'logo_url' => self::hasLogo($settings)
                 ? '/api/hr/id-card-settings/logo'
                 : null,
         ];
+    }
+
+    private static function hasLogo(?IdCardSetting $settings): bool
+    {
+        return $settings !== null && $settings->logo_path !== null && $settings->logo_path !== '';
     }
 
     public static function verifyUrl(string $token): string

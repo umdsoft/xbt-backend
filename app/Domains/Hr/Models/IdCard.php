@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 /**
  * Xizmat guvohnomasi. TENANT = hokimlik_id.
@@ -41,6 +42,7 @@ class IdCard extends Model
         'status', 'revoked_at', 'revoke_reason', 'verify_token',
         'snap_last_name', 'snap_first_name', 'snap_middle_name',
         'snap_position', 'snap_department', 'snap_organization',
+        'snap_signer_title', 'snap_signer_name',
         'issued_by', 'printed_count', 'last_printed_at',
     ];
 
@@ -78,6 +80,12 @@ class IdCard extends Model
     public function employee(): BelongsTo
     {
         return $this->belongsTo(Employee::class)->withTrashed();
+    }
+
+    /** Kartaning O'Z hokimligi sozlamasi (logo uchun). */
+    public function setting(): HasOne
+    {
+        return $this->hasOne(IdCardSetting::class, 'hokimlik_id', 'hokimlik_id');
     }
 
     /** @return HasMany<IdCardEvent, $this> */

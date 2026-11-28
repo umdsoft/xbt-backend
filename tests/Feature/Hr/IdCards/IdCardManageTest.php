@@ -77,14 +77,14 @@ class IdCardManageTest extends IdCardTestCase
         $revokedCard = $this->insertCard($this->employeeWithPhoto(), ['status' => 'revoked', 'revoked_at' => now(), 'revoke_reason' => 'x']);
         $lostCard = $this->insertCard($this->employeeWithPhoto(), ['status' => 'lost', 'revoked_at' => now(), 'revoke_reason' => 'x']);
 
-        $ids = fn (string $status) => collect($this->getJson($this->url('id-cards').'&status='.$status)->assertOk()->json('cards.data'))->pluck('id')->all();
+        $ids = fn (string $status) => collect($this->getJson($this->url('id-cards').'&department_id='.$this->childA->id.'&status='.$status)->assertOk()->json('cards.data'))->pluck('id')->all();
 
         $this->assertSame([$activeCard->id], $ids('active'));
         $this->assertSame([$expiredCard->id], $ids('expired'));
         $this->assertSame([$revokedCard->id], $ids('revoked'));
         $this->assertSame([$lostCard->id], $ids('lost'));
 
-        $all = $this->getJson($this->url('id-cards'))->assertOk();
+        $all = $this->getJson($this->url('id-cards').'&department_id='.$this->childA->id)->assertOk();
         $this->assertSame(4, $all->json('cards.total'));
         $byId = collect($all->json('cards.data'))->keyBy('id');
         $this->assertSame('expired', $byId[$expiredCard->id]['effective_status']);

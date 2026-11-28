@@ -14,6 +14,8 @@ use App\Domains\Hr\Services\IdCards\IdCardPresenter;
 use App\Domains\Hr\Services\IdCards\IdCardService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class IdCardController extends HrController
 {
@@ -69,7 +71,8 @@ class IdCardController extends HrController
         $filters = $request->validated();
         $perPage = max(1, min((int) ($filters['per_page'] ?? self::DEFAULT_PER_PAGE), self::MAX_PER_PAGE));
 
-        $query = IdCard::query()->with('employee')
+        $query = IdCard::query()->with(['employee', 'setting'])
+            ->when($filters['ids'] ?? null, fn (Builder $q, array $ids) => $q->whereIn('id', $ids))
             ->when($filters['status'] ?? null, fn (Builder $q, string $s) => $q->effectiveStatus($s))
             ->when($filters['department_id'] ?? null, fn (Builder $q, string $id) => $q->whereHas(
                 'employee',
@@ -82,6 +85,19 @@ class IdCardController extends HrController
         $page = $query->paginate($perPage)->through(fn (IdCard $c) => IdCardPresenter::listItem($c));
 
         return response()->json(['cards' => $page]);
+    }
+
+    public function logo(IdCard $card): BinaryFileResponse
+    {
+        $path = $card->setting?->logo_path;
+        abort_if($path === null || $path === '', 404);
+        abort_unless(Storage::disk('local')->exists($path), 404);
+
+        return response()->file(Storage::disk('local')->path($path), [
+            'Content-Security-Policy' => "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, max-age=300',
+        ]);
     }
 
     public function events(IdCard $card): JsonResponse

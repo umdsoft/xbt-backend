@@ -14,6 +14,14 @@ class ListIdCardsRequest extends FormRequest
         return true; // hr.can:guvohnoma.view route middleware
     }
 
+    protected function prepareForValidation(): void
+    {
+        $ids = $this->query('ids');
+        if (is_string($ids)) {
+            $this->merge(['ids' => $ids === '' ? [] : explode(',', $ids)]);
+        }
+    }
+
     /** @return array<string, mixed> */
     public function rules(): array
     {
@@ -21,6 +29,8 @@ class ListIdCardsRequest extends FormRequest
             'status' => ['bail', 'nullable', 'string', Rule::in(['active', 'expired', 'revoked', 'lost'])],
             'search' => ['bail', 'nullable', 'string', 'max:100'],
             'department_id' => ['bail', 'nullable', 'uuid'],
+            'ids' => ['bail', 'nullable', 'array', 'max:100'],
+            'ids.*' => ['bail', 'uuid', 'distinct'],
             'per_page' => ['bail', 'nullable', 'integer', 'min:1'],
         ];
     }

@@ -64,6 +64,8 @@ class IdCardService
                     ? Department::query()->whereKey($locked->department_id)->value('name_cyr')
                     : null,
                 'snap_organization' => $settings->resolvedOrganizationTitle(),
+                'snap_signer_title' => $settings->signer_title,
+                'snap_signer_name' => $settings->signer_name,
                 'issued_by' => $actor->getKey(),
                 'printed_count' => 0,
             ]);

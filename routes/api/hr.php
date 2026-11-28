@@ -229,6 +229,7 @@ Route::middleware(['auth:sanctum', 'system.access:xbt', 'hr.context'])
         Route::middleware('hr.can:guvohnoma.view')->group(function () {
             Route::get('employees/{employee}/id-cards', [IdCardController::class, 'employeeCards'])->withTrashed()->name('employees.id-cards.index');
             Route::get('id-cards', [IdCardController::class, 'index'])->name('id-cards.index');
+            Route::get('id-cards/{card}/logo', [IdCardController::class, 'logo'])->name('id-cards.logo');
             Route::get('id-cards/{card}/events', [IdCardController::class, 'events'])->name('id-cards.events');
             Route::get('id-card-settings', [IdCardSettingsController::class, 'show'])->name('id-card-settings.show');
             Route::get('id-card-settings/logo', [IdCardSettingsController::class, 'logo'])->name('id-card-settings.logo');
