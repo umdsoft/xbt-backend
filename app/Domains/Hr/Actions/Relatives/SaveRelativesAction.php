@@ -25,7 +25,7 @@ class SaveRelativesAction
     {
         // delete-then-create — транзаксияда: ўрта йўлда хато бўлса мавжуд
         // ёзувлар йўқолиб қолмаслиги учун (rollback).
-        DB::transaction(function () use ($employee, $items): void {
+        DB::connection('hr')->transaction(function () use ($employee, $items): void {
             $employee->relatives()->delete();
 
             foreach ($items as $item) {

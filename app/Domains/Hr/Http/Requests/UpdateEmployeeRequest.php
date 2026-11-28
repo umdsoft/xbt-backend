@@ -24,6 +24,28 @@ class UpdateEmployeeRequest extends FormRequest
         $route = $this->route('employee');
         $employeeId = $route instanceof Employee ? $route->getKey() : (string) $route;
 
-        return app(ValidationRulesService::class)->employeeRules($employeeId);
+        $service = app(ValidationRulesService::class);
+        $rules = $service->employeeRules($employeeId);
+
+        // Атомар таҳрир: рўйхатлар фақат `*_present=1` флаги билан алмаштирилади
+        // (multipart бўш массив юбора олмайди). Флаг йўқ бўлса — рўйхат тегилмайди.
+        $rules['work_history_present'] = ['nullable', 'boolean'];
+        $rules['relatives_present'] = ['nullable', 'boolean'];
+
+        if ($this->boolean('work_history_present')) {
+            $rules['work_history'] = ['nullable', 'array'];
+            foreach ($service->workHistoryItemRules() as $field => $itemRule) {
+                $rules["work_history.*.{$field}"] = $itemRule;
+            }
+        }
+
+        if ($this->boolean('relatives_present')) {
+            $rules['relatives'] = ['nullable', 'array'];
+            foreach ($service->relativesItemRules() as $field => $itemRule) {
+                $rules["relatives.*.{$field}"] = $itemRule;
+            }
+        }
+
+        return $rules;
     }
 }

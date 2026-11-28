@@ -14,8 +14,11 @@ class CreateEmployeeAction
         private EmployeeRepositoryInterface $repository,
     ) {}
 
-    public function execute(EmployeeDTO $dto): Employee
+    /**
+     * @param  string  $hokimlikId  EmployeeTenantService::resolveForCreate() natijasi (NULL bo'lmaydi)
+     */
+    public function execute(EmployeeDTO $dto, string $hokimlikId): Employee
     {
-        return $this->repository->create($dto);
+        return $this->repository->create($dto, $hokimlikId);
     }
 }

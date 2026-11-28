@@ -66,9 +66,8 @@ class ValidationRulesService
                 return;
             }
 
-            $fail($match->trashed()
-                ? 'Бу ЖШШИР архивдаги (ўчирилган) ходимга тегишли. Уни қайта тиклаш керак.'
-                : 'Бу ЖШШИР аллақачон рўйхатдан ўтган.');
+            // Умумий хабар: бошқа tenant маълумотини очмаслик учун ҳолат (архив/фаол) ажратилмайди.
+            $fail('Бу ЖШШИР тизимда (ёки архивда) аллақачон мавжуд.');
         };
 
         return [
@@ -109,13 +108,28 @@ class ValidationRulesService
             'elected_body_member' => ['required', 'string'],
 
             // Махфий
-            'jshshir' => ['nullable', 'string', 'size:14', $uniqueJshshir],
-            'passport_series' => ['nullable', 'string', 'size:2'],
-            'passport_number' => ['nullable', 'string', 'size:7'],
+            'jshshir' => ['nullable', 'digits:14', $uniqueJshshir],
+            'passport_series' => ['nullable', 'regex:/^[A-Z]{2}$/'],
+            'passport_number' => ['nullable', 'digits:7'],
 
             // Хизмат
-            'department_id' => ['nullable', 'string', 'exists:departments,id'],
-            'position_id' => ['nullable', 'string', 'exists:positions,id'],
+            'department_id' => ['nullable', 'string', function (string $attribute, mixed $value, Closure $fail) use ($excludeId): void {
+                $error = app(EmployeeTenantService::class)->departmentError((string) $value, $excludeId);
+                if ($error !== null) {
+                    $fail($error);
+                }
+            }],
+            'position_id' => ['nullable', 'string', function (string $attribute, mixed $value, Closure $fail) use ($excludeId): void {
+                $departmentId = request()->input('department_id');
+                $error = app(EmployeeTenantService::class)->positionError(
+                    (string) $value,
+                    is_string($departmentId) ? $departmentId : null,
+                    $excludeId,
+                );
+                if ($error !== null) {
+                    $fail($error);
+                }
+            }],
         ];
     }
 
@@ -126,7 +140,8 @@ class ValidationRulesService
      */
     public function workHistoryRules(): array
     {
-        $rules = ['work_history' => ['required', 'array', 'min:1']];
+        // Бўш рўйхат рухсат — рўйхатни тозалаш учун (калит юборилиши шарт).
+        $rules = ['work_history' => ['present', 'array']];
         foreach ($this->workHistoryItemRules() as $field => $itemRule) {
             $rules["work_history.*.{$field}"] = $itemRule;
         }
@@ -143,7 +158,7 @@ class ValidationRulesService
     {
         return [
             'start_year' => ['required', 'integer', 'min:1950', 'max:'.date('Y')],
-            'end_year' => ['nullable', 'integer', 'min:1950', 'max:'.date('Y')],
+            'end_year' => ['nullable', 'integer', 'min:1950', 'max:'.date('Y'), 'gte:work_history.*.start_year'],
             'organization_full' => ['required', 'string', new NoAbbreviationValidator],
             'position_full' => ['required', 'string', new NoAbbreviationValidator],
             'order_number' => ['nullable', 'string', 'max:50'],
@@ -158,7 +173,8 @@ class ValidationRulesService
      */
     public function relativesRules(): array
     {
-        $rules = ['relatives' => ['required', 'array', 'min:1']];
+        // Бўш рўйхат рухсат — рўйхатни тозалаш учун (калит юборилиши шарт).
+        $rules = ['relatives' => ['present', 'array']];
         foreach ($this->relativesItemRules() as $field => $itemRule) {
             $rules["relatives.*.{$field}"] = $itemRule;
         }

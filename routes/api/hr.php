@@ -55,6 +55,7 @@ Route::middleware(['auth:sanctum', 'system.access:xbt', 'hr.context'])
         Route::get('employees/{employee}/edit', [EmployeeController::class, 'edit'])->name('employees.edit');
         Route::match(['put', 'patch'], 'employees/{employee}', [EmployeeController::class, 'update'])->name('employees.update');
         Route::delete('employees/{employee}', [EmployeeController::class, 'destroy'])->name('employees.destroy');
+        Route::post('employees/{employee}/restore', [EmployeeController::class, 'restore'])->withTrashed()->name('employees.restore');
         Route::get('employees/{employee}/photo', [EmployeeController::class, 'photo'])->name('employees.photo');
         Route::put('employees/{employee}/work-history', [EmployeeController::class, 'saveWorkHistory'])->name('employees.work-history.save');
         Route::put('employees/{employee}/relatives', [EmployeeController::class, 'saveRelatives'])->name('employees.relatives.save');

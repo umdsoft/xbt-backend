@@ -16,6 +16,7 @@ use App\Domains\Hr\Http\Requests\StoreEmployeeRequest;
 use App\Domains\Hr\Http\Requests\UpdateEmployeeRequest;
 use App\Domains\Hr\Models\Employee;
 use App\Domains\Hr\Repositories\Contracts\EmployeeRepositoryInterface;
+use App\Domains\Hr\Services\EmployeeTenantService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -29,6 +30,8 @@ class EmployeeController extends HrController
     ) {
     }
 
+    private const MAX_PER_PAGE = 100;
+
     public function index(Request $request): JsonResponse
     {
         $this->authorize('viewAny', Employee::class);
@@ -37,7 +40,7 @@ class EmployeeController extends HrController
 
         $employees = $this->repository->paginate(
             filters: $request->only($filterKeys),
-            perPage: (int) $request->input('per_page', 25),
+            perPage: max(1, min((int) $request->input('per_page', 25), self::MAX_PER_PAGE)),
         );
 
         return response()->json([
@@ -51,8 +54,12 @@ class EmployeeController extends HrController
         CreateEmployeeAction $action,
         SaveWorkHistoryAction $saveWorkHistory,
         SaveRelativesAction $saveRelatives,
+        EmployeeTenantService $tenantService,
     ): JsonResponse {
         $validated = $request->validated();
+
+        // hokimlik_id hech qachon NULL bo'lmaydi — fayl yuklashdan OLDIN aniqlanadi (422 bo'lsa orphan fayl qolmasin).
+        $hokimlikId = $tenantService->resolveForCreate($validated['department_id'] ?? null);
 
         // Расм юклаш — МАХФИЙ (private/local) дискда, авторизацияланган маршрут орқали берилади.
         if ($request->hasFile('photo')) {
@@ -65,19 +72,27 @@ class EmployeeController extends HrController
         $workHistory = $validated['work_history'] ?? [];
         $relatives = $validated['relatives'] ?? [];
 
-        $employee = DB::transaction(function () use ($dto, $workHistory, $relatives, $action, $saveWorkHistory, $saveRelatives): Employee {
-            $employee = $action->execute($dto);
+        try {
+            $employee = DB::connection('hr')->transaction(function () use ($dto, $hokimlikId, $workHistory, $relatives, $action, $saveWorkHistory, $saveRelatives): Employee {
+                $employee = $action->execute($dto, $hokimlikId);
 
-            if (is_array($workHistory) && count($workHistory) > 0) {
-                $saveWorkHistory->execute($employee, $workHistory);
+                if (is_array($workHistory) && count($workHistory) > 0) {
+                    $saveWorkHistory->execute($employee, $workHistory);
+                }
+
+                if (is_array($relatives) && count($relatives) > 0) {
+                    $saveRelatives->execute($employee, $relatives);
+                }
+
+                return $employee;
+            });
+        } catch (\Throwable $e) {
+            if (isset($validated['photo_path'])) {
+                Storage::disk('local')->delete($validated['photo_path']);
             }
 
-            if (is_array($relatives) && count($relatives) > 0) {
-                $saveRelatives->execute($employee, $relatives);
-            }
-
-            return $employee;
-        });
+            throw $e;
+        }
 
         return response()->json([
             'message' => 'Ходим муваффақиятли яратилди.',
@@ -111,24 +126,65 @@ class EmployeeController extends HrController
         ]);
     }
 
-    public function update(UpdateEmployeeRequest $request, Employee $employee, UpdateEmployeeAction $action): JsonResponse
-    {
+    /**
+     * Атомар таҳрир: ходим + (флаг билан) меҳнат фаолияти ва қариндошлар — битта `hr` транзаксияда.
+     * `work_history_present=1` / `relatives_present=1` юборилса рўйхат алмаштирилади
+     * (0 қатор = ҳаммасини ўчириш); флаг йўқ бўлса — рўйхат тегилмайди.
+     */
+    public function update(
+        UpdateEmployeeRequest $request,
+        Employee $employee,
+        UpdateEmployeeAction $action,
+        SaveWorkHistoryAction $saveWorkHistory,
+        SaveRelativesAction $saveRelatives,
+    ): JsonResponse {
         $this->authorize('update', $employee);
 
         $validated = $request->validated();
         $oldPhoto = $employee->photo_path;
 
         // Расм юклаш — МАХФИЙ (private/local) дискда. Янги расм бўлмаса, мавжуди сақланади.
-        $validated['photo_path'] = $request->hasFile('photo')
+        $newPhoto = $request->hasFile('photo')
             ? $request->file('photo')->store('employee-photos', 'local')
-            : $employee->photo_path;
+            : null;
+        $validated['photo_path'] = $newPhoto ?? $employee->photo_path;
 
         $dto = EmployeeDTO::fromArray($validated);
-        $updated = $action->execute($employee->id, $dto);
+        $replaceWorkHistory = $request->boolean('work_history_present');
+        $replaceRelatives = $request->boolean('relatives_present');
 
-        // Эски расмни ўчириш (янгиси юкланган бўлса) — orphan файллар қолмаслиги учун.
-        if ($request->hasFile('photo') && $oldPhoto && $oldPhoto !== $validated['photo_path']) {
+        try {
+            $updated = DB::connection('hr')->transaction(function () use (
+                $employee, $dto, $validated, $replaceWorkHistory, $replaceRelatives,
+                $action, $saveWorkHistory, $saveRelatives,
+            ): Employee {
+                $updated = $action->execute($employee->id, $dto);
+
+                if ($replaceWorkHistory) {
+                    $saveWorkHistory->execute($updated, array_values($validated['work_history'] ?? []));
+                }
+
+                if ($replaceRelatives) {
+                    $saveRelatives->execute($updated, array_values($validated['relatives'] ?? []));
+                }
+
+                return $updated;
+            });
+        } catch (\Throwable $e) {
+            if ($newPhoto !== null) {
+                Storage::disk('local')->delete($newPhoto);
+            }
+
+            throw $e;
+        }
+
+        // Эски расмни ўчириш (янгиси юкланган ва транзаксия муваффақиятли) — orphan файллар қолмаслиги учун.
+        if ($newPhoto !== null && $oldPhoto && $oldPhoto !== $newPhoto) {
             Storage::disk('local')->delete($oldPhoto);
+        }
+
+        if ($replaceWorkHistory || $replaceRelatives) {
+            $updated->load(['workHistory', 'relatives']);
         }
 
         return response()->json([
@@ -136,7 +192,6 @@ class EmployeeController extends HrController
             'employee' => $updated,
         ]);
     }
-
     public function destroy(Employee $employee, DeleteEmployeeAction $action): JsonResponse
     {
         $this->authorize('delete', $employee);
@@ -145,6 +200,25 @@ class EmployeeController extends HrController
 
         return response()->json([
             'message' => 'Ходим архивга ўтказилди.',
+        ]);
+    }
+
+    /**
+     * Архивдан қайта тиклаш (soft-delete'ни бекор қилиш). kadrlar.delete + tenant текшируви (policy).
+     */
+    public function restore(Employee $employee): JsonResponse
+    {
+        $this->authorize('restore', $employee);
+
+        if (! $employee->trashed()) {
+            return response()->json(['message' => 'Ходим архивда эмас.'], 409);
+        }
+
+        $this->repository->restore($employee->id);
+
+        return response()->json([
+            'message' => 'Ходим архивдан қайта тикланди.',
+            'employee' => $employee->fresh(['department', 'position', 'birthRegion', 'birthDistrict']),
         ]);
     }
 

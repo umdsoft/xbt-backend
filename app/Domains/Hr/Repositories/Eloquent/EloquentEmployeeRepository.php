@@ -29,9 +29,10 @@ class EloquentEmployeeRepository implements EmployeeRepositoryInterface
             ->first();
     }
 
-    public function create(EmployeeDTO $dto): Employee
+    public function create(EmployeeDTO $dto, string $hokimlikId): Employee
     {
         $data = $dto->toArray();
+        $data['hokimlik_id'] = $hokimlikId;
         $data['uuid'] = Str::uuid()->toString();
 
         return Employee::create($data);

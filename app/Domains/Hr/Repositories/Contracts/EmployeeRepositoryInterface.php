@@ -14,7 +14,7 @@ interface EmployeeRepositoryInterface
 
     public function findByUuid(string $uuid): ?Employee;
 
-    public function create(EmployeeDTO $dto): Employee;
+    public function create(EmployeeDTO $dto, string $hokimlikId): Employee;
 
     public function update(string $id, EmployeeDTO $dto): Employee;
 

@@ -20,7 +20,7 @@ class SaveWorkHistoryAction
     {
         // delete-then-create — транзаксияда: ўрта йўлда хато бўлса мавжуд
         // ёзувлар йўқолиб қолмаслиги учун (rollback).
-        DB::transaction(function () use ($employee, $items): void {
+        DB::connection('hr')->transaction(function () use ($employee, $items): void {
             $employee->workHistory()->delete();
 
             foreach ($items as $index => $item) {
