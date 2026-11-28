@@ -136,6 +136,11 @@ class Employee extends Model
         ];
     }
 
+    protected static function newFactory(): \Database\Factories\Hr\EmployeeFactory
+    {
+        return \Database\Factories\Hr\EmployeeFactory::new();
+    }
+
     /** id va uuid — иккаласи ҳам автоматик UUID. */
     public function uniqueIds(): array
     {

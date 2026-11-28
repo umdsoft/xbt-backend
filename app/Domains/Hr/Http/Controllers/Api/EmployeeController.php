@@ -36,7 +36,12 @@ class EmployeeController extends HrController
     {
         $this->authorize('viewAny', Employee::class);
 
-        $filterKeys = ['search', 'department_id', 'education_level', 'nationality', 'birth_district_id', 'specialty'];
+        $filterKeys = ['search', 'department_id', 'education_level', 'nationality', 'birth_district_id', 'specialty', 'trashed'];
+
+        // Arxiv ro'yxati — faqat kadrlar.delete huquqi bilan.
+        if ($request->input('trashed') === 'only') {
+            abort_unless($this->hr()->can('kadrlar.delete'), 403, 'Архивни кўриш учун рухсат йўқ.');
+        }
 
         $employees = $this->repository->paginate(
             filters: $request->only($filterKeys),
@@ -103,6 +108,11 @@ class EmployeeController extends HrController
     public function show(Employee $employee): JsonResponse
     {
         $this->authorize('view', $employee);
+
+        // Arxivdagi (soft-deleted) xodimni ko'rish — qayta tiklash huquqi (kadrlar.delete) bilan.
+        if ($employee->trashed()) {
+            $this->authorize('restore', $employee);
+        }
 
         $employee->load(['workHistory', 'relatives', 'department', 'position', 'birthRegion', 'birthDistrict']);
 

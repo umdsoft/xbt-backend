@@ -49,6 +49,11 @@ class EmployeeSearchService
 
         $this->applyFilters($query, $filters);
 
+        // Faqat arxivdagilar (controller kadrlar.delete ni tekshiradi). Default — faqat faollar.
+        if (($filters['trashed'] ?? null) === 'only') {
+            $query->onlyTrashed();
+        }
+
         return $query->paginate($perPage);
     }
 
