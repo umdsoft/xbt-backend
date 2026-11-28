@@ -37,6 +37,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'mahalla.hokim' => \App\Domains\Mahalla\Http\Middleware\EnsureMahallaHokim::class,
             'hr.context' => \App\Domains\Hr\Http\Middleware\EnsureHrContext::class,
             'hr.can' => \App\Domains\Hr\Http\Middleware\HrPermission::class,
+            'hr.issuer-scope' => \App\Domains\Hr\Http\Middleware\RestrictIssuerScope::class,
             'advisor' => \App\Domains\Advisor\Http\Middleware\EnsureAdvisor::class,
             'murojaat' => \App\Domains\Murojaat\Http\Middleware\EnsureMurojaat::class,
             'qurilish' => \App\Domains\Qurilish\Http\Middleware\EnsureQurilish::class,
@@ -50,6 +51,10 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->prependToPriorityList(
             before: SubstituteBindings::class,
             prepend: \App\Domains\Hr\Http\Middleware\EnsureHrContext::class,
+        );
+        $middleware->appendToPriorityList(
+            after: \App\Domains\Hr\Http\Middleware\EnsureHrContext::class,
+            append: \App\Domains\Hr\Http\Middleware\RestrictIssuerScope::class,
         );
     })
     ->withExceptions(function (Exceptions $exceptions): void {

@@ -36,7 +36,7 @@ use Illuminate\Support\Facades\Route;
  * SubstituteBindings'dan oldin ishlab, route-model binding'ni tenant bo'yicha
  * scope qiladi; xbt HIGH-1 IDOR security fix).
  */
-Route::middleware(['auth:sanctum', 'system.access:xbt', 'hr.context'])
+Route::middleware(['auth:sanctum', 'system.access:xbt', 'hr.context', 'hr.issuer-scope'])
     ->prefix('hr')
     ->name('api.hr.')
     ->group(function () {
@@ -223,7 +223,7 @@ Route::middleware(['auth:sanctum', 'system.access:xbt', 'hr.context'])
  * ===== Xizmat guvohnomasi (ID card) =====
  * Auth + tenant kontekstli endpointlar (prefix /api/hr).
  */
-Route::middleware(['auth:sanctum', 'system.access:xbt', 'hr.context'])
+Route::middleware(['auth:sanctum', 'system.access:xbt', 'hr.context', 'hr.issuer-scope'])
     ->prefix('hr')
     ->name('api.hr.')
     ->group(function () {
