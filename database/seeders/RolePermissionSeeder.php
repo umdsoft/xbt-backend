@@ -67,6 +67,9 @@ class RolePermissionSeeder extends Seeder
             'seating.print',    // pechat / PDF
             'venues.manage',    // obyekt + geometriya kalibrlash (admin)
 
+            // Xizmat guvohnomasi (ID card)
+            'guvohnoma.view', 'guvohnoma.issue', 'guvohnoma.print', 'guvohnoma.revoke', 'guvohnoma.settings',
+
             // Murojaatlar moduli
             'appeals.view',
             'appeals.view-all',     // tenant ichida boshqa mahallani ham ko'rish
@@ -134,6 +137,7 @@ class RolePermissionSeeder extends Seeder
             'user.view', 'user.create', 'user.update', 'user.delete',
             'audit.view',
             'dashboard.view', 'dashboard.cross-tenant',
+            'guvohnoma.view', 'guvohnoma.issue', 'guvohnoma.print', 'guvohnoma.revoke', 'guvohnoma.settings',
         ]);
 
         // 3. TUMAN-ADMIN — o'z hokimligida to'liq boshqaruv
@@ -154,6 +158,7 @@ class RolePermissionSeeder extends Seeder
             'user.view', 'user.create', 'user.update',
             'audit.view',
             'dashboard.view',
+            'guvohnoma.view', 'guvohnoma.issue', 'guvohnoma.print', 'guvohnoma.revoke', 'guvohnoma.settings',
         ]);
 
         // 4. HOKIM MASLAHATCHISI — kuzatuv darajasida
@@ -165,6 +170,7 @@ class RolePermissionSeeder extends Seeder
             'yoshlar.view',
             'audit.view',
             'dashboard.view',
+            'guvohnoma.view',
         ]);
 
         // 5. HOKIM O'RINBOSARI — chora-tadbir va hokim yordamchilari boshqaruv
@@ -177,6 +183,7 @@ class RolePermissionSeeder extends Seeder
             'seating.view', 'seating.mark', 'seating.print',
             'audit.view',
             'dashboard.view',
+            'guvohnoma.view',
         ]);
 
         // 6. KOTIBIYAT MUDIRI — nazorat reja va topshiriqlarni boshqaradi,
@@ -199,6 +206,7 @@ class RolePermissionSeeder extends Seeder
             'yoshlar.view',
             'audit.view',
             'dashboard.view',
+            'guvohnoma.view',
         ]);
 
         // 8. MUTAXASSIS — chora-tadbir va yoshlar bo'yicha ish
@@ -214,6 +222,7 @@ class RolePermissionSeeder extends Seeder
         $kadrlar->givePermissionTo([
             'kadrlar.view', 'kadrlar.create', 'kadrlar.update', 'kadrlar.delete', 'kadrlar.export',
             'dashboard.view',
+            'guvohnoma.view', 'guvohnoma.issue', 'guvohnoma.print', 'guvohnoma.revoke', 'guvohnoma.settings',
         ]);
 
         // 10. TUMAN MUTAXASSISI — yangi rol (yoshlar yetakchilari uchun masalan)

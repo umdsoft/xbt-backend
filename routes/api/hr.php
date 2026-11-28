@@ -15,6 +15,9 @@ use App\Domains\Hr\Http\Controllers\Api\MeController;
 use App\Domains\Hr\Http\Controllers\Api\EmployeeController;
 use App\Domains\Hr\Http\Controllers\Api\ExportController;
 use App\Domains\Hr\Http\Controllers\Api\HokimYordamchisiController;
+use App\Domains\Hr\Http\Controllers\Api\IdCards\IdCardController;
+use App\Domains\Hr\Http\Controllers\Api\IdCards\IdCardSettingsController;
+use App\Domains\Hr\Http\Controllers\Api\IdCards\IdCardVerifyController;
 use App\Domains\Hr\Http\Controllers\Api\ItemDocumentController;
 use App\Domains\Hr\Http\Controllers\Api\MahallaCouncilController;
 use App\Domains\Hr\Http\Controllers\Api\OrganizationController;
@@ -213,4 +216,41 @@ Route::middleware(['auth:sanctum', 'system.access:xbt', 'hr.context'])
             Route::post('venues/import', [VenueController::class, 'import'])->name('venues.import');
             Route::put('venues/{slug}/calibrate', [VenueController::class, 'calibrate'])->name('venues.calibrate');
         });
+    });
+
+/*
+ * ===== Xizmat guvohnomasi (ID card) =====
+ * Auth + tenant kontekstli endpointlar (prefix /api/hr).
+ */
+Route::middleware(['auth:sanctum', 'system.access:xbt', 'hr.context'])
+    ->prefix('hr')
+    ->name('api.hr.')
+    ->group(function () {
+        Route::middleware('hr.can:guvohnoma.view')->group(function () {
+            Route::get('employees/{employee}/id-cards', [IdCardController::class, 'employeeCards'])->withTrashed()->name('employees.id-cards.index');
+            Route::get('id-cards', [IdCardController::class, 'index'])->name('id-cards.index');
+            Route::get('id-cards/{card}/events', [IdCardController::class, 'events'])->name('id-cards.events');
+            Route::get('id-card-settings', [IdCardSettingsController::class, 'show'])->name('id-card-settings.show');
+            Route::get('id-card-settings/logo', [IdCardSettingsController::class, 'logo'])->name('id-card-settings.logo');
+        });
+        Route::post('employees/{employee}/id-cards', [IdCardController::class, 'issue'])
+            ->withTrashed()->middleware('hr.can:guvohnoma.issue')->name('employees.id-cards.store');
+        Route::post('id-cards/{card}/revoke', [IdCardController::class, 'revoke'])
+            ->middleware('hr.can:guvohnoma.revoke')->name('id-cards.revoke');
+        Route::post('id-cards/{card}/printed', [IdCardController::class, 'printed'])
+            ->middleware('hr.can:guvohnoma.print')->name('id-cards.printed');
+        Route::match(['post', 'put'], 'id-card-settings', [IdCardSettingsController::class, 'update'])
+            ->middleware('hr.can:guvohnoma.settings')->name('id-card-settings.update');
+    });
+
+/*
+ * Ochiq tekshirish (QR) — auth/system.access/hr.context YO'Q. Tenant scope
+ * controller ichida ANIQ chetlab o'tiladi. IP bo'yicha throttle.
+ */
+Route::middleware('throttle:30,1')
+    ->prefix('public/id-cards/verify')
+    ->name('api.public.id-cards.')
+    ->group(function () {
+        Route::get('{token}', [IdCardVerifyController::class, 'show'])->name('verify');
+        Route::get('{token}/photo', [IdCardVerifyController::class, 'photo'])->name('verify.photo');
     });

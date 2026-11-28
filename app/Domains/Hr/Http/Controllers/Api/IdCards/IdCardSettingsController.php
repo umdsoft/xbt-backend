@@ -1,0 +1,98 @@
+<?php
+
+declare(strict_types=1);
+
+namespace App\Domains\Hr\Http\Controllers\Api\IdCards;
+
+use App\Domains\Hr\Http\Controllers\Api\HrController;
+use App\Domains\Hr\Http\Requests\IdCards\UpdateIdCardSettingsRequest;
+use App\Domains\Hr\Models\IdCardSetting;
+use App\Domains\Hr\Services\IdCards\IdCardPresenter;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
+
+class IdCardSettingsController extends HrController
+{
+    private const LOGO_DIR = 'id-card-logos';
+
+    public function show(): JsonResponse
+    {
+        return response()->json(['settings' => IdCardPresenter::settings($this->current())]);
+    }
+
+    public function update(UpdateIdCardSettingsRequest $request): JsonResponse
+    {
+        $hokimlikId = $this->hokimlikId();
+        $data = $request->safe()->only(['organization_title', 'signer_title', 'signer_name', 'validity_years']);
+        if (array_key_exists('signer_name', $data)) {
+            $data['signer_name'] = (string) $data['signer_name'];
+        }
+
+        $oldLogo = null;
+        $newLogo = null;
+
+        try {
+            $settings = DB::connection('hr')->transaction(function () use ($request, $hokimlikId, $data, &$oldLogo, &$newLogo) {
+                $settings = IdCardSetting::query()->where('hokimlik_id', $hokimlikId)->lockForUpdate()->first()
+                    ?? new IdCardSetting(['hokimlik_id' => $hokimlikId]);
+
+                if ($request->hasFile('logo')) {
+                    $newLogo = $request->file('logo')->store(self::LOGO_DIR, 'local');
+                    $oldLogo = $settings->logo_path;
+                    $data['logo_path'] = $newLogo;
+                } elseif ($request->boolean('remove_logo')) {
+                    $oldLogo = $settings->logo_path;
+                    $data['logo_path'] = null;
+                }
+
+                $settings->fill($data)->save();
+
+                return $settings;
+            });
+        } catch (\Throwable $e) {
+            if ($newLogo !== null) {
+                Storage::disk('local')->delete($newLogo);
+            }
+            throw $e;
+        }
+
+        if ($oldLogo !== null && $oldLogo !== '' && $oldLogo !== $settings->logo_path) {
+            Storage::disk('local')->delete($oldLogo);
+        }
+
+        return response()->json(['settings' => IdCardPresenter::settings($settings->fresh() ?? $settings)]);
+    }
+
+    public function logo(): BinaryFileResponse
+    {
+        $path = $this->current()->logo_path;
+        abort_if($path === null || $path === '', 404);
+        abort_unless(Storage::disk('local')->exists($path), 404);
+
+        // SVG ichidagi skriptni bloklash (auth route orqali beriladi, lekin baribir).
+        return response()->file(Storage::disk('local')->path($path), [
+            'Content-Security-Policy' => "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, max-age=300',
+        ]);
+    }
+
+    private function current(): IdCardSetting
+    {
+        return IdCardSetting::forHokimlik($this->hokimlikId());
+    }
+
+    /** Sozlamalar tenant'ga bog'liq: global rejimda `?tenant=` majburiy. */
+    private function hokimlikId(): string
+    {
+        $id = $this->tenant()->id();
+        if ($id === null || $id === '') {
+            throw ValidationException::withMessages(['tenant' => ['Ҳокимликни танланг.']]);
+        }
+
+        return $id;
+    }
+}
