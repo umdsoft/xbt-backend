@@ -22,6 +22,8 @@ class IdCardService
 {
     public const REISSUE_REASON = 'Қайта берилди';
 
+    public const ARCHIVE_REASON = 'Ходим архивланди';
+
     public function issue(Employee $employee, ?int $validityYears, HrProfile $actor): IdCard
     {
         return DB::connection('hr')->transaction(function () use ($employee, $validityYears, $actor): IdCard {
@@ -104,7 +106,8 @@ class IdCardService
         return DB::connection('hr')->transaction(function () use ($card, $actor): IdCard {
             $fresh = IdCard::query()->whereKey($card->getKey())->lockForUpdate()->firstOrFail();
 
-            if ($fresh->status !== IdCard::STATUS_ACTIVE) {
+            $employee = Employee::withTrashed()->whereKey($fresh->employee_id)->first();
+            if ($fresh->effectiveStatus() !== IdCard::STATUS_ACTIVE || $employee === null || $employee->trashed()) {
                 throw ValidationException::withMessages(['status' => ['Бекор қилинган гувоҳномани чоп этиб бўлмайди.']]);
             }
 
@@ -116,6 +119,30 @@ class IdCardService
 
             return $fresh;
         });
+    }
+
+    /**
+     * Ходим архивланганда фаол картани бекор қилади. Чақирувчи `hr` транзакциясини
+     * очган бўлиши керак. Тикланганда карта қайта фаоллашмайди.
+     */
+    public function revokeForArchivedEmployee(string $employeeId, HrProfile $actor): void
+    {
+        $card = IdCard::query()
+            ->where('employee_id', $employeeId)
+            ->where('status', IdCard::STATUS_ACTIVE)
+            ->lockForUpdate()
+            ->first();
+
+        if ($card === null) {
+            return;
+        }
+
+        $card->update([
+            'status' => IdCard::STATUS_REVOKED,
+            'revoked_at' => now(),
+            'revoke_reason' => self::ARCHIVE_REASON,
+        ]);
+        $this->record($card, IdCardEvent::ACTION_REVOKED, $actor, self::ARCHIVE_REASON);
     }
 
     private function assertIssuable(Employee $employee): void

@@ -206,7 +206,7 @@ class EmployeeController extends HrController
     {
         $this->authorize('delete', $employee);
 
-        $action->execute($employee->id);
+        $action->execute($employee->id, $this->actor());
 
         return response()->json([
             'message' => 'Ходим архивга ўтказилди.',

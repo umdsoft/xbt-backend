@@ -30,6 +30,7 @@ class IdCardController extends HrController
     public function employeeCards(Employee $employee): JsonResponse
     {
         $cards = IdCard::query()
+            ->with(['employee', 'setting'])
             ->where('employee_id', $employee->id)
             ->orderByDesc('created_at')
             ->orderByDesc('id')

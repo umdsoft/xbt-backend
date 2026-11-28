@@ -36,8 +36,18 @@ class IdCardSettingsController extends HrController
 
         try {
             $settings = DB::connection('hr')->transaction(function () use ($request, $hokimlikId, $data, &$oldLogo, &$newLogo) {
-                $settings = IdCardSetting::query()->where('hokimlik_id', $hokimlikId)->lockForUpdate()->first()
-                    ?? new IdCardSetting(['hokimlik_id' => $hokimlikId]);
+                // Биринчи сақлашдаги poyga: қатор бор бўлишини таъминлаб, кейин қулфлаймиз.
+                $now = now();
+                DB::connection('hr')->table('id_card_settings')->insertOrIgnore([
+                    'id' => (string) \Illuminate\Support\Str::uuid(),
+                    'hokimlik_id' => $hokimlikId,
+                    'signer_title' => IdCardSetting::DEFAULT_SIGNER_TITLE,
+                    'signer_name' => '',
+                    'validity_years' => IdCardSetting::DEFAULT_VALIDITY_YEARS,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ]);
+                $settings = IdCardSetting::query()->where('hokimlik_id', $hokimlikId)->lockForUpdate()->firstOrFail();
 
                 if ($request->hasFile('logo')) {
                     $newLogo = $request->file('logo')->store(self::LOGO_DIR, 'local');

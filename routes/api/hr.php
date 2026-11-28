@@ -248,7 +248,7 @@ Route::middleware(['auth:sanctum', 'system.access:xbt', 'hr.context'])
  * Ochiq tekshirish (QR) — auth/system.access/hr.context YO'Q. Tenant scope
  * controller ichida ANIQ chetlab o'tiladi. IP bo'yicha throttle.
  */
-Route::middleware('throttle:30,1')
+Route::middleware('throttle:idcard-verify')
     ->prefix('public/id-cards/verify')
     ->name('api.public.id-cards.')
     ->group(function () {

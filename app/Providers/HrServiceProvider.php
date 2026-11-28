@@ -26,7 +26,10 @@ use App\Domains\Hr\Repositories\Contracts\EmployeeRepositoryInterface;
 use App\Domains\Hr\Repositories\Eloquent\EloquentEmployeeRepository;
 use App\Domains\Hr\Support\HrAccess;
 use App\Domains\Hr\Support\Tenant\TenantContext;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -54,6 +57,9 @@ class HrServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        // Ochiq QR tekshiruv: alohida limiter kaliti (login throttle bilan bo'lishilmaydi).
+        RateLimiter::for('idcard-verify', fn (Request $r) => Limit::perMinute(60)->by('idcard-verify|'.$r->ip()));
+
         // Super-admin — barcha HR ruxsatlariga avtomatik ruxsat (faqat HR aktyori
         // uchun; markaziy User yoki boshqa domenlarga ta'sir qilmaydi).
         Gate::before(function ($user, $ability) {

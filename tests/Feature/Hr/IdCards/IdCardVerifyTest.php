@@ -87,7 +87,7 @@ class IdCardVerifyTest extends IdCardTestCase
         $route = app('router')->getRoutes()->getByName('api.public.id-cards.verify');
         $middleware = $route->gatherMiddleware();
 
-        $this->assertContains('throttle:30,1', $middleware);
+        $this->assertContains('throttle:idcard-verify', $middleware);
         $this->assertEmpty(array_filter($middleware, fn ($m) => is_string($m) && (str_starts_with($m, 'auth') || str_starts_with($m, 'system.access') || $m === 'hr.context')));
     }
 

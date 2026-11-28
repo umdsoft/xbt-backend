@@ -59,6 +59,10 @@ class IdCard extends Model
 
     public function effectiveStatus(): string
     {
+        if ($this->status === self::STATUS_ACTIVE && $this->employee?->trashed()) {
+            return self::STATUS_REVOKED;
+        }
+
         if ($this->status === self::STATUS_ACTIVE && $this->expires_at->lt(today())) {
             return self::EFFECTIVE_EXPIRED;
         }
