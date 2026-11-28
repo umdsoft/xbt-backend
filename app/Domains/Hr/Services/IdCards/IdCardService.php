@@ -36,6 +36,11 @@ class IdCardService
             $years = $validityYears ?? $settings->validity_years;
             $today = today();
 
+            $organization = $settings->resolvedOrganizationTitle();
+            $department = $locked->department_id !== null
+                ? Department::query()->whereKey($locked->department_id)->value('name_cyr')
+                : null;
+
             $previous = IdCard::query()
                 ->where('employee_id', $locked->id)
                 ->where('status', IdCard::STATUS_ACTIVE)
@@ -53,7 +58,7 @@ class IdCardService
             $card = IdCard::create([
                 'hokimlik_id' => $locked->hokimlik_id,
                 'employee_id' => $locked->id,
-                'card_number' => $this->nextCardNumber(),
+                'card_number' => $this->nextCardNumber($settings),
                 'issued_at' => $today,
                 'expires_at' => $today->copy()->addYears($years),
                 'status' => IdCard::STATUS_ACTIVE,
@@ -62,10 +67,16 @@ class IdCardService
                 'snap_first_name' => $locked->first_name_cyr,
                 'snap_middle_name' => $locked->middle_name_cyr,
                 'snap_position' => $locked->current_position,
-                'snap_department' => $locked->department_id !== null
-                    ? Department::query()->whereKey($locked->department_id)->value('name_cyr')
-                    : null,
-                'snap_organization' => $settings->resolvedOrganizationTitle(),
+                'snap_department' => $department,
+                'snap_organization' => $organization,
+                'snap_last_name_lat' => $this->latin($locked->last_name_lat, $locked->last_name_cyr),
+                'snap_first_name_lat' => $this->latin($locked->first_name_lat, $locked->first_name_cyr),
+                'snap_middle_name_lat' => $this->latin($locked->middle_name_lat, $locked->middle_name_cyr),
+                'snap_position_lat' => UzLatinTransliterator::transliterate($locked->current_position),
+                'snap_department_lat' => UzLatinTransliterator::transliterate($department),
+                'snap_organization_lat' => UzLatinTransliterator::transliterate($organization),
+                'snap_signature_path' => $this->pathOrNull($settings->signature_path),
+                'snap_seal_path' => $this->pathOrNull($settings->seal_path),
                 'snap_signer_title' => $settings->signer_title,
                 'snap_signer_name' => $settings->signer_name,
                 'issued_by' => $actor->getKey(),
@@ -161,11 +172,25 @@ class IdCardService
         }
     }
 
-    private function nextCardNumber(): string
+    private function nextCardNumber(IdCardSetting $settings): string
     {
         $next = DB::connection('hr')->selectOne("SELECT nextval('employee_id_card_number_seq') AS n")->n;
+        $prefix = $settings->card_number_prefix !== null && $settings->card_number_prefix !== ''
+            ? $settings->card_number_prefix
+            : IdCardSetting::DEFAULT_PREFIX;
 
-        return sprintf('%06d', (int) $next);
+        return sprintf('%s-%05d', $prefix, (int) $next);
+    }
+
+    /** Xodimning lotin maydoni bo'lsa o'sha, aks holda kirilldan transliteratsiya. */
+    private function latin(?string $lat, ?string $cyr): ?string
+    {
+        return $lat !== null && trim($lat) !== '' ? $lat : UzLatinTransliterator::transliterate($cyr);
+    }
+
+    private function pathOrNull(?string $path): ?string
+    {
+        return $path !== null && $path !== '' ? $path : null;
     }
 
     /** random_bytes(32) -> base64url (43 belgi, 256 bit). */

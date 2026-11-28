@@ -230,9 +230,13 @@ Route::middleware(['auth:sanctum', 'system.access:xbt', 'hr.context'])
             Route::get('employees/{employee}/id-cards', [IdCardController::class, 'employeeCards'])->withTrashed()->name('employees.id-cards.index');
             Route::get('id-cards', [IdCardController::class, 'index'])->name('id-cards.index');
             Route::get('id-cards/{card}/logo', [IdCardController::class, 'logo'])->name('id-cards.logo');
+            Route::get('id-cards/{card}/signature', [IdCardController::class, 'signature'])->name('id-cards.signature');
+            Route::get('id-cards/{card}/seal', [IdCardController::class, 'seal'])->name('id-cards.seal');
             Route::get('id-cards/{card}/events', [IdCardController::class, 'events'])->name('id-cards.events');
             Route::get('id-card-settings', [IdCardSettingsController::class, 'show'])->name('id-card-settings.show');
             Route::get('id-card-settings/logo', [IdCardSettingsController::class, 'logo'])->name('id-card-settings.logo');
+            Route::get('id-card-settings/signature', [IdCardSettingsController::class, 'signature'])->name('id-card-settings.signature');
+            Route::get('id-card-settings/seal', [IdCardSettingsController::class, 'seal'])->name('id-card-settings.seal');
         });
         Route::post('employees/{employee}/id-cards', [IdCardController::class, 'issue'])
             ->withTrashed()->middleware('hr.can:guvohnoma.issue')->name('employees.id-cards.store');

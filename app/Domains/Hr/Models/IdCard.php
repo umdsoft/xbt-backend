@@ -43,6 +43,9 @@ class IdCard extends Model
         'snap_last_name', 'snap_first_name', 'snap_middle_name',
         'snap_position', 'snap_department', 'snap_organization',
         'snap_signer_title', 'snap_signer_name',
+        'snap_last_name_lat', 'snap_first_name_lat', 'snap_middle_name_lat',
+        'snap_position_lat', 'snap_department_lat', 'snap_organization_lat',
+        'snap_signature_path', 'snap_seal_path',
         'issued_by', 'printed_count', 'last_printed_at',
     ];
 

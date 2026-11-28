@@ -24,7 +24,7 @@ class IdCardIssueTest extends IdCardTestCase
         ]]);
 
         $card = $response->json('card');
-        $this->assertMatchesRegularExpression('/^\d{6}$/', $card['card_number']);
+        $this->assertMatchesRegularExpression('/^XVH-\d{5}$/', $card['card_number']);
         $this->assertSame('active', $card['status']);
         $this->assertSame('active', $card['effective_status']);
         $this->assertSame(today()->format('Y-m-d'), $card['issued_at']);
@@ -66,7 +66,7 @@ class IdCardIssueTest extends IdCardTestCase
         $b = $this->issueCard($this->employeeWithPhoto());
 
         $this->assertNotSame($a['card_number'], $b['card_number']);
-        $this->assertSame((int) $a['card_number'] + 1, (int) $b['card_number']);
+        $this->assertSame((int) substr($a['card_number'], 4) + 1, (int) substr($b['card_number'], 4));
     }
 
     public function test_issue_without_photo_is_422(): void

@@ -77,7 +77,7 @@ abstract class IdCardTestCase extends EmployeeApiTestCase
         return IdCard::create($override + [
             'hokimlik_id' => $employee->hokimlik_id,
             'employee_id' => $employee->id,
-            'card_number' => sprintf('%06d', $seq),
+            'card_number' => sprintf('XVH-%05d', $seq),
             'issued_at' => today(),
             'expires_at' => today()->addYears(3),
             'status' => IdCard::STATUS_ACTIVE,
@@ -88,6 +88,12 @@ abstract class IdCardTestCase extends EmployeeApiTestCase
             'snap_position' => 'бош мутахассис',
             'snap_department' => 'Кадрлар бўлими',
             'snap_organization' => 'Хоразм вилояти ҳокимлиги',
+            'snap_last_name_lat' => 'Sinovov',
+            'snap_first_name_lat' => 'Test',
+            'snap_middle_name_lat' => 'Eduardovich',
+            'snap_position_lat' => 'bosh mutaxassis',
+            'snap_department_lat' => 'Kadrlar bo‘limi',
+            'snap_organization_lat' => 'Xorazm viloyati hokimligi',
         ]);
     }
 }

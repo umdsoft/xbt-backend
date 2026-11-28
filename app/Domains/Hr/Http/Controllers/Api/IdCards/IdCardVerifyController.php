@@ -6,6 +6,7 @@ namespace App\Domains\Hr\Http\Controllers\Api\IdCards;
 
 use App\Domains\Hr\Models\Employee;
 use App\Domains\Hr\Models\IdCard;
+use App\Domains\Hr\Services\IdCards\UzLatinTransliterator;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Storage;
@@ -35,10 +36,14 @@ class IdCardVerifyController extends Controller
             'valid' => $valid,
             'effective_status' => $effective,
             'card_number' => $card->card_number,
-            'full_name' => trim($card->snap_last_name.' '.$card->snap_first_name.' '.$card->snap_middle_name),
-            'position' => $card->snap_position,
-            'department' => $card->snap_department,
-            'organization' => $card->snap_organization,
+            'full_name' => trim(
+                $this->latin($card->snap_last_name_lat, $card->snap_last_name).' '
+                .$this->latin($card->snap_first_name_lat, $card->snap_first_name).' '
+                .$this->latin($card->snap_middle_name_lat, $card->snap_middle_name)
+            ),
+            'position' => $this->latin($card->snap_position_lat, $card->snap_position),
+            'department' => $this->latin($card->snap_department_lat, $card->snap_department),
+            'organization' => $this->latin($card->snap_organization_lat, $card->snap_organization),
             'issued_at' => $card->issued_at->format('Y-m-d'),
             'expires_at' => $card->expires_at->format('Y-m-d'),
             'photo_url' => $valid ? '/api/public/id-cards/verify/'.$token.'/photo' : null,
@@ -81,6 +86,12 @@ class IdCardVerifyController extends Controller
         $employee = Employee::withoutGlobalScopes()->whereKey($card->employee_id)->first();
 
         return [$card, $employee];
+    }
+
+    /** Lotin snapshot; yo'q bo'lsa kirilldan transliteratsiya (backfill'dan oldingi kartalar). */
+    private function latin(?string $lat, ?string $cyr): ?string
+    {
+        return $lat !== null && $lat !== '' ? $lat : UzLatinTransliterator::transliterate($cyr);
     }
 
     /** Arxivdagi (yoki yo'q) xodim kartasi — revoked deb hisoblanadi. */

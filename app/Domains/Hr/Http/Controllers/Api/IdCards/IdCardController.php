@@ -90,10 +90,27 @@ class IdCardController extends HrController
 
     public function logo(IdCard $card): BinaryFileResponse
     {
-        $path = $card->setting?->logo_path;
+        return self::serveImage($card->setting?->logo_path);
+    }
+
+    /** Karta berilgan paytdagi imzo (snapshot). */
+    public function signature(IdCard $card): BinaryFileResponse
+    {
+        return self::serveImage($card->snap_signature_path);
+    }
+
+    /** Karta berilgan paytdagi muhr (snapshot). */
+    public function seal(IdCard $card): BinaryFileResponse
+    {
+        return self::serveImage($card->snap_seal_path);
+    }
+
+    public static function serveImage(?string $path): BinaryFileResponse
+    {
         abort_if($path === null || $path === '', 404);
         abort_unless(Storage::disk('local')->exists($path), 404);
 
+        // SVG ichidagi skriptni bloklash.
         return response()->file(Storage::disk('local')->path($path), [
             'Content-Security-Policy' => "default-src 'none'; style-src 'unsafe-inline'; sandbox",
             'X-Content-Type-Options' => 'nosniff',

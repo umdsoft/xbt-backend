@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Hr\IdCards;
 
+use App\Domains\Hr\Services\IdCards\UzLatinTransliterator;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -15,11 +16,17 @@ class IdCardSettingsTest extends IdCardTestCase
         $this->asAdmin($this->rootA);
 
         $this->getJson($this->url('id-card-settings'))->assertOk()->assertExactJson(['settings' => [
-            'organization_title' => $this->rootA->name_cyr,
-            'signer_title' => 'Ҳоким',
+            'organization_title' => UzLatinTransliterator::transliterate($this->rootA->name_cyr),
+            'signer_title' => 'HOKIM',
             'signer_name' => '',
             'validity_years' => 3,
             'logo_url' => null,
+            'card_number_prefix' => 'XVH',
+            'address' => 'Xorazm viloyati, Urganch shahri, H.Olimjon ko‘chasi, 1-uy',
+            'phone' => '+998 62 222 11 11',
+            'website' => 'www.xorazm.uz',
+            'signature_url' => null,
+            'seal_url' => null,
         ]]);
         $this->assertDatabaseMissing('id_card_settings', ['hokimlik_id' => $this->rootA->id], 'hr');
     }

@@ -42,7 +42,7 @@ class IdCardV11Test extends IdCardTestCase
 
         $card = $this->issueCard($this->employeeWithPhoto());
 
-        $this->assertSame('Ҳоким', $card['snap_signer_title']);
+        $this->assertSame('HOKIM', $card['snap_signer_title']);
         $this->assertSame('', $card['snap_signer_name']);
         $this->assertNull($card['logo_url']);
     }

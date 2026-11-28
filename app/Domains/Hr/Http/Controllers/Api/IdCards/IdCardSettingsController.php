@@ -18,6 +18,9 @@ class IdCardSettingsController extends HrController
 {
     private const LOGO_DIR = 'id-card-logos';
 
+    /** Yuklanadigan imzo/muhr: maydon => papka (private `local` disk). */
+    private const IMAGES = ['signature' => 'id-card-signatures', 'seal' => 'id-card-seals'];
+
     public function show(): JsonResponse
     {
         return response()->json(['settings' => IdCardPresenter::settings($this->current())]);
@@ -26,7 +29,10 @@ class IdCardSettingsController extends HrController
     public function update(UpdateIdCardSettingsRequest $request): JsonResponse
     {
         $hokimlikId = $this->hokimlikId();
-        $data = $request->safe()->only(['organization_title', 'signer_title', 'signer_name', 'validity_years']);
+        $data = $request->safe()->only([
+            'organization_title', 'signer_title', 'signer_name', 'validity_years',
+            'card_number_prefix', 'address', 'phone', 'website',
+        ]);
         if (array_key_exists('signer_name', $data)) {
             $data['signer_name'] = (string) $data['signer_name'];
         }
@@ -56,6 +62,15 @@ class IdCardSettingsController extends HrController
                 } elseif ($request->boolean('remove_logo')) {
                     $oldLogo = $settings->logo_path;
                     $data['logo_path'] = null;
+                }
+
+                // Imzo/muhr fayllari kartalar snapshot'i orqali ishora qilinadi: HECH QACHON o'chirilmaydi.
+                foreach (self::IMAGES as $field => $dir) {
+                    if ($request->hasFile($field)) {
+                        $data[$field.'_path'] = $request->file($field)->store($dir, 'local');
+                    } elseif ($request->boolean('remove_'.$field)) {
+                        $data[$field.'_path'] = null;
+                    }
                 }
 
                 $settings->fill($data)->save();
@@ -88,6 +103,16 @@ class IdCardSettingsController extends HrController
             'X-Content-Type-Options' => 'nosniff',
             'Cache-Control' => 'private, max-age=300',
         ]);
+    }
+
+    public function signature(): BinaryFileResponse
+    {
+        return IdCardController::serveImage($this->current()->signature_path);
+    }
+
+    public function seal(): BinaryFileResponse
+    {
+        return IdCardController::serveImage($this->current()->seal_path);
     }
 
     private function current(): IdCardSetting
