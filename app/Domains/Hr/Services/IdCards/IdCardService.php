@@ -160,14 +160,20 @@ class IdCardService
     /** @return IdCard|string yangi karta yoki o'tkazib yuborish sababi */
     private function renewOne(string $cardId, HrProfile $actor): IdCard|string
     {
-        $card = IdCard::query()->whereKey($cardId)->lockForUpdate()->first();
-        if ($card === null) {
+        // Qulf tartibi `issue` bilan bir xil: avval xodim, keyin karta (deadlock'ning oldini oladi).
+        $employeeId = IdCard::query()->whereKey($cardId)->value('employee_id');
+        if ($employeeId === null) {
             return 'Гувоҳнома топилмади.';
         }
 
-        $employee = Employee::withTrashed()->whereKey($card->employee_id)->first();
+        $employee = Employee::withTrashed()->whereKey($employeeId)->lockForUpdate()->first();
         if ($employee === null || $employee->trashed()) {
             return 'Ходим архивда.';
+        }
+
+        $card = IdCard::query()->whereKey($cardId)->where('employee_id', $employee->id)->lockForUpdate()->first();
+        if ($card === null) {
+            return 'Гувоҳнома топилмади.';
         }
 
         if ($card->status !== IdCard::STATUS_ACTIVE) {

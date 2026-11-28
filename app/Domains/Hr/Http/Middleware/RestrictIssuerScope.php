@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace App\Domains\Hr\Http\Middleware;
 
+use App\Domains\Hr\Models\HrProfile;
+use App\Domains\Hr\Support\Authorization\RoleHierarchy;
 use App\Domains\Hr\Support\HrAccess;
 use Closure;
 use Illuminate\Http\Request;
@@ -12,11 +14,12 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * `guvohnoma-beruvchi` (GLOBAL rol) uchun deny-by-default allowlist.
  *
- * Rol global bo'lgani sababli hr.can: middleware'siz route'lar (dashboard,
- * topshiriqlar, murojaatlar, ...) tenantlararo ma'lumot berib yuborishi mumkin.
- * Foydalanuvchida FAQAT shu rol bo'lsa (boshqa rol yo'q) — quyidagi route
- * nomlaridan boshqasi 403. Qo'shimcha roli bor foydalanuvchi uchun xatti-harakat
- * o'zgarmaydi. hr.context'dan KEYIN ishlaydi.
+ * Rol (yagona bo'lsa) global bo'lgani sababli hr.can: middleware'siz route'lar
+ * (dashboard, topshiriqlar, murojaatlar, ...) tenantlararo ma'lumot berib yuborishi mumkin.
+ * Allowlist FAQAT issuer-only foydalanuvchiga (boshqa rol yo'q) qo'llanadi — quyidagi
+ * route nomlaridan boshqasi 403. Aralash (issuer + tenant rol) foydalanuvchi global EMAS:
+ * RoleHierarchy::isGlobal() uni tenant-scoped qiladi va issuer roli hech nimani kengaytirmaydi.
+ * hr.context'dan KEYIN ishlaydi.
  */
 class RestrictIssuerScope
 {
@@ -51,7 +54,6 @@ class RestrictIssuerScope
     /** Faqat o'qish (GET/HEAD). */
     private const READ_ONLY = [
         'employees.index',
-        'employees.show',
         'employees.photo',
     ];
 
@@ -74,11 +76,9 @@ class RestrictIssuerScope
         return response()->json(['message' => 'Бу бўлим гувоҳнома берувчи учун ёпиқ.'], 403);
     }
 
-    private function isIssuerOnly(object $actor): bool
+    private function isIssuerOnly(HrProfile $actor): bool
     {
-        $roles = $actor->getRoleNames()->all();
-
-        return $roles !== [] && array_diff($roles, [self::ROLE]) === [];
+        return RoleHierarchy::isIssuerOnly($actor);
     }
 
     private function isAllowed(Request $request): bool

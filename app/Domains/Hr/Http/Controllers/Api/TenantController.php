@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domains\Hr\Http\Controllers\Api;
 
 use App\Domains\Hr\Models\Department;
+use App\Domains\Hr\Support\Authorization\RoleHierarchy;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 

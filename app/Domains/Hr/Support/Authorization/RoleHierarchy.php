@@ -40,18 +40,29 @@ final class RoleHierarchy
         'tashkilot-xodimi' => 10,
     ];
 
+    public const ISSUER_ROLE = 'guvohnoma-beruvchi';
+
     /**
      * Global rollar: tenant tanlamasdan barcha hokimliklarni ko'radi (`?tenant=` bilan toraytiriladi).
      * Amallar baribir rol ruxsatlari bilan cheklanadi.
+     * `guvohnoma-beruvchi` global bo'ladi FAQAT yagona rol bo'lsa (aralash — tenant rol kabi).
      *
      * @var array<int, string>
      */
-    public const GLOBAL_ROLES = ['super-admin', 'viloyat-admin', 'guvohnoma-beruvchi'];
+    public const GLOBAL_ROLES = ['super-admin', 'viloyat-admin'];
+
+    /** Foydalanuvchining yagona roli `guvohnoma-beruvchi`mi? */
+    public static function isIssuerOnly(HrProfile $user): bool
+    {
+        $roles = $user->getRoleNames()->all();
+
+        return $roles !== [] && array_diff($roles, [self::ISSUER_ROLE]) === [];
+    }
 
     /** Foydalanuvchi global (cross-tenant) rolga egami? */
     public static function isGlobal(HrProfile $user): bool
     {
-        return $user->hasAnyRole(self::GLOBAL_ROLES);
+        return $user->hasAnyRole(self::GLOBAL_ROLES) || self::isIssuerOnly($user);
     }
 
     /** Bitta rol nomining darajasi (noma'lum rol → 0). */
@@ -60,12 +71,19 @@ final class RoleHierarchy
         return self::RANK[$role] ?? 0;
     }
 
-    /** Foydalanuvchining eng yuqori rol darajasi. */
+    /**
+     * Foydalanuvchining eng yuqori rol darajasi. `guvohnoma-beruvchi` darajasi
+     * faqat yagona rol bo'lganda hisobga olinadi (aralash foydalanuvchini ko'tarmaydi).
+     */
     public static function rank(HrProfile $user): int
     {
+        $roles = array_map('strval', $user->getRoleNames()->all());
+        $others = array_values(array_diff($roles, [self::ISSUER_ROLE]));
+        $counted = $others === [] ? $roles : $others;
+
         $max = 0;
-        foreach ($user->getRoleNames() as $role) {
-            $max = max($max, self::rankOf((string) $role));
+        foreach ($counted as $role) {
+            $max = max($max, self::rankOf($role));
         }
 
         return $max;

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Domains\Hr\Services\Auth;
 
 use App\Domains\Hr\Models\HrProfile;
+use App\Domains\Hr\Support\Authorization\RoleHierarchy;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -78,7 +79,9 @@ class CentralIdentitySync
             return;
         }
 
-        $role = $user->getRoleNames()->first();
+        $roleNames = $user->getRoleNames();
+        // Issuer-only — deterministik; aks holda avvalgi xatti-harakat.
+        $role = RoleHierarchy::isIssuerOnly($user) ? RoleHierarchy::ISSUER_ROLE : $roleNames->first();
         $existing = $auth->table('user_system_access')
             ->where('user_id', $user->id)
             ->where('system_id', $systemId)

@@ -144,7 +144,7 @@ class IdCardIssuerTest extends IdCardTestCase
         $this->postJson($this->url('id-card-settings'), ['signer_title' => 'HOKIM'])->assertOk();
 
         $this->tenantQuery = '';
-        $this->getJson($this->url("employees/{$employee->id}"))->assertOk();
+        $this->getJson($this->url("employees/{$employee->id}"))->assertForbidden();
         $this->multipartUpdate($employee, $this->payload())->assertForbidden();
     }
 
@@ -377,18 +377,39 @@ class IdCardIssuerTest extends IdCardTestCase
         $this->assertTrue(Hash::check(trim($m[1]), DB::connection('auth')->table('users')->where('login', $login)->value('password')));
     }
 
-    public function test_command_attaches_role_to_existing_user_and_explicit_password_writes_no_file(): void
+    public function test_command_without_options_prints_no_password_and_validates_login(): void
     {
         $login = 'issuer'.str_replace('.', '', uniqid('', true));
         $file = $this->credentialsFile($login);
-        $explicit = 'Zz9!explicitPass';
 
-        $this->assertSame(0, Artisan::call('hr:id-card-issuer', ['login' => $login, '--password' => $explicit]));
-        $this->assertStringNotContainsString($explicit, Artisan::output());
-        $this->assertFileDoesNotExist($file);
-        $this->assertTrue(Hash::check($explicit, HrProfile::query()->where('login', $login)->value('password')));
+        $this->assertSame(0, Artisan::call('hr:id-card-issuer', ['login' => $login]));
+        $this->assertFileExists($file);
+        preg_match('/^password: (.+)$/m', (string) file_get_contents($file), $m);
+        $this->assertStringNotContainsString(trim($m[1]), Artisan::output());
 
-        $this->assertSame(1, Artisan::call('hr:id-card-issuer', ['login' => $login.'x', '--password' => 'weak']));
         $this->assertSame(1, Artisan::call('hr:id-card-issuer', ['login' => '../bad']));
+        $this->expectException(\Symfony\Component\Console\Exception\InvalidOptionException::class);
+        Artisan::call('hr:id-card-issuer', ['login' => $login, '--password' => 'x']);
+    }
+
+    public function test_command_refuses_existing_login_with_another_role(): void
+    {
+        $user = $this->makeUser('kadrlar-xodimi', $this->childA);
+        $login = HrProfile::query()->whereKey($user->id)->value('login');
+
+        $this->assertSame(1, Artisan::call('hr:id-card-issuer', ['login' => $login]));
+        $roles = HrProfile::query()->whereKey($user->id)->firstOrFail()->getRoleNames()->all();
+        $this->assertSame(['kadrlar-xodimi'], $roles);
+    }
+
+    public function test_command_adopts_issuer_only_profile_without_touching_password(): void
+    {
+        $user = $this->makeUser('guvohnoma-beruvchi');
+        $login = HrProfile::query()->whereKey($user->id)->value('login');
+        $hash = HrProfile::query()->whereKey($user->id)->value('password');
+
+        $this->assertSame(0, Artisan::call('hr:id-card-issuer', ['login' => $login]));
+        $this->assertSame($hash, HrProfile::query()->whereKey($user->id)->value('password'));
+        $this->assertSame(['guvohnoma-beruvchi'], HrProfile::query()->whereKey($user->id)->firstOrFail()->getRoleNames()->all());
     }
 }
